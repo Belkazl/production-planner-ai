@@ -26,32 +26,28 @@ jobs:
           printf '%s\n' "$KH" > "$d/kh"
           chmod 600 "$d/key" "$d/kh"
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
-          import ast, os
+          import ast, json, base64, gzip
           from pathlib import Path
-          root=Path.home()/'liftorbit-migration'
-          worker=root/'sources/current/ga/ga_workers'
-          wanted={'evaluate_feasibility','_batch_signature','_shift_repair_or_reject','_shift_native_calendar_violation','run','_namespace','install_joint_minibatch_search'}
-          fields=set('operations generic_operations batches order batch batch_id batch_quantity quantity operation_quantity operation_id sequence duration_min start_min end_min equipment_ids employee_ids ctx emp_windows valid errors duration_minutes fitness setup_operations model result plan constraints'.split())
-          class Safe(ast.NodeTransformer):
-              def visit_Constant(self,n):
-                  if isinstance(n.value,str) and n.value not in fields:
-                      return ast.copy_location(ast.Constant('<text>'),n)
-                  return n
-          for name in ('full_runtime_adapter.py','joint_minibatch.py'):
-              tree=ast.parse((worker/name).read_text())
-              for n in tree.body:
-                  if not isinstance(n,ast.FunctionDef) or n.name not in wanted:continue
-                  print('FN',name,n.name)
-                  for q in ast.walk(n):
-                      if isinstance(q,ast.Call):
-                          fn=ast.unparse(q.func)
-                          if any(k in fn for k in ('verify_constraints','format_result','_batch_signature','_shift_repair_or_reject','_pp_validate_generic','evaluate_feasibility','install_joint_minibatch_search','install_operation_interleave','progress','_assert_owned','_namespace','_shift_native_calendar_violation')):
-                              print('CALL',q.lineno,ast.unparse(Safe().visit(q))[:350])
-                      if n.name in ('_batch_signature','evaluate_feasibility','_shift_native_calendar_violation','_shift_repair_or_reject') and isinstance(q,(ast.Assign,ast.If,ast.Return)):
-                          x=q.test if isinstance(q,ast.If) else q
-                          print('CHECK',q.lineno,ast.unparse(Safe().visit(x))[:300])
-                      if n.name=='run' and isinstance(q,ast.ExceptHandler):
-                          print('HANDLER',q.lineno,ast.unparse(q.type) if q.type else 'all')
-          for path in [root/'patch-backups/packing-46288698687-1/original.py',worker/'full_runtime_adapter.py']:
-              print('FILE_CHECK',path.name,path.is_file())
+          config=Path.home()/'liftorbit-migration/production/current/ga-worker.json'
+          raw=json.loads(config.read_text()).get('PP_GENERIC_CORE_B64')
+          assert isinstance(raw,str)
+          candidates=[raw]
+          try:
+              data=base64.b64decode(raw)
+              if data.startswith(bytes([31,139])):data=gzip.decompress(data)
+              candidates.append(data.decode())
+          except (ValueError,UnicodeError,OSError):pass
+          visited=set()
+          def inspect(source):
+              if source in visited or 'def _pp_schedule_sequence' not in source:return
+              visited.add(source)
+              try:tree=ast.parse(source)
+              except SyntaxError:return
+              for node in ast.walk(tree):
+                  if isinstance(node,ast.FunctionDef) and node.name.startswith('_pp_'):
+                      calls=sorted({q.func.id for q in ast.walk(node) if isinstance(q,ast.Call) and isinstance(q.func,ast.Name) and q.func.id.startswith('_pp_')})
+                      print('NATIVE_INTERFACE',node.name,[a.arg for a in node.args.args],calls)
+                  elif isinstance(node,ast.Constant) and isinstance(node.value,str) and 'def _pp_schedule_sequence' in node.value:
+                      inspect(node.value)
+          for source in candidates:inspect(source)
           PY
