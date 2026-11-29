@@ -49,8 +49,6 @@ jobs:
           b="$HOME/$1"
           cd "$HOME/liftorbit-migration/sources/current/ga/ga_workers"
           target=full_runtime_adapter.py
-          module=operation_segments_native.py
-          test ! -e "$module"
           cp -p "$target" "$b/original.py"
           python3 - "$b" <<'PY'
           import ast, sys, pathlib
@@ -58,13 +56,15 @@ jobs:
           source=pathlib.Path('full_runtime_adapter.py').read_text()
           anchor='    install_packaging_early_fit(ga, normalized, pins)\n'
           assert source.count(anchor)==1 and 'install_native_operation_segments' not in source
-          imports=[n for n in ast.walk(ast.parse(source)) if isinstance(n,ast.ImportFrom) and any(a.name=='install_operation_interleave' for a in n.names)]
-          assert len(imports)==1,'existing package import contract changed'
-          ref=imports[0]
-          assert ref.module and ref.module.endswith('operation_interleave')
-          module='.'*ref.level+ref.module[:-len('operation_interleave')]+'operation_segments_native'
-          hook='    from '+module+' import install_native_operation_segments\n    install_native_operation_segments(ga, SOURCE, pins)\n'
-          candidate=source.replace(anchor,anchor+hook)
+          # The established deployment copies the adapter as a single module.
+          # Keep the packing helper in a separate namespace within that artifact.
+          helper=(b/'segments.py').read_text()
+          hook=('    if not pins and any(e.get("kind") == "packaging" for e in normalized.get("equipment", [])):\n'
+                '        _packing_helper["install_native_operation_segments"](ga, SOURCE, pins)\n')
+          candidate=(source.replace(anchor,anchor+hook)
+                     +'\n_packing_helper = {"__name__": "operation_segments_native"}\n'
+                     +'exec(compile('+repr(helper)+', "<operation_segments_native>", "exec"), _packing_helper)\n')
+          assert candidate.count(anchor)==1
           compile(candidate,'full_runtime_adapter.py','exec')
           compile((b/'segments.py').read_text(),'operation_segments_native.py','exec')
           (b/'candidate.py').write_text(candidate)
@@ -76,14 +76,12 @@ jobs:
             rc=$?
             trap - ERR
             cp -p "$b/original.py" "$target"
-            if test -f "$module" && cmp -s "$module" "$b/segments.py"; then rm "$module"; fi
             sudo -n /usr/local/sbin/liftorbit-ops update >"$b/restore.log" 2>&1
             sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
             echo NATIVE_SEGMENT_INSTALL_ROLLBACK_PASS
             exit "$rc"
           }
           trap restore ERR
-          cp "$b/segments.py" "$module"
           cp "$b/candidate.py" "$target"
           sudo -n /usr/local/sbin/liftorbit-ops update >"$b/update.log" 2>&1
           for attempt in $(seq 1 48); do
@@ -102,9 +100,7 @@ jobs:
           b="$HOME/$1"
           cd "$HOME/liftorbit-migration/sources/current/ga/ga_workers"
           cmp full_runtime_adapter.py "$b/candidate.py"
-          cmp operation_segments_native.py "$b/segments.py"
           cp -p "$b/original.py" full_runtime_adapter.py
-          rm operation_segments_native.py
           sudo -n /usr/local/sbin/liftorbit-ops update >"$b/restore.log" 2>&1
           for attempt in $(seq 1 48); do
             if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then echo NATIVE_SEGMENT_ROLLBACK_SMOKE_PASS; exit 0; fi
