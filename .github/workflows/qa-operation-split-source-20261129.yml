@@ -33,7 +33,7 @@ jobs:
           print('COMPILED_HOST_AVAILABLE',Path('/tmp/production_planner.py').is_file())
           for p in [source, root/'sources/ovh-app/current',root/'sources/planner']:
               print('DIR',p.relative_to(root),p.is_dir())
-              if p.is_dir():
+              if p.is_dir() and os.access(p,os.R_OK|os.X_OK):
                   for f in sorted(p.iterdir()):
                       print('ENTRY',f.name,'dir' if f.is_dir() else 'file')
           for p in sorted(source.rglob('*.py')):
@@ -45,7 +45,7 @@ jobs:
               fs=[(n.name, [a.arg for a in n.args.args]) for n in t.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))]
               print('MODULE',p.relative_to(source),fs)
           # Check for an already staged scheduler file. No reading environment or private source values.
-          for p in root.glob('sources/**/production_planner.py'):
+          for p in source.glob('**/production_planner.py'):
               print('ENGINE_FILE',p.relative_to(root),'readable',os.access(p,os.R_OK))
               if os.access(p,os.R_OK):
                   try:t=ast.parse(p.read_text())
