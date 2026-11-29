@@ -1,8 +1,8 @@
-name: Test native packaging on OVH in an isolated temporary directory
+name: Validate exact embedded production packaging validator without deployment
 on:
   push:
     branches: [qa/operation-level-split-20261128]
-    paths: [.github/workflows/qa-packaging-native-20261129.yml]
+    paths: [.github/workflows/qa-packaging-native-20261129.yml, 'ops/ovh/operation-split-20261129/**']
 permissions: {contents: read}
 jobs:
   inspect:
@@ -51,7 +51,7 @@ jobs:
           except (ValueError,UnicodeError,OSError):pass
           pack=runpy.run_path('packing.py')
           source=Path('native-fixture.py')
-          source.write_text('pass\n')
+          source.write_text('pass'+chr(10))
           os.environ['PP_GENERIC_CORE_B64']=raw
           nodes=list(pack['_packaging_validator_nodes'](source))
           assert nodes,'no embedded native validator found'
