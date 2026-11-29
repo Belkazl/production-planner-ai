@@ -152,8 +152,16 @@ jobs:
           m['equipment'][1]['timing_profile'].update(rate_value=240,throughput_per_hour=240)
           m['equipment'][0]['timing_profile']['duration_min']=225
           m['technical_processes'][0]['operations'][0]['duration_min']=225
+          real_allocate=ns['_pp_schedule_operation']
+          def trace_allocate(ctx,order,op,earliest):
+              allocation=real_allocate(ctx,order,op,earliest)
+              if op.get('id')=='OP_PACK':
+                  print('SYNTHETIC_TIMING_CALL',{'quantity':order.get('quantity'),'area':order.get('area'),'duration':op.get('duration_min'),'earliest':earliest,'interval':allocation[:2],'employee':allocation[2],'equipment':allocation[3]})
+              return allocation
+          ns['_pp_schedule_operation']=trace_allocate
           res=ns['_pp_schedule_sequence'](m,['QA'])
           rows=res['operations']
+          print('SYNTHETIC_CAPACITY_CHAIN',[(r.get('operation_id'),r.get('batch'),r.get('start_min'),r.get('end_min')) for r in rows])
           packs=[r for r in rows if r['operation_id']=='OP_PACK']
           batch_total={}
           for r in packs:
