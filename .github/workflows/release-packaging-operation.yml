@@ -1,4 +1,4 @@
-name: Release packaging operation split
+name: Release packaging split with verified embedded native validator
 on:
   push:
     branches: [qa/operation-level-split-20261128]
@@ -16,6 +16,8 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
+      - name: Verify exact isolated-tested packaging source
+        run: test "$(git hash-object ops/ovh/operation-split-20261129/packaging_segments.py)" = f6c118804d84589b74e6b20a29b1096ae12f0a3f
       - name: Test native validator adapter, quantity conservation and physical constraints
         run: python3 ops/ovh/operation-split-20261129/test_packaging_validator.py
       - run: npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
@@ -75,7 +77,7 @@ jobs:
           cp "$b/original.py" full_runtime_adapter.py
           sudo -n /usr/local/sbin/liftorbit-ops update >"$b/restore.log" 2>&1
           for attempt in $(seq 1 48); do
-            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then exit 0; fi
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then echo ROLLBACK_SMOKE_PASS; exit 0; fi
             sleep 5
           done
           exit 1
