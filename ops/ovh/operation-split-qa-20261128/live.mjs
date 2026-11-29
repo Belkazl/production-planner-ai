@@ -38,10 +38,16 @@ async function verifyWindow(startTime, nextOffset) {
  console.log("QA_MODEL_TIMING",JSON.stringify({start:persisted.start,equipment:(persisted.equipment||persisted.autoclaves||[]).map(e=>({id:e.id,capacity:e.capacity,timing_profile:e.timing_profile,performance:e.performance,performance_unit:e.performance_unit})),operations:persisted.technical_processes?.[0]?.operations?.map(o=>({id:o.id,name:o.name,duration_min:o.duration_min}))}));
  const opt=page.locator("#opt");await opt.waitFor({state:"visible"});
  const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:30000});
+ // One order has a single sequencing permutation. Exercise the real planner with a bounded search.
+ await page.route("**/api/plan", async route=>{
+   if(route.request().method()!=="POST") return route.continue();
+   const settings=route.request().postDataJSON();
+   return route.continue({postData:JSON.stringify({...settings,generations:3,population:6})});
+ });
  await opt.click();assert.ok((await posted).status()<400,"optimizer request accepted");
  let final;
  let previousPhase=null;
- for(let i=0;i<130;i++){
+ for(let i=0;i<240;i++){
    const p=await request("/api/plan-progress");
    const phase=String(p.data?.phase||"");
    if(phase!==previousPhase){

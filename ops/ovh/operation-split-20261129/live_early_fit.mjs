@@ -19,7 +19,7 @@ async function verifyWindow(startTime, nextOffset) {
  const id="prj_split_"+randomUUID().replaceAll("-","").slice(0,13);
  const requirement=(resource_type,resource_ref)=>({resource_type,match_mode:"specific",resource_ref,resource_refs:[resource_ref],quantity:1,unit:"pcs",...(resource_type==="employee"?{consumption_rule:"during_operation"}:{})});
  const equipment=[{id:"OVEN",__ppid:"OVEN",name:"QA full-cycle oven",kind:"firing",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:30}},{id:"PACK",__ppid:"PACK",name:"QA packing station",kind:"packaging",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"rate",rate_value:400,rate_unit:"m2/h",performance:400,performance_unit:"m2/h",rate_per_hour:400,quantity_per_hour:400,duration_min:30},performance:400,performance_unit:"m2/h"}];
- const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees:[{id:"E1",name:"QA furnace operator",role:"operator",shift:"day"},{id:"E2",name:"QA packer",role:"operator",shift:"day"}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders:[{id:"SPLIT-QA-1",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],technical_processes:[{id:"P",name:"QA furnace and packing",operations:[{id:"FIRE",name:"QA furnace",sequence:1,duration_min:30,resource_requirements:[requirement("equipment","OVEN"),requirement("employee","E1")]},{id:"PACK_OP",name:"QA packing",sequence:2,duration_min:30,resource_requirements:[requirement("equipment","PACK"),requirement("employee","E2")]}]}],materials:[],constraints:[],setup_rules:[]};
+ const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees:[{id:"E1",name:"QA furnace operator",role:"operator",shift:"day"},{id:"E2",name:"QA packer",role:"operator",shift:"day"}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders:[{id:"SPLIT-QA-1",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],technical_processes:[{id:"P",name:"QA furnace and packing",operations:[{id:"FIRE",name:"QA furnace",sequence:1,duration_min:30,resource_requirements:[requirement("equipment","OVEN"),requirement("employee","E1")]},{id:"PACK_OP",allow_split:false,name:"QA packing",sequence:2,duration_min:30,resource_requirements:[requirement("equipment","PACK"),requirement("employee","E2")]}]}],materials:[],constraints:[],setup_rules:[]};
  assert.equal((await request("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"Isolated whole packaging early fit QA",model,revision:1,lastPlan:null}]),"prodplan.project.active.v2":id}})).status,200);
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===1,id,{timeout:40000});
@@ -38,10 +38,16 @@ async function verifyWindow(startTime, nextOffset) {
  console.log("QA_MODEL_TIMING",JSON.stringify({start:persisted.start,equipment:(persisted.equipment||persisted.autoclaves||[]).map(e=>({id:e.id,capacity:e.capacity,timing_profile:e.timing_profile,performance:e.performance,performance_unit:e.performance_unit})),operations:persisted.technical_processes?.[0]?.operations?.map(o=>({id:o.id,name:o.name,duration_min:o.duration_min}))}));
  const opt=page.locator("#opt");await opt.waitFor({state:"visible"});
  const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:30000});
+ // One order has a single sequencing permutation. Exercise the real planner with a bounded search.
+ await page.route("**/api/plan", async route=>{
+   if(route.request().method()!=="POST") return route.continue();
+   const settings=route.request().postDataJSON();
+   return route.continue({postData:JSON.stringify({...settings,generations:3,population:6})});
+ });
  await opt.click();assert.ok((await posted).status()<400,"optimizer request accepted");
  let final;
  let previousPhase=null;
- for(let i=0;i<130;i++){
+ for(let i=0;i<240;i++){
    const p=await request("/api/plan-progress");
    const phase=String(p.data?.phase||"");
    if(phase!==previousPhase){

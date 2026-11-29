@@ -18,8 +18,8 @@ jobs:
         with: {node-version: '22'}
       - name: Verify privately tested exact source and regression suite
         run: |
-          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = 58621b40b83341e1faa64338aa6ad8bcc2ea7c50
-          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 0583e32c1bf9eeb177e828e356366dcda5b35fda
+          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = 001f08250ff49ad45d86731b088baa673e5990b8
+          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 375acad32a26945ebda874a238d3a6b7392703e5
           python3 ops/ovh/operation-split-20261129/test_operation_segments_native.py
           node --check ops/ovh/operation-split-qa-20261128/live.mjs
           node --check ops/ovh/operation-split-20261129/live_early_fit.mjs

@@ -69,8 +69,8 @@ def _machine_map(ctx):
 
 
 def _policy(op):
-    if "allow_split" in op:
-        return op["allow_split"] is True
+    if "allow_split" in op and op["allow_split"] is not True:
+        return False
     return str(op.get("id","")).upper() in {"OP_PACK","PACK_OP"} or str(op.get("name","")).strip().casefold() in {"packaging","packing","упаковка","qa packing"}
 
 
@@ -109,11 +109,11 @@ def _available_windows(ctx,eids,qids,start,end):
         spans=(ctx.get("emp_windows") or {}).get(rid)
         if spans is None:
             return []
-        windows.append(spans)
+        windows.append([(a,b) for a,b in spans if a<end and b>start])
     eq_cal=ctx.get("eq_windows") or {}
     for rid in qids:
         if rid in eq_cal:
-            windows.append(eq_cal[rid])
+            windows.append([(a,b) for a,b in eq_cal[rid] if a<end and b>start])
     busy=[]
     for key,rids in (("emp_busy",eids),("eq_busy",qids)):
         for rid in rids:
@@ -378,7 +378,7 @@ def _exact_node(fn,nodes):
         variants=[tree,ast.Module(body=declarations,type_ignores=[]),ast.Module(body=[node],type_ignores=[])]
         for variant in variants:
             try:
-                compiled=compile(ast.fix_missing_locations(deepcopy(variant)),"<operation-segment-contract>","exec",dont_inherit=True)
+                compiled=compile(variant,"<operation-segment-contract>","exec",dont_inherit=True)
             except (SyntaxError,ValueError,TypeError):
                 continue
             pending=list(compiled.co_consts)
@@ -471,3 +471,4 @@ def install_native_operation_segments(ga,source_path,pins=None,strict=False):
     ga[sequence_key]=seq_fn
     ga["_pp_validate_generic"]=val_fn
     return True
+
