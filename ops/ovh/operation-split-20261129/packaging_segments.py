@@ -289,14 +289,16 @@ def install_packaging_split(ga, model, pins):
                         occupied.setdefault((kind,rid), []).append((other["start_min"],other["end_min"]))
             parts = schedule_packaging(row,machine,ready,windows,occupied,
                                        whole_units=row.get("batch_unit") in ("pcs","pc","шт"))
-            if not parts or len(parts)<2 or parts[-1][1]>=row["end_min"]:
+            if not parts or parts[-1][1]>=row["end_min"]:
                 continue
             if abs(sum(float(b-a) for a,b,q in parts)-row["duration_min"])>1e-6:
                 continue
             result=deepcopy(base)
             replacements=[]
             for ordinal,(a,b,q) in enumerate(parts,1):
-                fragment=dict(row,start_min=float(a),end_min=float(b),duration_min=float(b-a),quantity=float(q),operation_quantity=float(q),segment_index=ordinal,segment_count=len(parts))
+                fragment=dict(row,start_min=float(a),end_min=float(b),duration_min=float(b-a))
+                if len(parts)>1:
+                    fragment.update(quantity=float(q),operation_quantity=float(q),segment_index=ordinal,segment_count=len(parts))
                 replacements.append(fragment)
             result["operations"][index:index+1]=replacements
             if "generic_operations" in result:

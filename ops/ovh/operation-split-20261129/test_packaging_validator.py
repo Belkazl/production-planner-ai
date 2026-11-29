@@ -4,6 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from packaging_segments import install_packaging_validator, packaging_segments
+import packaging_segments as packing
+from unittest.mock import patch
 
 # Minimal native-validator contract: retain its physical resource and precedence checks.
 NATIVE = '''
@@ -109,6 +111,43 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             install_packaging_validator(ns,EQUIPMENT,p)
         self.assertIs(ns["_pp_validate_generic"],original)
+
+    def test_exact_fit_before_lunch_moves_whole_operation(self):
+        p=Path(self.temp.name)/"native.py"
+        ns={}
+        exec(compile(NATIVE,str(p),"exec"),ns)
+        row=dict(order="2601",batch_id="2601.1",batch_quantity=200,batch_unit="m2",operation_id="OP_PACK",sequence=2,equipment_ids=["PACK"],employee_ids=["E2"],materials=[])
+        rows=[dict(row,operation_id="OP_SORT",sequence=1,equipment_ids=["SORT"],employee_ids=["E1"],start_min=180,end_min=210,duration_min=30),
+              dict(row,start_min=300,end_min=330,duration_min=30)]
+        base={"operations":rows,"duration_minutes":330,"ctx":{"emp_windows":{"E1":[(0,240),(300,540)],"E2":[(0,240),(300,540)]}}}
+        model={"expected":2,"start":"2026-11-30T08:00:00","equipment":[dict(id="PACK",kind="packaging",timing_profile=dict(timing_mode="rate",rate_value=400,rate_unit="m2/h"))]}
+        ns["_pp_schedule_sequence"]=lambda active,ids:deepcopy(base)
+        with patch.object(packing,"SOURCE",p,create=True):
+            packing.install_packaging_split(ns,model,None)
+            result=ns["_pp_schedule_sequence"](model,["2601"])
+        self.assertEqual(result["operations"][0],rows[0])
+        self.assertEqual(result["operations"][1],dict(rows[1],start_min=210.0,end_min=240.0,duration_min=30.0))
+        self.assertEqual(result["duration_minutes"],240)
+        self.assertEqual(ns["_pp_validate_generic"](model,result),[])
+        self.assertEqual(base["operations"][1]["start_min"],300)
+
+    def test_exact_fit_respects_occupied_equipment_and_staff(self):
+        p=Path(self.temp.name)/"native.py"
+        for resource in ("equipment_ids","employee_ids"):
+            ns={}
+            exec(compile(NATIVE,str(p),"exec"),ns)
+            rows=[dict(order="2601",batch_id="2601.1",batch_quantity=200,batch_unit="m2",operation_id="OP_PACK",sequence=2,equipment_ids=["PACK"],employee_ids=["E2"],materials=[],start_min=300,end_min=330,duration_min=30),
+                  dict(order="2601",batch_id="2601.1",batch_quantity=200,batch_unit="m2",operation_id="OP_SORT",sequence=1,equipment_ids=["SORT"],employee_ids=["E1"],materials=[],start_min=180,end_min=210,duration_min=30)]
+            occupied=dict(rows[1],order="OTHER",batch_id="OTHER.1",start_min=210,end_min=240,sequence=1,equipment_ids=["OTHER_MACHINE"],employee_ids=["OTHER_STAFF"])
+            occupied[resource]=rows[0][resource]
+            rows.append(occupied)
+            base={"operations":rows,"duration_minutes":330,"ctx":{"emp_windows":{"E1":[(0,240),(300,540)],"E2":[(0,240),(300,540)]}}}
+            model={"expected":3,"start":"2026-11-30T08:00:00","equipment":[dict(id="PACK",kind="packaging",timing_profile=dict(timing_mode="rate",rate_value=400,rate_unit="m2/h"))]}
+            ns["_pp_schedule_sequence"]=lambda active,ids:deepcopy(base)
+            with patch.object(packing,"SOURCE",p,create=True):
+                packing.install_packaging_split(ns,model,None)
+                result=ns["_pp_schedule_sequence"](model,["2601","OTHER"])
+            self.assertEqual(result,base)
 
 if __name__=="__main__":
     unittest.main()
