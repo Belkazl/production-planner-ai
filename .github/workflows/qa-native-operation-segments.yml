@@ -136,7 +136,16 @@ jobs:
               exec(compile(ast.fix_missing_locations(ast.Module(body=declarations,type_ignores=[])),'<native-patch>','exec',dont_inherit=True),namespace)
           timing=core('PP_TIMING_PROFILE_V1_INSTALL',{'_pp_v1_duration','_pp_schedule_operation'})
           install_declarations(timing,ns)
-          ns['_pp_schedule_sequence_unbatched']=ns['_pp_schedule_sequence']
+          # This declaration-only fixture loads the two-argument generic
+          # primitive, not the production lock-aware patch. The capacity
+          # wrapper always supplies a third argument. Bridge only empty locks
+          # in this fixture; never silently drop a lock in the worker.
+          primitive=ns['_pp_schedule_sequence']
+          def unlocked_fixture_sequence(model,order_ids,locked_operations=None):
+              if locked_operations:
+                  raise AssertionError('lock-aware integration requires the complete production runtime')
+              return primitive(model,order_ids)
+          ns['_pp_schedule_sequence_unbatched']=unlocked_fixture_sequence
           batching=core('PP_CAPACITY_BATCHING_PATCH_CODE',{'_pp_expand_capacity_batches','_pp_schedule_sequence'})
           install_declarations(batching,ns)
           m=model(start,50,400)
