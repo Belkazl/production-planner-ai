@@ -78,6 +78,16 @@ jobs:
           code=runpy.run_path('segments.py')
           source=Path('native-fixture.py')
           source.write_text(ast.unparse(ast.Module(body=declarations,type_ignores=[]))+chr(10))
+          os.environ['PP_GENERIC_CORE_B64']=cfg['PP_GENERIC_CORE_B64']
+          import types
+          for fn_name in ('_pp_schedule_sequence','_pp_validate_generic'):
+              live=ns[fn_name].__code__
+              for node in code['_native_nodes'](source,{fn_name}):
+                  compiled=compile(ast.fix_missing_locations(ast.Module(body=[deepcopy(node)],type_ignores=[])),'<probe>','exec',dont_inherit=True)
+                  candidate=next((c for c in compiled.co_consts if isinstance(c,types.CodeType) and c.co_name==fn_name),None)
+                  if candidate:
+                      fields=('co_code','co_names','co_varnames','co_freevars','co_cellvars','co_flags','co_argcount','co_posonlyargcount','co_kwonlyargcount')
+                      print('NATIVE_SIGNATURE_MATCH',fn_name,{field:getattr(live,field)==getattr(candidate,field) for field in fields},'constants',code['_code_signature'](live)[-1]==code['_code_signature'](candidate)[-1])
           assert code['install_native_operation_segments'](ns,source,strict=True),'native allocation hook did not install'
           def req(kind,rid):
               return {'resource_type':kind,'match_mode':'specific','resource_ref':rid,'resource_refs':[rid],'quantity':1,'unit':'pcs',**({'consumption_rule':'during_operation'} if kind=='employee' else {})}
