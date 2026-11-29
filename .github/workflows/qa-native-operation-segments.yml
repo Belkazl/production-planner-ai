@@ -79,21 +79,6 @@ jobs:
           source=Path('native-fixture.py')
           source.write_text(ast.unparse(ast.Module(body=declarations,type_ignores=[]))+chr(10))
           os.environ['PP_GENERIC_CORE_B64']=cfg['PP_GENERIC_CORE_B64']
-          import types, dis
-          for fn_name in ('_pp_schedule_sequence','_pp_validate_generic'):
-              live=ns[fn_name].__code__
-              for node in code['_native_nodes'](source,{fn_name}):
-                  compiled=compile(ast.fix_missing_locations(ast.Module(body=[deepcopy(node)],type_ignores=[])),'<probe>','exec',dont_inherit=True)
-                  candidate=next((c for c in compiled.co_consts if isinstance(c,types.CodeType) and c.co_name==fn_name),None)
-                  if candidate:
-                      a=code['_code_signature'](live)[0]
-                      b=code['_code_signature'](candidate)[0]
-                      print('NATIVE_INSTRUCTION_SHAPE',fn_name,len(a[0]),len(b[0]),len(a[1]),len(b[1]))
-                      for index,(x,y) in enumerate(zip(a[0],b[0])):
-                          if x!=y:
-                              print('NATIVE_OPCODE_DIFFERENCE',index,x[0],x[1],y[0],y[1])
-                              break
-                      print('NATIVE_EXCEPTION_REGIONS_EQUAL',a[1]==b[1])
           assert code['install_native_operation_segments'](ns,source,strict=True),'native allocation hook did not install'
           def req(kind,rid):
               return {'resource_type':kind,'match_mode':'specific','resource_ref':rid,'resource_refs':[rid],'quantity':1,'unit':'pcs',**({'consumption_rule':'during_operation'} if kind=='employee' else {})}
