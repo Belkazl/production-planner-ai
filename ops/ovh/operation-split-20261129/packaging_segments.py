@@ -67,3 +67,76 @@ def schedule_packaging(row, equipment, ready, resource_windows, occupied, *, who
             counts[group][key] = counts[group].get(key, 0) + change
         previous = minute
     return packaging_segments(row["batch_quantity"], rate, ready, windows, whole_units=whole_units)
+
+
+def install_packaging_split(ga, model, pins):
+    """Evaluate split candidates in the native scheduler before scoring."""
+    from copy import deepcopy
+    from datetime import datetime, timedelta
+    original = ga.get("_pp_schedule_sequence")
+    validate = ga.get("_pp_validate_generic")
+    if pins or not callable(original) or not callable(validate):
+        return
+    equipment = {str(e["id"]): e for e in model.get("equipment", [])}
+
+    def schedule(active, order_ids):
+        base = original(active, order_ids)
+        if base.get("setup_operations") or not isinstance(base.get("ctx"), dict):
+            return base
+        rows = base.get("operations") or []
+        calendars = base["ctx"].get("emp_windows", {})
+        for index, row in enumerate(rows):
+            machines = row.get("equipment_ids") or []
+            if len(machines) != 1 or not row.get("employee_ids"):
+                continue
+            machine = equipment.get(str(machines[0]), {})
+            if machine.get("kind") != "packaging":
+                continue
+            chain = [r for r in rows if r.get("order")==row.get("order") and r.get("batch_id")==row.get("batch_id")]
+            if any(r is not row and r["sequence"] >= row["sequence"] for r in chain):
+                continue
+            ready = max((r["end_min"] for r in chain if r is not row), default=0)
+            windows = {("equipment",machines[0]):[(ready,row["end_min"])]}
+            occupied = {}
+            for employee in row["employee_ids"]:
+                windows["employee",employee] = calendars.get(employee, [])
+            for other in rows:
+                if other is row:
+                    continue
+                for kind in ("equipment","employee"):
+                    for rid in other.get(kind+"_ids", []):
+                        occupied.setdefault((kind,rid), []).append((other["start_min"],other["end_min"]))
+            parts = schedule_packaging(row,machine,ready,windows,occupied,
+                                       whole_units=row.get("batch_unit") in ("pcs","pc","шт"))
+            if not parts or len(parts)<2 or parts[-1][1]>=row["end_min"]:
+                continue
+            if abs(sum(float(b-a) for a,b,q in parts)-row["duration_min"])>1e-6:
+                continue
+            result=deepcopy(base)
+            replacements=[]
+            for a,b,q in parts:
+                fragment=dict(row,start_min=float(a),end_min=float(b),duration_min=float(b-a),batch_quantity=float(q))
+                replacements.append(fragment)
+            result["operations"][index:index+1]=replacements
+            if "generic_operations" in result:
+                if result["generic_operations"] != rows:
+                    continue
+                result["generic_operations"]=deepcopy(result["operations"])
+            end=max(r["end_min"] for r in result["operations"])
+            result["duration_minutes"]=end
+            if "fitness" in result:
+                if base["fitness"]!=base["duration_minutes"]:
+                    continue
+                result["fitness"]=end
+            origin=datetime.fromisoformat(model["start"])
+            if "finish" in result:
+                result["finish"]=(origin+timedelta(minutes=end)).isoformat()
+            for batch in result.get("batches",[]):
+                if batch.get("batch_id")==row.get("batch_id") and batch.get("order")==row.get("order"):
+                    batch["end_min"]=float(parts[-1][1])
+                    if "end" in batch:
+                        batch["end"]=(origin+timedelta(minutes=batch["end_min"])).isoformat()
+            if validate(active,result) in (None,[],()):
+                return result
+        return base
+    ga["_pp_schedule_sequence"]=schedule
