@@ -69,6 +69,127 @@ def schedule_packaging(row, equipment, ready, resource_windows, occupied, *, who
     return packaging_segments(row["batch_quantity"], rate, ready, windows, whole_units=whole_units)
 
 
+def packaging_logical_count(rows, result, equipment):
+    """Validate segment groups; count complete groups as one logical operation.
+
+    Keep physical rows for the native resource-overlap and sequence checks.
+    batch_quantity is the upstream batch size, operation_quantity is the segment.
+    """
+    import math
+    from collections import defaultdict
+    if not any("segment_index" in r or "segment_count" in r for r in rows):
+        return len(rows), []
+    groups = defaultdict(list)
+    normal = set()
+    errors = []
+
+    def key(r):
+        return tuple(r.get(k) for k in ("order", "batch_id", "operation_id", "sequence"))
+
+    def number(value):
+        if isinstance(value, bool):
+            raise ValueError("boolean quantity")
+        x = float(value)
+        if not math.isfinite(x):
+            raise ValueError("nonfinite quantity")
+        return x
+
+    def close(a, b):
+        return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-7)
+
+    variable = {"start_min", "end_min", "duration_min", "quantity",
+                "operation_quantity", "segment_index", "segment_count"}
+    calendars = (result.get("ctx") or {}).get("emp_windows", {})
+    count = 0
+    try:
+        for row in rows:
+            ident = key(row)
+            if "segment_index" in row or "segment_count" in row:
+                if any(x is None or x == "" for x in ident):
+                    raise ValueError("segment identity")
+                groups[ident].append(row)
+            else:
+                normal.add(ident)
+                count += 1
+        for ident, group in groups.items():
+            count += 1
+            first = group[0]
+            n = len(group)
+            if ident in normal or n < 2:
+                raise ValueError("duplicate or incomplete operation")
+            common = {k:v for k,v in first.items() if k not in variable}
+            machines = first.get("equipment_ids") or []
+            employees = first.get("employee_ids") or []
+            if len(machines) != 1 or not employees or first.get("materials") or first.get("material_ids"):
+                raise ValueError("ineligible resources")
+            machine = equipment.get(str(machines[0]), {})
+            profile = machine.get("timing_profile") or {}
+            unit = str(first.get("batch_unit"))
+            if machine.get("kind") != "packaging" or profile.get("timing_mode") != "rate" or profile.get("rate_unit") != unit + "/h":
+                raise ValueError("ineligible packaging")
+            rate = number(profile.get("rate_value"))
+            full = number(first.get("batch_quantity"))
+            if rate <= 0 or full <= 0:
+                raise ValueError("nonpositive quantity")
+            indices = []
+            total = 0.0
+            previous = None
+            for row in sorted(group, key=lambda r: number(r["start_min"])):
+                if {k:v for k,v in row.items() if k not in variable} != common:
+                    raise ValueError("inconsistent segment identity or resources")
+                ordinal = row.get("segment_index")
+                if type(ordinal) is not int or type(row.get("segment_count")) is not int or row["segment_count"] != n:
+                    raise ValueError("invalid segment count")
+                indices.append(ordinal)
+                a, b, d, q = (number(row[k]) for k in ("start_min", "end_min", "duration_min", "operation_quantity"))
+                if a < 0 or b <= a or q <= 0 or not close(d, b-a) or not close(q, d*rate/60) or not close(number(row["quantity"]), q):
+                    raise ValueError("invalid segment quantity or duration")
+                if unit in ("pcs", "pc", "шт") and not q.is_integer():
+                    raise ValueError("fractional item")
+                if previous is not None and a < previous-1e-8:
+                    raise ValueError("segment overlap")
+                if any(not any(a >= x-1e-8 and b <= y+1e-8 for x,y in calendars.get(e, [])) for e in employees):
+                    raise ValueError("segment outside employee calendar")
+                previous = b
+                total += q
+            if indices != list(range(1, n+1)) or not close(total, full):
+                raise ValueError("incomplete operation quantity")
+    except (ValueError, TypeError, KeyError, OverflowError):
+        errors.append("invalid_packaging_operation_segments")
+    return count, errors
+
+
+def install_packaging_validator(ga, equipment, source_path):
+    """Change only the native logical operation count, retaining all other checks."""
+    import ast
+    from pathlib import Path
+    original = ga.get("_pp_validate_generic")
+    if not callable(original) or original.__globals__ is not ga or original.__name__ != "_pp_validate_generic":
+        raise RuntimeError("packaging_validator_native_contract_changed")
+    tree = ast.parse(Path(source_path).read_text())
+    matches = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+               and n.name == original.__name__ and n.lineno == original.__code__.co_firstlineno]
+    if len(matches) != 1:
+        raise RuntimeError("packaging_validator_source_not_unique")
+    node = matches[0]
+    target = ast.dump(ast.parse("len(rows) != expected", mode="eval").body, include_attributes=False)
+    indices = [i for i, stmt in enumerate(node.body)
+               if isinstance(stmt, ast.If) and ast.dump(stmt.test, include_attributes=False) == target]
+    if len(indices) != 1 or [a.arg for a in node.args.args] != ["model", "res"]:
+        raise RuntimeError("packaging_validator_count_contract_changed")
+    i = indices[0]
+    replacement = ast.parse(
+        "logical_count, segment_errors = _pp_packaging_logical_count(rows, res)\n"
+        "errs.extend(segment_errors)\n"
+    ).body
+    node.body[i].test = ast.parse("logical_count != expected", mode="eval").body
+    node.body[i:i] = replacement
+    ga["_pp_packaging_logical_count"] = lambda rows, res: packaging_logical_count(rows, res, equipment)
+    module = ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[]))
+    exec(compile(module, str(source_path), "exec"), ga)
+    return ga["_pp_validate_generic"]
+
+
 def install_packaging_split(ga, model, pins):
     """Evaluate split candidates in the native scheduler before scoring."""
     from copy import deepcopy
@@ -78,6 +199,7 @@ def install_packaging_split(ga, model, pins):
     if pins or not callable(original) or not callable(validate):
         return
     equipment = {str(e["id"]): e for e in model.get("equipment", [])}
+    validate = install_packaging_validator(ga, equipment, SOURCE)
 
     def schedule(active, order_ids):
         base = original(active, order_ids)
