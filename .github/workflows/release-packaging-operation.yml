@@ -63,6 +63,7 @@ jobs:
                   ga["_pack_qa_trace"]=trace
           '''+start_hook)
           markers=[('        base = original(active, order_ids)','        trace["called"]=True'),('            parts = schedule_packaging','            trace["calculated"]=True'),('            if not parts or','            trace["split"] |= bool(parts and len(parts)>1)'),('                return result\n        return base','                trace["accepted"]=True')]
+          markers.extend([('            if not parts or','            if synthetic and parts: trace["segments"]=[(float(a),float(b),float(q)) for a,b,q in parts]'),('            if abs(sum','            trace["earlier_finish"]=True'),('            result=deepcopy(base)','            trace["duration_matches"]=True'),('            end=max(r','            trace["rows_built"]=True'),('            if validate(active,result)','            trace["validation_reached"]=True')])
           for marker,statement in markers:
               assert edited.count(marker)==1
               edited=edited.replace(marker,statement+'\n'+marker)
