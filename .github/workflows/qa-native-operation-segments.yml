@@ -91,26 +91,40 @@ jobs:
                       'orders':[{'id':'QA','quantity':qty,'area':qty,'unit':'m2','technical_process_id':'P'}],
                       'technical_processes':[{'id':'P','name':'QA','operations':[{'id':'OP_SORT','name':'QA sort','sequence':1,'duration_min':30,'resource_requirements':[req('equipment','SORT'),req('employee','E1')]},{'id':'OP_PACK','name':'QA packing','sequence':2,'duration_min':pack_min,'allow_split':split,'resource_requirements':[req('equipment','PACK'),req('employee','E2')]}]}],
                       'materials':[],'constraints':[],'setup_rules':[]}
-          for start,offset in [('2026-12-01T11:15:00',105),('2026-12-01T16:15:00',945)]:
-              m=model(start)
-              res=ns['_pp_schedule_sequence'](m,['QA'])
-              rows=res['operations']
-              actual=[(r['start_min'],r['end_min'],r.get('operation_quantity',200)) for r in rows]
-              print('NATIVE_ALLOCATION_RESULT',start,actual)
-              assert actual==[(0,30,200),(30,45,60),(offset,offset+35,140)],'native reservation schedule mismatch'
-              assert not ns['_pp_validate_generic'](m,res),'native validator rejected split'
-              bad=deepcopy(res);bad['operations'][-1]['operation_quantity']=139
-              assert ns['_pp_validate_generic'](m,bad),'native validator missed lost quantity'
-              print('NATIVE_ALLOCATION_VALIDATED',start)
-          m=model('2026-12-01T11:00:00',30)
+          # The embedded primitive uses day-relative calendars. The production
+          # adapter aligns them to the configured start; exercise the primitive
+          # at midnight to avoid mixing those two coordinate systems.
+          start='2026-12-01T00:00:00'
+          m=model(start)
+          m['technical_processes'][0]['operations'][0]['duration_min']=225
+          ctx=ns['_pp_ctx'](m)
+          print('NATIVE_TEST_CALENDAR',ctx['emp_windows']['E2'][:4])
           res=ns['_pp_schedule_sequence'](m,['QA'])
-          assert [(r['start_min'],r['end_min']) for r in res['operations']]==[(0,30),(30,60)]
+          rows=res['operations']
+          actual=[(r['start_min'],r['end_min'],r.get('operation_quantity',200)) for r in rows]
+          print('NATIVE_ALLOCATION_RESULT',actual)
+          assert actual==[(480,705,200),(705,720,60),(780,815,140)],'native lunch reservation mismatch'
+          assert not ns['_pp_validate_generic'](m,res),'native validator rejected split'
+          bad=deepcopy(res);bad['operations'][-1]['operation_quantity']=139
+          assert ns['_pp_validate_generic'](m,bad),'native validator missed lost quantity'
+          print('NATIVE_LUNCH_ALLOCATION_VALIDATED')
+          ctx=ns['_pp_ctx'](m)
+          alloc=ns['_pp_allocate_operation_segments'](ctx,m['orders'][0],m['technical_processes'][0]['operations'][1],1005)
+          actual=[(a[0],a[1],a[5]) for a in alloc]
+          print('NATIVE_SHIFT_ALLOCATION_RESULT',actual)
+          assert actual==[(1005,1020,60),(1920,1955,140)],'native end-of-shift reservation mismatch'
+          print('NATIVE_SHIFT_ALLOCATION_VALIDATED')
+          m=model(start,30)
+          m['technical_processes'][0]['operations'][0]['duration_min']=210
+          res=ns['_pp_schedule_sequence'](m,['QA'])
+          assert [(r['start_min'],r['end_min']) for r in res['operations']]==[(480,690),(690,720)]
           assert not ns['_pp_validate_generic'](m,res)
           print('NATIVE_WHOLE_BATCH_EXACT_FIT_VALIDATED')
-          m=model('2026-12-01T11:15:00',50,split=False)
+          m=model(start,50,split=False)
+          m['technical_processes'][0]['operations'][0]['duration_min']=225
           res=ns['_pp_schedule_sequence'](m,['QA'])
           assert len(res['operations'])==2
-          assert res['operations'][-1]['start_min']==105
+          assert res['operations'][-1]['start_min']==780
           assert not ns['_pp_validate_generic'](m,res)
           print('NATIVE_NON_SPLIT_POLICY_VALIDATED')
           PY
