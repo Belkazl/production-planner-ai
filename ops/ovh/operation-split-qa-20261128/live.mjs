@@ -40,7 +40,22 @@ async function verifyWindow(startTime, nextOffset) {
  const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:30000});
  await opt.click();assert.ok((await posted).status()<400,"optimizer request accepted");
  let final;
- for(let i=0;i<130;i++){const p=await request("/api/plan-progress");if(p.data?.result?.valid===true&&p.data?.running!==true){final=p.data.result;break;}await page.waitForTimeout(1000);}
+ let previousPhase=null;
+ for(let i=0;i<130;i++){
+   const p=await request("/api/plan-progress");
+   const phase=String(p.data?.phase||"");
+   if(phase!==previousPhase){
+      console.log("SYNTHETIC_OPTIMIZER_PHASE", phase.replace(/[^a-z0-9_-]/gi,"").slice(0,64),p.status);
+      previousPhase=phase;
+   }
+   if(p.data?.result?.valid===true&&p.data?.running!==true){final=p.data.result;break;}
+   if(p.data?.running!==true&&["failed","invalid","timed_out","interrupted","stale"].includes(phase)){
+     const known=String(p.data?.error||"").match(/^[a-z][a-z0-9_]{2,80}$/);
+     console.log("SYNTHETIC_OPTIMIZER_FAILURE",phase,known?known[0]:"unclassified");
+     throw Error("native optimizer failed: "+phase);
+   }
+   await page.waitForTimeout(1000);
+ }
  assert.ok(final,"valid native optimization completed");
  const rows=(final.operations||[]).filter(o=>o.operation_id==="FIRE"||o.operation_id==="PACK_OP"||/QA furnace|QA packing/.test(String(o.operation_name||o.name||"")));
  assert.ok(rows.length>=2,"expected native operation rows");
