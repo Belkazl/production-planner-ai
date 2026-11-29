@@ -127,5 +127,34 @@ jobs:
           assert res['operations'][-1]['start_min']==780
           assert not ns['_pp_validate_generic'](m,res)
           print('NATIVE_NON_SPLIT_POLICY_VALIDATED')
+          # Use the production timing functions and capacity expansion, not
+          # a synthetic replacement for either.
+          def install_declarations(tree,namespace):
+              declarations=[n for n in tree.body if isinstance(n,ast.FunctionDef)
+                or (isinstance(n,ast.Import) and all(x.name.split('.')[0] in allowed for x in n.names))
+                or (isinstance(n,ast.ImportFrom) and n.module and n.module.split('.')[0] in allowed)]
+              exec(compile(ast.fix_missing_locations(ast.Module(body=declarations,type_ignores=[])),'<native-patch>','exec',dont_inherit=True),namespace)
+          timing=core('PP_TIMING_PROFILE_V1_INSTALL',{'_pp_v1_duration','_pp_schedule_operation'})
+          install_declarations(timing,ns)
+          ns['_pp_schedule_sequence_unbatched']=ns['_pp_schedule_sequence']
+          batching=core('PP_CAPACITY_BATCHING_PATCH_CODE',{'_pp_expand_capacity_batches','_pp_schedule_sequence'})
+          install_declarations(batching,ns)
+          m=model(start,50,400)
+          m['equipment'][1]['timing_profile'].update(rate_value=240,throughput_per_hour=240)
+          m['equipment'][0]['timing_profile']['duration_min']=225
+          m['technical_processes'][0]['operations'][0]['duration_min']=225
+          res=ns['_pp_schedule_sequence'](m,['QA'])
+          rows=res['operations']
+          packs=[r for r in rows if r['operation_id']=='OP_PACK']
+          batch_total={}
+          for r in packs:
+              bid=r['batch_id']
+              batch_total[bid]=batch_total.get(bid,0)+r.get('operation_quantity',r['batch_quantity'])
+          print('NATIVE_CAPACITY_TIMING_SUMMARY',len(res['batches']),len(rows),[(r['batch'],r['start_min'],r['end_min'],r.get('operation_quantity',r['batch_quantity'])) for r in packs])
+          assert len(res['batches'])==2 and len(batch_total)==2 and all(abs(q-200)<1e-7 for q in batch_total.values()),'capacity wrapper changed upstream batch quantities'
+          assert len(packs)>2,'no independent packing segments were emitted'
+          assert sum(batch_total.values())==400
+          print('NATIVE_CAPACITY_TIMING_VALIDATED')
+
           PY
           REMOTE
