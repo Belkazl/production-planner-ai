@@ -1,0 +1,116 @@
+name: Release native operation segmentation with end-to-end regression
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/release-native-operation-segments.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Verify privately tested exact source and regression suite
+        run: |
+          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = 58621b40b83341e1faa64338aa6ad8bcc2ea7c50
+          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 0583e32c1bf9eeb177e828e356366dcda5b35fda
+          python3 ops/ovh/operation-split-20261129/test_operation_segments_native.py
+          node --check ops/ovh/operation-split-qa-20261128/live.mjs
+          node --check ops/ovh/operation-split-20261129/live_early_fit.mjs
+          node --check ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs
+      - run: npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+      - name: Deploy through existing OVH release mechanism and verify live plans
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" "$USER@$HOST")
+          stage="liftorbit-migration/patch-backups/native-segments-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "${sshcmd[@]}" "umask 077; mkdir '$stage' && cat > '$stage/segments.py'" < ops/ovh/operation-split-20261129/operation_segments_native.py
+          "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          b="$HOME/$1"
+          cd "$HOME/liftorbit-migration/sources/current/ga/ga_workers"
+          target=full_runtime_adapter.py
+          module=operation_segments_native.py
+          test ! -e "$module"
+          cp -p "$target" "$b/original.py"
+          python3 - "$b" <<'PY'
+          import ast, sys, pathlib
+          b=pathlib.Path(sys.argv[1])
+          source=pathlib.Path('full_runtime_adapter.py').read_text()
+          anchor='    install_packaging_early_fit(ga, normalized, pins)\n'
+          assert source.count(anchor)==1 and 'install_native_operation_segments' not in source
+          imports=[n for n in ast.walk(ast.parse(source)) if isinstance(n,ast.ImportFrom) and any(a.name=='install_operation_interleave' for a in n.names)]
+          assert len(imports)==1,'existing package import contract changed'
+          ref=imports[0]
+          assert ref.module and ref.module.endswith('operation_interleave')
+          module='.'*ref.level+ref.module[:-len('operation_interleave')]+'operation_segments_native'
+          hook='    from '+module+' import install_native_operation_segments\n    install_native_operation_segments(ga, SOURCE, pins)\n'
+          candidate=source.replace(anchor,anchor+hook)
+          compile(candidate,'full_runtime_adapter.py','exec')
+          compile((b/'segments.py').read_text(),'operation_segments_native.py','exec')
+          (b/'candidate.py').write_text(candidate)
+          print('NATIVE_SEGMENT_SOURCE_PREPARED')
+          PY
+          cmp "$target" "$b/original.py"
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
+          restore(){
+            rc=$?
+            trap - ERR
+            cp -p "$b/original.py" "$target"
+            if test -f "$module" && cmp -s "$module" "$b/segments.py"; then rm "$module"; fi
+            sudo -n /usr/local/sbin/liftorbit-ops update >"$b/restore.log" 2>&1
+            sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
+            echo NATIVE_SEGMENT_INSTALL_ROLLBACK_PASS
+            exit "$rc"
+          }
+          trap restore ERR
+          cp "$b/segments.py" "$module"
+          cp "$b/candidate.py" "$target"
+          sudo -n /usr/local/sbin/liftorbit-ops update >"$b/update.log" 2>&1
+          for attempt in $(seq 1 48); do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1 && curl -fsS --max-time 8 https://app.liftorbit.app/ >/dev/null; then break; fi
+            sleep 5
+          done
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
+          trap - ERR
+          echo NATIVE_SEGMENT_DEPLOYED_SMOKE_PASS
+          REMOTE
+          if node ops/ovh/operation-split-qa-20261128/live.mjs && node ops/ovh/operation-split-20261129/live_early_fit.mjs && node ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs; then
+            echo NATIVE_SEGMENT_RELEASE_ACCEPTED
+          else
+            "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          b="$HOME/$1"
+          cd "$HOME/liftorbit-migration/sources/current/ga/ga_workers"
+          cmp full_runtime_adapter.py "$b/candidate.py"
+          cmp operation_segments_native.py "$b/segments.py"
+          cp -p "$b/original.py" full_runtime_adapter.py
+          rm operation_segments_native.py
+          sudo -n /usr/local/sbin/liftorbit-ops update >"$b/restore.log" 2>&1
+          for attempt in $(seq 1 48); do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then echo NATIVE_SEGMENT_ROLLBACK_SMOKE_PASS; exit 0; fi
+            sleep 5
+          done
+          exit 1
+          REMOTE
+            exit 1
+          fi
