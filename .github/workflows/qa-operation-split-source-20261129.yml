@@ -29,13 +29,29 @@ jobs:
           import ast, os
           from pathlib import Path
           root=Path.home()/'liftorbit-migration'
-          source=root/'sources/current/ga'
-          for relative in ('sources/ovh-app/current/ga_python_workers/ga_workers/full_runtime_adapter.py',
-                           'sources/ovh-app/current/ga_python_workers/ga_workers/joint_minibatch.py',
-                           'sources/ovh-app/current/ga_python_workers/ga_workers/operation_interleave.py',
-                           'sources/current/ga/ga_workers/full_runtime_adapter.py',
-                           'sources/current/ga/ga_workers/compile_legacy_ga.py',
-                           'sources/current/ga/ga_workers/operation_interleave.py'):
-              p=root/relative
-              print('RELEASE_FILE',relative,'readable',os.access(p, os.R_OK),'writable',os.access(p, os.W_OK),'replaceable',os.access(p.parent,os.W_OK|os.X_OK))
+          worker=root/'sources/current/ga/ga_workers'
+          wanted={'evaluate_feasibility','_batch_signature','_shift_repair_or_reject','_shift_native_calendar_violation','run','_namespace','install_joint_minibatch_search'}
+          fields=set('operations generic_operations batches order batch batch_id batch_quantity quantity operation_quantity operation_id sequence duration_min start_min end_min equipment_ids employee_ids ctx emp_windows valid errors duration_minutes fitness setup_operations model result plan constraints'.split())
+          class Safe(ast.NodeTransformer):
+              def visit_Constant(self,n):
+                  if isinstance(n.value,str) and n.value not in fields:
+                      return ast.copy_location(ast.Constant('<text>'),n)
+                  return n
+          for name in ('full_runtime_adapter.py','joint_minibatch.py'):
+              tree=ast.parse((worker/name).read_text())
+              for n in tree.body:
+                  if not isinstance(n,ast.FunctionDef) or n.name not in wanted:continue
+                  print('FN',name,n.name)
+                  for q in ast.walk(n):
+                      if isinstance(q,ast.Call):
+                          fn=ast.unparse(q.func)
+                          if any(k in fn for k in ('verify_constraints','format_result','_batch_signature','_shift_repair_or_reject','_pp_validate_generic','evaluate_feasibility','install_joint_minibatch_search','install_operation_interleave','progress','_assert_owned','_namespace','_shift_native_calendar_violation')):
+                              print('CALL',q.lineno,ast.unparse(Safe().visit(q))[:350])
+                      if n.name in ('_batch_signature','evaluate_feasibility','_shift_native_calendar_violation','_shift_repair_or_reject') and isinstance(q,(ast.Assign,ast.If,ast.Return)):
+                          x=q.test if isinstance(q,ast.If) else q
+                          print('CHECK',q.lineno,ast.unparse(Safe().visit(x))[:300])
+                      if n.name=='run' and isinstance(q,ast.ExceptHandler):
+                          print('HANDLER',q.lineno,ast.unparse(q.type) if q.type else 'all')
+          for path in [root/'patch-backups/packing-46288698687-1/original.py',worker/'full_runtime_adapter.py']:
+              print('FILE_CHECK',path.name,path.is_file())
           PY
