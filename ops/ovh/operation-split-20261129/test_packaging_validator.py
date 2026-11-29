@@ -91,5 +91,24 @@ class ValidationTests(unittest.TestCase):
         res["operations"].append(extra)
         self.assertIn("overlap",self.validate({"expected":3},res))
 
+    def test_embedded_native_source(self):
+        p=Path(self.temp.name)/"embedded.py"
+        p.write_text("exec(" + repr(NATIVE) + ")")
+        ns={}
+        exec(compile(p.read_text(),str(p),"exec"),ns)
+        self.assertEqual(ns["_pp_validate_generic"].__code__.co_filename,"<string>")
+        validate=install_packaging_validator(ns,EQUIPMENT,p)
+        self.assertEqual(validate({"expected":2},fixture()),[])
+
+    def test_reject_different_executing_contract(self):
+        p=Path(self.temp.name)/"different.py"
+        p.write_text(NATIVE.replace('return sorted(set(errs))','return sorted(errs)'))
+        ns={}
+        exec(compile(NATIVE,"<string>","exec"),ns)
+        original=ns["_pp_validate_generic"]
+        with self.assertRaises(RuntimeError):
+            install_packaging_validator(ns,EQUIPMENT,p)
+        self.assertIs(ns["_pp_validate_generic"],original)
+
 if __name__=="__main__":
     unittest.main()
