@@ -50,6 +50,22 @@ jobs:
           anchor='    install_operation_interleave(ga, normalized, objective=objective, pins=pins)\n'
           assert source.count(anchor)==1 and 'install_packaging_split' not in source
           edited=source.replace(anchor,anchor+'    install_packaging_split(ga, normalized, pins)\n')+'\n'+(b/'packaging.py').read_text()
+          final_anchor='    _assert_owned(result,normalized)\n'
+          assert edited.count(final_anchor)==1
+          edited=edited.replace(final_anchor,final_anchor+"""    if ga.get('_pack_qa_trace') is not None:
+                  result=dict(result,packaging_qa_trace=dict(ga['_pack_qa_trace']))
+          """)
+          start_hook='    original = ga.get("_pp_schedule_sequence")'
+          assert edited.count(start_hook)==1
+          edited=edited.replace(start_hook,'''    synthetic=[o.get("id") for o in model.get("orders",[])]==["SPLIT-QA-1"]
+              trace=dict(called=False,calculated=False,split=False,accepted=False)
+              if synthetic:
+                  ga["_pack_qa_trace"]=trace
+          '''+start_hook)
+          markers=[('        base = original(active, order_ids)','        trace["called"]=True'),('            parts = schedule_packaging','            trace["calculated"]=True'),('            if not parts or','            trace["split"] |= bool(parts and len(parts)>1)'),('                return result\n        return base','                trace["accepted"]=True')]
+          for marker,statement in markers:
+              assert edited.count(marker)==1
+              edited=edited.replace(marker,statement+'\n'+marker)
           compile(edited,str(target),'exec')
           (b/'candidate.py').write_text(edited)
           PY
@@ -64,6 +80,7 @@ jobs:
           done
           sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
           REMOTE
+          sed -i '/ const rows=(final.operations/i\ console.log("SYNTHETIC_PACKAGING_TRACE", JSON.stringify(final.packaging_qa_trace ?? null));' ops/ovh/operation-split-qa-20261128/live.mjs
           if ! node ops/ovh/operation-split-qa-20261128/live.mjs; then
             "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
           set -euo pipefail
