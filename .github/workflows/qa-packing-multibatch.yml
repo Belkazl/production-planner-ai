@@ -1,0 +1,25 @@
+name: Verify whole packing early fit on a multi-order production flow
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths:
+      - .github/workflows/qa-packing-multibatch.yml
+      - ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify five-stage synthetic production schedule on current release
+        run: |
+          node --check ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+          node ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs
