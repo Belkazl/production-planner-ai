@@ -330,6 +330,16 @@ def _native_nodes(source_path,names):
                 yield node,tree
             elif isinstance(node,ast.Constant) and isinstance(node.value,str) and any("def "+name in node.value for name in names):
                 yield from scan(node.value,depth+1)
+    if source_path is not None and Path(source_path).is_file():
+        # Extract top-level declarations without parsing the surrounding
+        # generated application. Original compiler context is checked below.
+        import re
+        text = Path(source_path).read_text()
+        pattern = r"^def (?:" + "|".join(map(re.escape,names)) + r")\s*\("
+        for match in re.finditer(pattern, text, re.MULTILINE):
+            tail = text[match.start():]
+            boundary = re.search(r"\n(?=[^\s#])", tail)
+            yield from scan(tail[:boundary.start()+1] if boundary else tail)
     raw=os.environ.get("PP_GENERIC_CORE_B64","")
     if raw:
         yield from scan(raw)
@@ -339,11 +349,6 @@ def _native_nodes(source_path,names):
                 data=gzip.decompress(data)
             yield from scan(data.decode())
         except (ValueError,UnicodeError,OSError):pass
-    # A supplied embedded core is authoritative. Only (small) standalone
-    # fixtures use the source path; never parse the complete generated worker.
-    if not raw and source_path is not None and Path(source_path).is_file():
-        if Path(source_path).stat().st_size <= 1024 * 1024:
-            yield from scan(Path(source_path).read_text())
 
 
 def _code_signature(code):
