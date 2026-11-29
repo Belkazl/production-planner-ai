@@ -50,6 +50,12 @@ async function verifyWindow(startTime, nextOffset) {
  for(let i=0;i<240;i++){
    const p=await request("/api/plan-progress");
    const phase=String(p.data?.phase||"");
+   if(i%20===0){
+      const pstate=p.data||{};
+      console.log("SYNTHETIC_PLAN_STATUS", JSON.stringify({elapsedPolls:i, running:pstate.running===true, valid:pstate.result?.valid===true,
+        hasResult:!!pstate.result, generation:Number.isFinite(pstate.generation)?pstate.generation:null,
+        hasError:!!pstate.error, hasPreview:!!pstate.preview}));
+   }
    if(phase!==previousPhase){
       console.log("SYNTHETIC_OPTIMIZER_PHASE", phase.replace(/[^a-z0-9_-]/gi,"").slice(0,64),p.status);
       previousPhase=phase;
