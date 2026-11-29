@@ -28,56 +28,61 @@ jobs:
           printf '%s\n' "$KH" > "$d/kh"
           chmod 600 "$d/key" "$d/kh"
           sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" "$USER@$HOST")
-          "${sshcmd[@]}" python3 -B - <<'PY'
-          import ast, os, json, base64, gzip
+          python3 ops/ovh/operation-split-20261129/test_packaging_validator.py
+          stage="liftorbit-migration/packing-validator-qa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "${sshcmd[@]}" "umask 077; mkdir '$stage' && cat > '$stage/packing.py'" < ops/ovh/operation-split-20261129/packaging_segments.py
+          "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          cd "$HOME/$1"
+          trap 'rm -f packing.py native-fixture.py' EXIT
+          python3 -B - <<'PY'
+          import ast, os, json, base64, gzip, runpy
           from pathlib import Path
+          from copy import deepcopy
           root=Path.home()/'liftorbit-migration'
-          worker=root/'sources/current/ga/ga_workers'
-          prev=root/'patch-backups/packing-46287392358-1'
-          print('ROLLBACK_MATCH', (worker/'full_runtime_adapter.py').read_bytes()==(prev/'original.py').read_bytes())
-          # Inspect only the specific validation contracts. Never emit runtime source, config values or customer data.
           cfg=json.loads((root/'production/current/ga-worker.json').read_text())
           raw=cfg.get('PP_GENERIC_CORE_B64')
-          sources=[]
-          if isinstance(raw,str):
-              try:
-                  data=base64.b64decode(raw)
-                  if data.startswith(bytes([31,139])):data=gzip.decompress(data)
-                  sources.append(data.decode())
-              except (ValueError,UnicodeError):pass
-          for source in sources:
-              tree=ast.parse(source)
-              for n in ast.walk(tree):
-                  if isinstance(n,ast.FunctionDef) and n.name=='_pp_validate_generic':
-                      print('NATIVE_VALIDATOR_ARGS',[a.arg for a in n.args.args])
-                      for s in n.body:
-                          if isinstance(s,ast.If) and ast.unparse(s.test)=='len(rows) != expected':
-                              err=s.body[0]
-                              if isinstance(err,ast.Expr) and isinstance(err.value,ast.Call):
-                                  val=err.value.args[0]
-                                  if isinstance(val,ast.Constant) and isinstance(val.value,str) and 'operation' in val.value.lower() and len(val.value)<100 and all(c.isalnum() or c in '_- ' for c in val.value):
-                                      print('EXACT_COUNT_ERROR',val.value)
-                                  else:
-                                      print('COUNT_ERROR_EXPRESSION_TYPE',type(val).__name__)
-                                      if isinstance(val,ast.JoinedStr):
-                                          print('COUNT_ERROR_PARTS',[(type(v).__name__,v.value if isinstance(v,ast.Constant) and isinstance(v.value,str) and len(v.value)<80 and 'operation' in v.value.lower() else None) for v in val.values])
-          for name in ('compile_legacy_ga.py','full_runtime_adapter.py','joint_minibatch.py'):
-              source=(worker/name).read_text()
-              tree=ast.parse(source)
-              for n in ast.walk(tree):
-                  if isinstance(n,ast.FunctionDef) and n.name in ('_namespace','build','assemble_active_patch_chain','_batch_signature','evaluate_feasibility','run'):
-                      print('FUNCTION',name,n.name)
-                      for q in ast.walk(n):
-                          if isinstance(q,ast.Call):
-                              fn=ast.unparse(q.func)
-                              if any(k in fn for k in ('compile','exec','validate_generic','verify_constraints','format_result','_batch_signature','_namespace','install_joint_minibatch_search','install_operation_interleave','ensure_compiled','repair_candidate')):
-                                  print('CALL',q.lineno,fn,'args',[(type(a).__name__,a.id if isinstance(a,ast.Name) else None) for a in q.args])
-                          if isinstance(q,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ('ns','ga','source','src','actual','quantity') for t in q.targets):
-                              print('ASSIGN_SHAPE',q.lineno,[t.id for t in q.targets if isinstance(t,ast.Name)],type(q.value).__name__,ast.unparse(q.value.func) if isinstance(q.value,ast.Call) else '')
-          # Extract only categorical error indicators from the previous deployment log.
-          for name in ('update.log','restore.log'):
-              f=prev/name
-              if f.is_file():
-                  s=f.read_text(errors='replace')
-                  print('DEPLOY_LOG_SUMMARY',name,{'error':s.lower().count('error'),'failed':s.lower().count('failed'),'success':s.lower().count('success')})
+          assert isinstance(raw,str)
+          candidates=[raw]
+          try:
+              data=base64.b64decode(raw)
+              if data.startswith(bytes([31,139])):data=gzip.decompress(data)
+              candidates.append(data.decode())
+          except (ValueError,UnicodeError,OSError):pass
+          pack=runpy.run_path('packing.py')
+          source=Path('native-fixture.py')
+          source.write_text('pass\n')
+          os.environ['PP_GENERIC_CORE_B64']=raw
+          nodes=list(pack['_packaging_validator_nodes'](source))
+          assert nodes,'no embedded native validator found'
+          target=ast.dump(ast.parse('len(rows) != expected',mode='eval').body,include_attributes=False)
+          matches=[n for n in nodes if any(isinstance(s,ast.If) and ast.dump(s.test,include_attributes=False)==target for s in n.body)]
+          assert len(matches)==1,'expected exactly one native count contract'
+          node=matches[0]
+          # Instantiate the exact native count/physical validation function in a private process.
+          ns={'_pp_sid':lambda x:str(x)}
+          exec(compile(ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[])),'<string>','exec',dont_inherit=True),ns)
+          native=ns['_pp_validate_generic']
+          print('NATIVE_VALIDATOR_SYMBOLS',[n for n in native.__code__.co_names if n.startswith('_pp_')])
+          model={'orders':[{'id':'QA','technical_process_id':'P'}],'technical_processes':[{'id':'P','operations':[{'id':'FIRE'},{'id':'PACK_OP'}]}]}
+          equipment={'PACK':{'kind':'packaging','timing_profile':{'timing_mode':'rate','rate_value':240,'rate_unit':'m2/h'}}}
+          validate=pack['install_packaging_validator'](ns,equipment,source)
+          for offset in (105,945):
+              row=dict(order='QA',batch_id='QA.1',batch_quantity=200,batch_unit='m2',operation_id='PACK_OP',sequence=2,equipment_ids=['PACK'],employee_ids=['E2'],materials=[])
+              rows=[dict(row,operation_id='FIRE',sequence=1,equipment_ids=['OVEN'],employee_ids=['E1'],start_min=0,end_min=30,duration_min=30),
+                    dict(row,start_min=30,end_min=45,duration_min=15,quantity=60,operation_quantity=60,segment_index=1,segment_count=2),
+                    dict(row,start_min=offset,end_min=offset+35,duration_min=35,quantity=140,operation_quantity=140,segment_index=2,segment_count=2)]
+              res={'operations':rows,'ctx':{'emp_windows':{'E1':[(0,45)],'E2':[(0,45),(offset,offset+150)]}}}
+              old=native(model,res)
+              new=validate(model,res)
+              assert old and not new,'actual native validator did not accept complete packaging fragments'
+              print('NATIVE_VALIDATOR_ACCEPTS',offset,'segments',[(r['start_min'],r['end_min'],r.get('operation_quantity',r['batch_quantity'])) for r in rows])
+              bad=deepcopy(res);bad['operations'][2]['operation_quantity']=139
+              assert validate(model,bad),'volume mismatch not detected'
+              bad=deepcopy(res);bad['operations'][0]['end_min']=35
+              assert validate(model,bad),'precedence violation not detected'
+              bad=deepcopy(res);bad['operations'][2].update(start_min=offset-10,end_min=offset+25)
+              assert validate(model,bad),'calendar violation not detected'
+              print('NATIVE_VALIDATOR_REJECTS_INVALID',offset)
           PY
+          REMOTE
