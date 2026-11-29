@@ -39,8 +39,12 @@ def _scaled_order(order,quantity):
     result=dict(order)
     result["quantity"]=quantity
     result["area"]=quantity
-    if "batch_quantity" in result:
-        result["batch_quantity"]=quantity
+    # Capacity expansion uses _batch_quantity for the native timing profile.
+    # Only this temporary allocation view is scaled; the original batch metadata
+    # and the final exported batch identity/quantity remain unchanged.
+    for key in ("batch_quantity","_batch_quantity"):
+        if key in result:
+            result[key]=quantity
     return result
 
 
