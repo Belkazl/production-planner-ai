@@ -6,6 +6,8 @@ operation has been allocated and its quantities and consumption reconcile.
 """
 import ast
 import base64
+import dis
+import bisect
 import gzip
 import math
 import os
@@ -338,10 +340,26 @@ def _native_nodes(source_path,names):
 
 
 def _code_signature(code):
-    return (code.co_code,code.co_names,code.co_varnames,code.co_freevars,code.co_cellvars,
+    """Compare native instructions, ignoring only line-layout NOPs/caches.
+
+    Branch destinations and exception regions are normalized to instruction
+    indices. Names, constants, locals and all meaningful opcodes must match.
+    """
+    instructions=[i for i in dis.get_instructions(code) if i.opname not in {"NOP","CACHE","EXTENDED_ARG"}]
+    offsets=[i.offset for i in instructions]
+    jump_ops=set(dis.hasjabs)|set(dis.hasjrel)
+    def index(offset):
+        return bisect.bisect_left(offsets,offset)
+    def operand(i):
+        if i.opcode in jump_ops and isinstance(i.argval,int):
+            return index(i.argval)
+        return i.arg
+    operations=tuple((i.opname,operand(i)) for i in instructions)
+    exceptions=tuple((index(x.start),index(x.end),index(x.target),x.depth,x.lasti)
+                     for x in dis.Bytecode(code).exception_entries)
+    return ((operations,exceptions),code.co_names,code.co_varnames,code.co_freevars,code.co_cellvars,
             code.co_flags,code.co_argcount,code.co_posonlyargcount,code.co_kwonlyargcount,
             tuple(_code_signature(c) if isinstance(c,types.CodeType) else c for c in code.co_consts))
-
 
 def _exact_node(fn,nodes):
     if not isinstance(fn,types.FunctionType) or fn.__closure__:
