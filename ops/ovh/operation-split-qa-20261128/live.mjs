@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url);
 const {chromium}=require("/tmp/liftorbit-operation-split-qa/node_modules/playwright-core");
 const base="https://app.liftorbit.app";
 const browser=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox","--disable-dev-shm-usage"]});
-try {
+async function verifyWindow(startTime, nextOffset) {
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  await page.goto(base+"/",{waitUntil:"domcontentloaded",timeout:45000});
  const request=async(path,method="GET",body=null)=>page.evaluate(async({path,method,body})=>{
@@ -14,12 +14,12 @@ try {
  },{path,method,body});
  const registered=await request("/api/auth/register","POST",{email:"operation-split-qa-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Isolated operation split QA"});
  assert.equal(registered.status,200,"isolated QA registration");
- const date=new Date();date.setUTCDate(date.getUTCDate()+2);while([0,6].includes(date.getUTCDay()))date.setUTCDate(date.getUTCDate()+1);
+ const date=new Date();date.setUTCDate(date.getUTCDate()+2);while([0,5,6].includes(date.getUTCDay()))date.setUTCDate(date.getUTCDate()+1);
  const day=date.toISOString().slice(0,10);
  const id="prj_split_"+randomUUID().replaceAll("-","").slice(0,13);
  const requirement=(resource_type,resource_ref)=>({resource_type,match_mode:"specific",resource_ref,resource_refs:[resource_ref],quantity:1,unit:"pcs",...(resource_type==="employee"?{consumption_rule:"during_operation"}:{})});
  const equipment=[{id:"OVEN",__ppid:"OVEN",name:"QA full-cycle oven",kind:"firing",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:30}},{id:"PACK",__ppid:"PACK",name:"QA packing station",kind:"packaging",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"rate",rate_value:240,rate_unit:"m2/h",performance:240,performance_unit:"m2/h",rate_per_hour:240,quantity_per_hour:240,duration_min:50},performance:240,performance_unit:"m2/h"}];
- const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T16:15:00",equipment,autoclaves:structuredClone(equipment),employees:[{id:"E1",name:"QA furnace operator",role:"operator",shift:"day"},{id:"E2",name:"QA packer",role:"operator",shift:"day"}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders:[{id:"SPLIT-QA-1",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],technical_processes:[{id:"P",name:"QA furnace and packing",operations:[{id:"FIRE",name:"QA furnace",sequence:1,duration_min:30,resource_requirements:[requirement("equipment","OVEN"),requirement("employee","E1")]},{id:"PACK_OP",name:"QA packing",sequence:2,duration_min:50,resource_requirements:[requirement("equipment","PACK"),requirement("employee","E2")]}]}],materials:[],constraints:[],setup_rules:[]};
+ const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees:[{id:"E1",name:"QA furnace operator",role:"operator",shift:"day"},{id:"E2",name:"QA packer",role:"operator",shift:"day"}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders:[{id:"SPLIT-QA-1",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],technical_processes:[{id:"P",name:"QA furnace and packing",operations:[{id:"FIRE",name:"QA furnace",sequence:1,duration_min:30,resource_requirements:[requirement("equipment","OVEN"),requirement("employee","E1")]},{id:"PACK_OP",name:"QA packing",sequence:2,duration_min:50,resource_requirements:[requirement("equipment","PACK"),requirement("employee","E2")]}]}],materials:[],constraints:[],setup_rules:[]};
  assert.equal((await request("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"Isolated operation split QA",model,revision:1,lastPlan:null}]),"prodplan.project.active.v2":id}})).status,200);
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===1,id,{timeout:40000});
@@ -28,7 +28,7 @@ try {
  await page.locator(".side .item").filter({hasText:/^(Plan|План)$/}).click();
  const dateField=page.locator("#ppPlanningStartDate"),timeField=page.locator("#ppPlanningStartTime");
  if(await dateField.isVisible()){
-   await dateField.fill(day);await timeField.fill("16:15");
+   await dateField.fill(day);await timeField.fill(startTime);
    await page.locator("#ppPlanningStartApply").click();
    await page.waitForFunction(()=>document.querySelector(".pp-planning-start-status")?.textContent.includes("Saved")&&!window.__ppPlanningStartSaving,null,{timeout:45000});
  }
@@ -55,7 +55,19 @@ try {
  console.log("OPERATION_SPLIT_QA_RESULT",JSON.stringify(result));
  // Verify the fixture's rate/calendar first in the printed native schedule; do not infer support from upstream splitting or ambiguous schemas.
  if(!result.fullFurnace||!Number.isFinite(sum)||Math.abs(sum-200)>1e-6)throw Error("INCONCLUSIVE_FIXTURE_OR_UPSTREAM_BATCHING");
- assert.ok(packs.length>=2,"Independent operation splitting missing for the tested full-batch scenario");
- assert.ok(quantities.some(q=>Math.abs(q-60)<1e-6)&&quantities.some(q=>Math.abs(q-140)<1e-6),"Expected shift-fitting 60/140 split; inspect exact timing and rate before diagnosis");
- console.log("OPERATION_SPLIT_QA_QUANTITY_PASS");
-}finally{await browser.close();}
+ assert.equal(packs.length,2,"Exactly two packaging segments");
+ const interval=row=>[row.start_min,row.end_min,number(row)];
+ assert.deepEqual(interval(fires[0]),[0,30,200],"Single full upstream cycle");
+ packs.sort((a,b)=>a.start_min-b.start_min);
+ assert.deepEqual(packs.map(interval),[[30,45,60],[nextOffset,nextOffset+35,140]],"Quantities and exact working windows");
+ console.log("OPERATION_SPLIT_CALENDAR_PASS", day, startTime);
+ await page.close();
+}
+try {
+ const failures=[];
+ for(const [startTime,nextOffset] of [["11:15",105],["16:15",945]]){
+   try { await verifyWindow(startTime,nextOffset); }
+   catch(error){ failures.push(new Error(startTime+" "+error.message)); }
+ }
+ if(failures.length) throw new AggregateError(failures,"Operation split acceptance failed");
+} finally { await browser.close(); }
