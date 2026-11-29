@@ -183,6 +183,19 @@ class NativeSegmentsTests(unittest.TestCase):
         self.assertFalse(install_native_operation_segments(self.ga,self.path))
         self.assertIs(self.ga["_pp_schedule_sequence"],before)
 
+    def test_capacity_metadata_does_not_override_segment_quantity(self):
+        model=fixture()
+        order=model["orders"][0]
+        order.update(_batch_quantity=200,_batch_capacity=200,_batch_index=1,_batch_count=2)
+        original=deepcopy(order)
+        native=self.ga["_pp_schedule_operation"]
+        def capacity_aware(ctx,active,op,earliest):
+            op=dict(op,duration_min=active["_batch_quantity"]*0.25)
+            return native(ctx,active,op,earliest)
+        parts=allocate_operation_segments(capacity_aware,model["ctx"],order,model["technical_processes"][0]["operations"][1],30)
+        self.assertEqual([(p[0],p[1],p[5]) for p in parts],[(30,45,60),(105,140,140)])
+        self.assertEqual(order,original)
+
 
 if __name__=="__main__":
     unittest.main()
