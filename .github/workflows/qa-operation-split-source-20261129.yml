@@ -29,43 +29,26 @@ jobs:
           import ast, json, base64, gzip
           from pathlib import Path
           cfg=json.loads((Path.home()/'liftorbit-migration/production/current/ga-worker.json').read_text())
-          def decoded(key):
-              raw=cfg.get(key)
-              if not isinstance(raw,str):return []
-              out=[raw]
-              try:
-                  data=base64.b64decode(raw)
-                  if data.startswith(bytes([31,139])):data=gzip.decompress(data)
-                  out.append(data.decode())
-              except (ValueError,UnicodeError,OSError):pass
-              return out
-          targets={'_pp_schedule_operation','_pp_schedule_sequence','_pp_ctx','_pp_assign_at','_pp_candidate_times','_pp_validate_generic'}
-          def shape(n):
-              if isinstance(n,ast.Name):return ('name',n.id)
-              if isinstance(n,ast.Tuple):return ('tuple',[shape(x) for x in n.elts])
-              if isinstance(n,ast.List):return ('list',[shape(x) for x in n.elts])
-              if isinstance(n,ast.Dict):return ('dict',[k.value if isinstance(k,ast.Constant) and isinstance(k.value,str) and k.value.isidentifier() else type(k).__name__ for k in n.keys])
-              if isinstance(n,ast.Call):return ('call',n.func.id if isinstance(n.func,ast.Name) else n.func.attr if isinstance(n.func,ast.Attribute) else 'other')
-              if isinstance(n,ast.Constant):return ('constant',type(n.value).__name__)
-              if isinstance(n,ast.Subscript):return ('subscript',shape(n.value),n.slice.value if isinstance(n.slice,ast.Constant) and isinstance(n.slice.value,str) and n.slice.value.isidentifier() else type(n.slice).__name__)
-              return type(n).__name__
           seen=set()
-          def inspect(source,label):
-              if source in seen:return
+          targets={'_pp_schedule_operation','_pp_schedule_sequence','_pp_schedule_sequence_unbatched','_pp_assign_at','_pp_validate_generic','_pp_expand_capacity_batches'}
+          def inspect(source,label,depth=0):
+              if source in seen or depth>4:return
               seen.add(source)
               try:tree=ast.parse(source)
               except SyntaxError:return
               for n in ast.walk(tree):
                   if isinstance(n,ast.FunctionDef) and n.name in targets:
-                      print('CONTRACT_FUNCTION',label,n.name,n.lineno,n.end_lineno)
-                      for q in ast.walk(n):
-                          if isinstance(q,ast.Return):print('RETURN_SHAPE',q.lineno,shape(q.value))
-                          elif isinstance(q,ast.Assign):
-                              if isinstance(q.value,ast.Call) or isinstance(q.value,(ast.Tuple,ast.Dict)):
-                                  print('ASSIGN_SHAPE',q.lineno,[shape(t) for t in q.targets],shape(q.value))
-                          elif isinstance(q,ast.Call) and isinstance(q.func,ast.Attribute) and q.func.attr in ('append','extend'):
-                              print('APPEND_SHAPE',q.lineno,shape(q.func.value),[shape(a) for a in q.args])
-                  elif isinstance(n,ast.Constant) and isinstance(n.value,str) and 'def _pp_schedule_sequence' in n.value:inspect(n.value,label+' embedded')
-          for key in ('PP_GENERIC_CORE_B64','PP_CAPACITY_BATCHING_PATCH_CODE'):
-              for source in decoded(key):inspect(source,key)
+                      print('ACTIVE_PATCH_INTERFACE',label,n.name,[a.arg for a in n.args.args],sorted({q.func.id for q in ast.walk(n) if isinstance(q,ast.Call) and isinstance(q.func,ast.Name) and q.func.id.startswith('_pp_')}))
+                  elif isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id in targets for t in n.targets):
+                      print('ACTIVE_PATCH_ALIAS',label,[t.id for t in n.targets if isinstance(t,ast.Name)],n.value.id if isinstance(n.value,ast.Name) else type(n.value).__name__)
+                  elif isinstance(n,ast.Constant) and isinstance(n.value,str) and any('def '+name in n.value for name in targets):
+                      inspect(n.value,label+' embedded',depth+1)
+          for key,value in cfg.items():
+              if not isinstance(value,str) or not key.startswith('PP_') or not key.endswith(('_B64','_CODE','_INSTALL','_V1','_V2')):continue
+              inspect(value,key)
+              try:
+                  data=base64.b64decode(value,validate=True)
+                  if data.startswith(bytes([31,139])):data=gzip.decompress(data)
+                  inspect(data.decode(),key)
+              except (ValueError,UnicodeError,OSError):pass
           PY
