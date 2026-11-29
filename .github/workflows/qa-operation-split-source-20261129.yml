@@ -1,0 +1,56 @@
+name: Inspect available scheduler source and test interfaces (read only)
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-operation-split-source-20261129.yml]
+permissions: {contents: read}
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Inspect source locations and AST interfaces without secrets or private source dumps
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
+          import ast, os
+          from pathlib import Path
+          root=Path.home()/'liftorbit-migration'
+          source=root/'sources/current/ga'
+          print('COMPILED_HOST_AVAILABLE',Path('/tmp/production_planner.py').is_file())
+          for p in [source, root/'sources/ovh-app/current',root/'sources/planner']:
+              print('DIR',p.relative_to(root),p.is_dir())
+              if p.is_dir():
+                  for f in sorted(p.iterdir()):
+                      print('ENTRY',f.name,'dir' if f.is_dir() else 'file')
+          for p in sorted(source.rglob('*.py')):
+              if len(p.relative_to(source).parts)>6:continue
+              if not ('tests' in p.parts or 'ga_workers' in p.parts):continue
+              try:
+                  t=ast.parse(p.read_text())
+              except (OSError,SyntaxError):continue
+              fs=[(n.name, [a.arg for a in n.args.args]) for n in t.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))]
+              print('MODULE',p.relative_to(source),fs)
+          # Check for an already staged scheduler file. No reading environment or private source values.
+          for p in root.glob('sources/**/production_planner.py'):
+              print('ENGINE_FILE',p.relative_to(root),'readable',os.access(p,os.R_OK))
+              if os.access(p,os.R_OK):
+                  try:t=ast.parse(p.read_text())
+                  except (OSError,SyntaxError):continue
+                  for n in t.body:
+                      if isinstance(n,ast.FunctionDef) and any(k in n.name.lower() for k in ('schedule','batch','calendar','fit','duration','validate','canonical')):
+                          print('ENGINE_INTERFACE',n.name,[a.arg for a in n.args.args],n.lineno,n.end_lineno)
+          PY
