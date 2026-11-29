@@ -318,29 +318,44 @@ def _logical_count(rows,model):
 
 
 def _native_nodes(source_path,names):
-    seen=set()
-    def scan(source,depth=0):
-        if depth>5 or len(source)>12000000 or source in seen or not any("def "+name in source for name in names):
+    # Parse only the candidate function, so worker startup memory stays bounded.
+    # Bytecode matching below rejects a definition from the wrong native layer.
+    import io
+    import re
+    definition = re.compile(r"^def (" + "|".join(map(re.escape, sorted(names))) + r")\s*\(")
+    def scan(lines):
+        block = []
+        for line in lines:
+            if block and line.strip() and not line.startswith((" ", "\t", "#")):
+                yield from parsed(block)
+                block = []
+            if block or definition.match(line):
+                block.append(line)
+        yield from parsed(block)
+    def parsed(block):
+        if not block:
             return
-        seen.add(source)
-        try:tree=ast.parse(source)
-        except (SyntaxError,ValueError):return
-        for node in ast.walk(tree):
-            if isinstance(node,ast.FunctionDef) and node.name in names:
-                yield node,tree
-            elif isinstance(node,ast.Constant) and isinstance(node.value,str) and any("def "+name in node.value for name in names):
-                yield from scan(node.value,depth+1)
-    if source_path is not None and Path(source_path).is_file():
-        yield from scan(Path(source_path).read_text())
-    raw=os.environ.get("PP_GENERIC_CORE_B64","")
-    if raw:
-        yield from scan(raw)
         try:
-            data=base64.b64decode(raw)
-            if data.startswith(bytes([31,139])):
-                data=gzip.decompress(data)
-            yield from scan(data.decode())
-        except (ValueError,UnicodeError,OSError):pass
+            tree = ast.parse("".join(block))
+        except (SyntaxError, ValueError):
+            return
+        if len(tree.body) == 1 and isinstance(tree.body[0], ast.FunctionDef):
+            yield tree.body[0], tree
+    raw = os.environ.get("PP_GENERIC_CORE_B64", "")
+    if raw:
+        if raw.lstrip().startswith(("def ", "import ", "from ", "#")) or "\ndef " in raw:
+            yield from scan(io.StringIO(raw))
+        else:
+            try:
+                data = base64.b64decode(raw, validate=True)
+                if data.startswith(b"\x1f\x8b"):
+                    data = gzip.decompress(data)
+                yield from scan(io.StringIO(data.decode()))
+            except (ValueError, UnicodeError, OSError):
+                pass
+    if source_path is not None and Path(source_path).is_file():
+        with Path(source_path).open(encoding="utf-8") as source:
+            yield from scan(source)
 
 
 def _code_signature(code):
