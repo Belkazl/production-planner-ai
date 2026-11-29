@@ -67,6 +67,14 @@ jobs:
           for marker,statement in markers:
               assert edited.count(marker)==1
               edited=edited.replace(marker,statement+'\n'+marker)
+          check='            if validate(active,result) in (None,[],()):'
+          assert edited.count(check)==1
+          edited=edited.replace(check,'''            errors=validate(active,result)
+                      if synthetic and row.get("batch_quantity")==200:
+                          trace["full_batch_segments"]=[(float(a),float(b),float(q)) for a,b,q in parts]
+                          trace["validator_categories"]=[k for k in ("quantity","duplicate","duration","overlap","calendar","capacity","resource","batch","time","precedence","operation","finish","shift") if k in str(errors).lower()]
+                          trace["validator_result_type"]=type(errors).__name__
+                      if errors in (None,[],()):''')
           compile(edited,str(target),'exec')
           (b/'candidate.py').write_text(edited)
           PY
