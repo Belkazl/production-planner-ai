@@ -36,8 +36,12 @@ jobs:
           cd "$HOME/$1"
           base="$HOME/liftorbit-migration/sources/current/ga"
           # Require a private /tmp before the compiler creates its runtime.
-          command -v bwrap >/dev/null || { echo PRIVATE_TMP_UNAVAILABLE; exit 3; }
-          bwrap --unshare-user --unshare-net --die-with-parent --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --chdir "$PWD" python3 -B - <<'PY'
+          if command -v bwrap >/dev/null; then
+            isolated=(bwrap --unshare-user --unshare-net --die-with-parent --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --chdir "$PWD")
+          else
+            isolated=(unshare --user --map-current-user --mount --net --propagation private sh -ec 'mount -t tmpfs -o mode=700,nosuid,nodev tmpfs /tmp; exec "$@"' sh)
+          fi
+          "${isolated[@]}" python3 -B - <<'PY'
           import os,sys,json,contextlib
           from pathlib import Path
           root=Path.home()/'liftorbit-migration'
