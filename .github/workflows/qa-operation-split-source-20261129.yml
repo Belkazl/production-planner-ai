@@ -30,27 +30,12 @@ jobs:
           from pathlib import Path
           root=Path.home()/'liftorbit-migration'
           source=root/'sources/current/ga'
-          print('COMPILED_HOST_AVAILABLE',Path('/tmp/production_planner.py').is_file())
-          for p in [source, root/'sources/ovh-app/current',root/'sources/planner']:
-              print('DIR',p.relative_to(root),p.is_dir())
-              if p.is_dir() and os.access(p,os.R_OK|os.X_OK):
-                  for f in sorted(p.iterdir()):
-                      print('ENTRY',f.name,'dir' if f.is_dir() else 'file')
-          for p in sorted(source.rglob('*.py')):
-              if len(p.relative_to(source).parts)>6:continue
-              if not ('tests' in p.parts or 'ga_workers' in p.parts):continue
-              try:
-                  t=ast.parse(p.read_text())
-              except (OSError,SyntaxError):continue
-              fs=[(n.name, [a.arg for a in n.args.args]) for n in t.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))]
-              print('MODULE',p.relative_to(source),fs)
-          # Check for an already staged scheduler file. No reading environment or private source values.
-          for p in source.glob('**/production_planner.py'):
-              print('ENGINE_FILE',p.relative_to(root),'readable',os.access(p,os.R_OK))
-              if os.access(p,os.R_OK):
-                  try:t=ast.parse(p.read_text())
-                  except (OSError,SyntaxError):continue
-                  for n in t.body:
-                      if isinstance(n,ast.FunctionDef) and any(k in n.name.lower() for k in ('schedule','batch','calendar','fit','duration','validate','canonical')):
-                          print('ENGINE_INTERFACE',n.name,[a.arg for a in n.args.args],n.lineno,n.end_lineno)
+          for relative in ('sources/ovh-app/current/ga_python_workers/ga_workers/full_runtime_adapter.py',
+                           'sources/ovh-app/current/ga_python_workers/ga_workers/joint_minibatch.py',
+                           'sources/ovh-app/current/ga_python_workers/ga_workers/operation_interleave.py',
+                           'sources/current/ga/ga_workers/full_runtime_adapter.py',
+                           'sources/current/ga/ga_workers/compile_legacy_ga.py',
+                           'sources/current/ga/ga_workers/operation_interleave.py'):
+              p=root/relative
+              print('RELEASE_FILE',relative,'readable',os.access(p, os.R_OK),'writable',os.access(p, os.W_OK),'replaceable',os.access(p.parent,os.W_OK|os.X_OK))
           PY
