@@ -53,6 +53,7 @@ jobs:
               steps.append('compile')
               compile_legacy_ga.build()
               steps.append('build')
+              assert 'install_native_operation_segments' not in Path(adapter.__file__).read_text(), 'isolated hook requires restored baseline'
               helper=runpy.run_path('segments.py')
               original=adapter.install_packaging_early_fit
               def install(ga,model,pins):
