@@ -1,0 +1,116 @@
+name: Verify independent segments inside the native allocation loop
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-native-operation-segments.yml, 'ops/ovh/operation-split-20261129/operation_segments_native.py', 'ops/ovh/operation-split-20261129/test_operation_segments_native.py']
+permissions: {contents: read}
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Test unit contracts and private native operation allocator
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" "$USER@$HOST")
+          python3 ops/ovh/operation-split-20261129/test_operation_segments_native.py
+          stage="liftorbit-migration/native-segments-qa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "${sshcmd[@]}" "umask 077; mkdir '$stage' && cat > '$stage/segments.py'" < ops/ovh/operation-split-20261129/operation_segments_native.py
+          "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          cd "$HOME/$1"
+          trap 'rm -f segments.py native-fixture.py' EXIT
+          python3 -B - <<'PY'
+          import ast, os, json, base64, gzip, runpy
+          from pathlib import Path
+          from copy import deepcopy
+          from datetime import datetime, timedelta
+          cfg=json.loads((Path.home()/'liftorbit-migration/production/current/ga-worker.json').read_text())
+          def core(key,required):
+              raw=cfg[key]
+              candidates=[raw]
+              try:
+                  data=base64.b64decode(raw,validate=True)
+                  if data.startswith(bytes([31,139])):data=gzip.decompress(data)
+                  candidates.append(data.decode())
+              except (ValueError,UnicodeError,OSError):pass
+              seen=set()
+              def find(src,depth=0):
+                  if src in seen or depth>4:return None
+                  seen.add(src)
+                  try:t=ast.parse(src)
+                  except SyntaxError:return None
+                  names={n.name for n in t.body if isinstance(n,ast.FunctionDef)}
+                  if required.issubset(names):return t
+                  for n in ast.walk(t):
+                      if isinstance(n,ast.Constant) and isinstance(n.value,str) and all('def '+x in n.value for x in required):
+                          found=find(n.value,depth+1)
+                          if found is not None:return found
+                  return None
+              for candidate in candidates:
+                  result=find(candidate)
+                  if result is not None:return result
+              raise AssertionError('native interface unavailable')
+          native=core('PP_GENERIC_CORE_B64',{'_pp_schedule_sequence','_pp_schedule_operation','_pp_validate_generic'})
+          allowed={'datetime','math','itertools','collections','copy','random','heapq','functools','statistics','re','time','json'}
+          declarations=[]
+          for node in native.body:
+              if isinstance(node,ast.FunctionDef):declarations.append(node)
+              elif isinstance(node,ast.Import) and all(n.name.split('.')[0] in allowed for n in node.names):declarations.append(node)
+              elif isinstance(node,ast.ImportFrom) and node.module and node.module.split('.')[0] in allowed:declarations.append(node)
+          ns={'_pp_datetime':datetime,'_pp_timedelta':timedelta,'datetime':datetime,'timedelta':timedelta}
+          exec(compile(ast.fix_missing_locations(ast.Module(body=declarations,type_ignores=[])),'<native-core>','exec',dont_inherit=True),ns)
+          code=runpy.run_path('segments.py')
+          source=Path('native-fixture.py')
+          source.write_text(ast.unparse(ast.Module(body=declarations,type_ignores=[]))+chr(10))
+          assert code['install_native_operation_segments'](ns,source),'native allocation hook did not install'
+          def req(kind,rid):
+              return {'resource_type':kind,'match_mode':'specific','resource_ref':rid,'resource_refs':[rid],'quantity':1,'unit':'pcs',**({'consumption_rule':'during_operation'} if kind=='employee' else {})}
+          def model(start,pack_min=50,qty=200,split=True):
+              return {'scheduler_mode':'resource','start':start,'quantity_unit':'m2',
+                      'equipment':[{'id':'SORT','kind':'sorting','capacity':200,'capacity_unit':'m2','timing_profile':{'timing_mode':'fixed','duration_min':30}},
+                                   {'id':'PACK','kind':'packaging','capacity':200,'capacity_unit':'m2','timing_profile':{'timing_mode':'rate','rate_value':qty*60/pack_min,'rate_unit':'m2/h'}}],
+                      'employees':[{'id':'E1','role':'operator','shift':'day'},{'id':'E2','role':'operator','shift':'day'}],
+                      'shifts':{'day':[['08:00','12:00'],['13:00','17:00']]},
+                      'orders':[{'id':'QA','quantity':qty,'area':qty,'unit':'m2','technical_process_id':'P'}],
+                      'technical_processes':[{'id':'P','name':'QA','operations':[{'id':'OP_SORT','name':'QA sort','sequence':1,'duration_min':30,'resource_requirements':[req('equipment','SORT'),req('employee','E1')]},{'id':'OP_PACK','name':'QA packing','sequence':2,'duration_min':pack_min,'allow_split':split,'resource_requirements':[req('equipment','PACK'),req('employee','E2')]}]}],
+                      'materials':[],'constraints':[],'setup_rules':[]}
+          for start,offset in [('2026-12-01T11:15:00',105),('2026-12-01T16:15:00',945)]:
+              m=model(start)
+              res=ns['_pp_schedule_sequence'](m,['QA'])
+              rows=res['operations']
+              actual=[(r['start_min'],r['end_min'],r.get('operation_quantity',200)) for r in rows]
+              print('NATIVE_ALLOCATION_RESULT',start,actual)
+              assert actual==[(0,30,200),(30,45,60),(offset,offset+35,140)],'native reservation schedule mismatch'
+              assert not ns['_pp_validate_generic'](m,res),'native validator rejected split'
+              bad=deepcopy(res);bad['operations'][-1]['operation_quantity']=139
+              assert ns['_pp_validate_generic'](m,bad),'native validator missed lost quantity'
+              print('NATIVE_ALLOCATION_VALIDATED',start)
+          m=model('2026-12-01T11:00:00',30)
+          res=ns['_pp_schedule_sequence'](m,['QA'])
+          assert [(r['start_min'],r['end_min']) for r in res['operations']]==[(0,30),(30,60)]
+          assert not ns['_pp_validate_generic'](m,res)
+          print('NATIVE_WHOLE_BATCH_EXACT_FIT_VALIDATED')
+          m=model('2026-12-01T11:15:00',50,split=False)
+          res=ns['_pp_schedule_sequence'](m,['QA'])
+          assert len(res['operations'])==2
+          assert res['operations'][-1]['start_min']==105
+          assert not ns['_pp_validate_generic'](m,res)
+          print('NATIVE_NON_SPLIT_POLICY_VALIDATED')
+          PY
+          REMOTE
