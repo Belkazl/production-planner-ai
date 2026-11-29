@@ -114,12 +114,12 @@ def install_packaging_split(ga, model, pins):
                 continue
             result=deepcopy(base)
             replacements=[]
-            for a,b,q in parts:
-                fragment=dict(row,start_min=float(a),end_min=float(b),duration_min=float(b-a),batch_quantity=float(q))
+            for ordinal,(a,b,q) in enumerate(parts,1):
+                fragment=dict(row,start_min=float(a),end_min=float(b),duration_min=float(b-a),quantity=float(q),operation_quantity=float(q),segment_index=ordinal,segment_count=len(parts))
                 replacements.append(fragment)
             result["operations"][index:index+1]=replacements
             if "generic_operations" in result:
-                if result["generic_operations"] != rows:
+                if base["generic_operations"] != rows:
                     continue
                 result["generic_operations"]=deepcopy(result["operations"])
             end=max(r["end_min"] for r in result["operations"])
