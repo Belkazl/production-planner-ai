@@ -187,7 +187,7 @@ def _packaging_validator_nodes(source_path):
         yield from scan(value)
         try:
             decoded = base64.b64decode(value)
-            if decoded.startswith(b"\\x1f\\x8b"):
+            if decoded.startswith(bytes([31,139])):
                 decoded = gzip.decompress(decoded)
             yield from scan(decoded.decode("utf-8"))
         except (ValueError, UnicodeError, OSError):
@@ -232,8 +232,8 @@ def install_packaging_validator(ga, equipment, source_path):
     if node is None:
         raise RuntimeError("packaging_validator_exact_native_source_not_found")
     replacement = ast.parse(
-        "logical_count, segment_errors = _pp_packaging_logical_count(rows, res)\\n"
-        "errs.extend(segment_errors)\\n"
+        "logical_count, segment_errors = _pp_packaging_logical_count(rows, res)" + chr(10) +
+        "errs.extend(segment_errors)"
     ).body
     node.body[index].test = ast.parse("logical_count != expected", mode="eval").body
     node.body[index:index] = replacement
