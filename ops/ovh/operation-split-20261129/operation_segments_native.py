@@ -1,0 +1,435 @@
+"""Native operation allocation, independent from upstream batch partitioning.
+
+The native timing/compatibility/material allocator remains authoritative.
+A scratch reservation ledger is committed only after an entire logical
+operation has been allocated and its quantities and consumption reconcile.
+"""
+import ast
+import base64
+import gzip
+import math
+import os
+import types
+from copy import deepcopy
+from pathlib import Path
+
+EPS=1e-8
+LEDGERS=("emp_busy","eq_busy","consumptions")
+DISCRETE={"pcs","pc","piece","pieces","unit","units","шт"}
+
+
+def _n(value):
+    x=float(value)
+    if not math.isfinite(x):
+        raise ValueError("invalid operation quantity or time")
+    return x
+
+
+def _close(a,b):
+    return math.isclose(_n(a),_n(b),rel_tol=1e-8,abs_tol=1e-7)
+
+
+def _qty(order):
+    return _n(order.get("quantity",order.get("area",order.get("batch_quantity"))))
+
+
+def _scaled_order(order,quantity):
+    result=dict(order)
+    result["quantity"]=quantity
+    result["area"]=quantity
+    if "batch_quantity" in result:
+        result["batch_quantity"]=quantity
+    return result
+
+
+def _copy_context(ctx):
+    clone=dict(ctx)
+    for key in LEDGERS:
+        if not isinstance(ctx.get(key),dict):
+            raise ValueError("native reservation ledger changed")
+        clone[key]={rid:list(intervals) for rid,intervals in ctx[key].items()}
+    return clone
+
+
+def _commit(ctx,trial):
+    for key in LEDGERS:
+        ctx[key].clear()
+        ctx[key].update(trial[key])
+
+
+def _machine_map(ctx):
+    eq=ctx.get("equipment") or []
+    return {str(e["id"]):e for e in (eq.values() if isinstance(eq,dict) else eq)}
+
+
+def _policy(op):
+    if "allow_split" in op:
+        return op["allow_split"] is True
+    return str(op.get("id","")).upper() in {"OP_PACK","PACK_OP"} or str(op.get("name","")).strip().casefold() in {"packaging","packing","упаковка","qa packing"}
+
+
+def _rate_machine(eq):
+    p=eq.get("timing_profile") or {}
+    mode=str(p.get("timing_mode",p.get("mode",""))).lower()
+    return mode in {"rate","throughput","per_unit","unit_rate","units_per_hour","min_per_unit"}
+
+
+def _setup_safe(ctx,op,eids,qids):
+    """No configuration changes on this segment's resources may be invented.
+
+    Existing unrelated rules do not disable splitting. Unknown/ambiguous rule
+    targeting is conservative until the setup engine exposes its segment API.
+    """
+    model=ctx.get("model") or {}
+    targets={str(op.get("id")),*map(str,eids),*map(str,qids)}
+    for rule in model.get("setup_rules") or []:
+        if not isinstance(rule,dict):
+            return False
+        refs=set()
+        for key in ("operation_id","operation_ids","equipment_id","equipment_ids","equipment_ref","resource_ref","resource_refs","employee_id"):
+            v=rule.get(key)
+            if isinstance(v,(list,tuple)):
+                refs.update(map(str,v))
+            elif isinstance(v,(str,int)) and v!="":
+                refs.add(str(v))
+        if not refs or targets&refs:
+            return False
+    return True
+
+
+def _available_windows(ctx,eids,qids,start,end):
+    windows=[[(start,end)]]
+    for rid in eids:
+        spans=(ctx.get("emp_windows") or {}).get(rid)
+        if spans is None:
+            return []
+        windows.append(spans)
+    eq_cal=ctx.get("eq_windows") or {}
+    for rid in qids:
+        if rid in eq_cal:
+            windows.append(eq_cal[rid])
+    busy=[]
+    for key,rids in (("emp_busy",eids),("eq_busy",qids)):
+        for rid in rids:
+            busy.extend(ctx[key].get(rid,[]))
+    boundaries={start,end}
+    for a,b in [r for spans in windows for r in spans]+busy:
+        if start<a<end:boundaries.add(a)
+        if start<b<end:boundaries.add(b)
+    out=[]
+    times=sorted(boundaries)
+    for a,b in zip(times,times[1:]):
+        if b-a<=EPS:
+            continue
+        if any(not any(s<=a+EPS and t>=b-EPS for s,t in spans) for spans in windows):
+            continue
+        if any(a<t-EPS and b>s+EPS for s,t in busy):
+            continue
+        if out and _close(out[-1][1],a):
+            out[-1]=(out[-1][0],b)
+        else:
+            out.append((a,b))
+    return out
+
+
+def _consumption(allocations):
+    totals={}
+    for alloc in allocations:
+        for mid,amount,consumable in alloc[4]:
+            if consumable:
+                totals[str(mid)]=totals.get(str(mid),0.0)+_n(amount)
+    return totals
+
+
+def _same_consumption(left,right):
+    return set(left)==set(right) and all(_close(left[k],right[k]) for k in left)
+
+
+def _part_op(op,fraction):
+    result=dict(op)
+    if "duration_min" in result:
+        result["duration_min"]=_n(result["duration_min"])*fraction
+    return result
+
+
+def allocate_operation_segments(native,ctx,order,op,earliest):
+    """Return native (s,e,eids,qids,muses) tuples plus logical segment quantity.
+
+    The ordinary allocator is used for every fragment, including all resource
+    checks and reservations. The caller is the native per-operation loop.
+    """
+    def whole():
+        return [(*native(ctx,order,op,earliest),None)]
+    if not _policy(op):
+        return whole()
+    try:
+        total=_qty(order)
+        if total<=EPS:
+            return whole()
+        baseline_ctx=_copy_context(ctx)
+    except (TypeError,ValueError,KeyError):
+        return whole()
+    baseline=native(baseline_ctx,order,op,earliest)
+    def fallback():
+        _commit(ctx,baseline_ctx)
+        return [(*baseline,None)]
+    try:
+        s,e,eids,qids,muses=baseline
+        duration=_n(e)-_n(s)
+        if duration<=EPS or s<=earliest+EPS or not eids or not qids:
+            return fallback()
+        equipment=_machine_map(ctx)
+        if not all(_rate_machine(equipment[str(rid)]) for rid in qids):
+            return fallback()
+        if not _setup_safe(ctx,op,eids,qids):
+            return fallback()
+        for rid in qids:
+            eq=equipment[str(rid)]
+            if any(eq.get(k) for k in ("calendar","work_schedule","schedule","shift")) and rid not in (ctx.get("eq_windows") or {}):
+                return fallback()
+        unit=str(order.get("unit",(ctx.get("model") or {}).get("quantity_unit",""))).casefold()
+        discrete=unit in DISCRETE
+        if discrete and not _close(total,round(total)):
+            return fallback()
+        windows=_available_windows(ctx,eids,qids,float(earliest),float(s))
+        if not windows:
+            return fallback()
+        per_unit=duration/total
+        trial=_copy_context(ctx)
+        remaining=total
+        parts=[]
+        last=float(earliest)
+        def attempt(amount,begin,limit):
+            tmp=_copy_context(trial)
+            try:
+                alloc=native(tmp,_scaled_order(order,amount),_part_op(op,amount/total),begin)
+                a,b,staff,machines,_=alloc
+                if a<begin-EPS or b>limit+EPS or b<=a or not _close(b-a,per_unit*amount):
+                    return None
+                if set(staff)!=set(eids) or set(machines)!=set(qids):
+                    return None
+                return alloc,tmp
+            except RuntimeError:
+                # An infeasible trial cannot alter the authoritative ledger.
+                return None
+        for a,b in windows:
+            a=max(a,last)
+            if b<=a+EPS:
+                continue
+            q=min(remaining,(b-a)/per_unit)
+            if discrete:
+                q=float(math.floor(q+EPS))
+            if q<=EPS:
+                continue
+            accepted=attempt(q,a,b)
+            if accepted is None:
+                continue
+            alloc,trial=accepted
+            parts.append((*alloc,q))
+            remaining-=q
+            last=alloc[1]
+            if remaining<=EPS:
+                break
+            if len(parts)>=63:
+                return fallback()
+        if not parts:
+            return fallback()
+        if remaining>EPS:
+            accepted=attempt(remaining,last,e)
+            if accepted is None:
+                return fallback()
+            alloc,trial=accepted
+            parts.append((*alloc,remaining))
+        if len(parts)<2 or not _close(sum(p[5] for p in parts),total) or parts[-1][1]>e+EPS:
+            return fallback()
+        if not _same_consumption(_consumption([baseline]),_consumption(parts)):
+            return fallback()
+        _commit(ctx,trial)
+        return parts
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        return fallback()
+
+
+def _logical_count(rows,model):
+    """Physical rows stay visible to native overlap and precedence checks."""
+    if not any("segment_index" in r or "segment_count" in r for r in rows):
+        return len(rows),[]
+    groups={}
+    singles=set()
+    errors=[]
+    orders={str(o.get("id")):o for o in model.get("orders",[])}
+    operations={}
+    for tp in model.get("technical_processes",[]):
+        for op in tp.get("operations",[]):
+            operations[str(tp.get("id")),str(op.get("id"))]=op
+    def identity(r):
+        return (str(r.get("order")),str(r.get("batch_id",r.get("batch",1))),str(r.get("operation_id")),r.get("sequence"))
+    count=0
+    try:
+        for r in rows:
+            key=identity(r)
+            if "segment_index" in r or "segment_count" in r:
+                groups.setdefault(key,[]).append(r)
+            else:
+                count+=1
+                singles.add(key)
+        for key,group in groups.items():
+            count+=1
+            first=group[0]
+            n=len(group)
+            order=orders.get(key[0])
+            op=operations.get((str(first.get("technical_process_id")),key[2]))
+            if op is None or not _policy(op) or key in singles or n<2:
+                raise ValueError("invalid logical segment identity or policy")
+            expected=first.get("batch_quantity")
+            if expected is None:
+                if order is None:
+                    raise ValueError("unknown order quantity")
+                expected=_qty(order)
+            expected=_n(expected)
+            full=0.0
+            last=-math.inf
+            unit=str(first.get("batch_unit",(order or {}).get("unit",model.get("quantity_unit","")))).casefold()
+            for i,r in enumerate(sorted(group,key=lambda r:_n(r["start_min"])),1):
+                if type(r.get("segment_index")) is not int or r["segment_index"]!=i or type(r.get("segment_count")) is not int or r["segment_count"]!=n:
+                    raise ValueError("missing or duplicated segment")
+                if str(r.get("technical_process_id"))!=str(first.get("technical_process_id")) or set(r.get("equipment_ids",[]))!=set(first.get("equipment_ids",[])) or set(r.get("employee_ids",[]))!=set(first.get("employee_ids",[])):
+                    raise ValueError("inconsistent segment resources")
+                a,b,d,q=map(_n,(r["start_min"],r["end_min"],r["duration_min"],r["operation_quantity"]))
+                if q<=0 or b<=a or a<last-EPS or not _close(b-a,d) or not _close(q,r.get("quantity",q)):
+                    raise ValueError("invalid physical segment")
+                if unit in DISCRETE and not _close(q,round(q)):
+                    raise ValueError("fractional discrete unit")
+                if "batch_quantity" in r and not _close(r["batch_quantity"],expected):
+                    raise ValueError("batch quantity changed")
+                full+=q
+                last=b
+            if expected<=0 or not _close(full,expected):
+                raise ValueError("logical operation lost quantity")
+    except (ValueError,TypeError,KeyError,OverflowError):
+        errors.append("invalid_independent_operation_segments")
+    return count,errors
+
+
+def _native_nodes(source_path,names):
+    seen=set()
+    def scan(source,depth=0):
+        if depth>5 or len(source)>12000000 or source in seen or not any("def "+name in source for name in names):
+            return
+        seen.add(source)
+        try:tree=ast.parse(source)
+        except (SyntaxError,ValueError):return
+        for node in ast.walk(tree):
+            if isinstance(node,ast.FunctionDef) and node.name in names:
+                yield node
+            elif isinstance(node,ast.Constant) and isinstance(node.value,str) and any("def "+name in node.value for name in names):
+                yield from scan(node.value,depth+1)
+    if source_path is not None and Path(source_path).is_file():
+        yield from scan(Path(source_path).read_text())
+    raw=os.environ.get("PP_GENERIC_CORE_B64","")
+    if raw:
+        yield from scan(raw)
+        try:
+            data=base64.b64decode(raw)
+            if data.startswith(bytes([31,139])):
+                data=gzip.decompress(data)
+            yield from scan(data.decode())
+        except (ValueError,UnicodeError,OSError):pass
+
+
+def _code_signature(code):
+    return (code.co_code,code.co_names,code.co_varnames,code.co_freevars,code.co_cellvars,
+            code.co_flags,code.co_argcount,code.co_posonlyargcount,code.co_kwonlyargcount,
+            tuple(_code_signature(c) if isinstance(c,types.CodeType) else c for c in code.co_consts))
+
+
+def _exact_node(fn,nodes):
+    if not isinstance(fn,types.FunctionType) or fn.__closure__:
+        raise RuntimeError("native segment function contract changed")
+    for node in nodes:
+        if node.name!=fn.__name__ or node.decorator_list:
+            continue
+        compiled=compile(ast.fix_missing_locations(ast.Module(body=[deepcopy(node)],type_ignores=[])),"<operation-segment-contract>","exec",dont_inherit=True)
+        code=next((c for c in compiled.co_consts if isinstance(c,types.CodeType) and c.co_name==node.name),None)
+        if code and _code_signature(code)==_code_signature(fn.__code__):
+            return deepcopy(node)
+    raise RuntimeError("exact native segment function unavailable")
+
+
+def _compile_function(node,ga):
+    ns=dict(ga)
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[])),"<native-operation-segments>","exec",dont_inherit=True),ns)
+    f=ns[node.name]
+    # Keep the original shared namespace for all other native hooks.
+    return types.FunctionType(f.__code__,ga,node.name,f.__defaults__,f.__closure__)
+
+
+def _rewrite_sequence(node):
+    sites=[]
+    for parent in ast.walk(node):
+        for field,statements in ast.iter_fields(parent):
+            if not isinstance(statements,list):
+                continue
+            for i,statement in enumerate(statements):
+                if isinstance(statement,ast.Assign) and isinstance(statement.value,ast.Call) and isinstance(statement.value.func,ast.Name) and statement.value.func.id=="_pp_schedule_operation":
+                    sites.append((parent,field,statements,i))
+    if len(sites)!=1:
+        raise RuntimeError("native allocation call is ambiguous")
+    parent,field,body,i=sites[0]
+    call=body[i]
+    if not isinstance(parent,ast.For) or field!="body" or len(call.value.args)!=4 or [a.id if isinstance(a,ast.Name) else None for a in call.value.args]!=["ctx","order","op","earliest"]:
+        raise RuntimeError("native allocation loop changed")
+    if len(call.targets)!=1 or not isinstance(call.targets[0],ast.Tuple) or [a.id for a in call.targets[0].elts]!=["s","e","eids","qids","muses"]:
+        raise RuntimeError("native operation tuple changed")
+    tail=body[i+1:]
+    if len(tail)!=4 or not isinstance(tail[-1],ast.Expr) or not isinstance(tail[-1].value,ast.Call):
+        raise RuntimeError("native operation row contract changed")
+    append=tail[-1].value
+    if not isinstance(append.func,ast.Attribute) or not isinstance(append.func.value,ast.Name) or append.func.value.id!="rows" or append.func.attr!="append" or len(append.args)!=1 or not isinstance(append.args[0],ast.Dict):
+        raise RuntimeError("native row append contract changed")
+    # Preserve native row construction, counters, and stage precedence.
+    # Only the original allocation site emits additional physical rows.
+    pre=ast.parse("_pp_logical_earliest = earliest\n_pp_segment_ready = earliest\n_pp_allocated = _pp_allocate_operation_segments(ctx, order, op, earliest)").body
+    loop=ast.parse("for _pp_i, _pp_allocation in enumerate(_pp_allocated, 1):\n    s, e, eids, qids, muses, _pp_q = _pp_allocation\n    earliest = _pp_segment_ready").body[0]
+    update=ast.parse("if _pp_q is not None:\n    rows[-1].update(quantity=_pp_q, operation_quantity=_pp_q, segment_index=_pp_i, segment_count=len(_pp_allocated))\n_pp_segment_ready = e").body
+    loop.body.extend(tail+update)
+    body[i:]=pre+[loop]+ast.parse("earliest = _pp_logical_earliest").body
+    node.name="_pp_native_operation_segments_sequence"
+    return node
+
+
+def _rewrite_validator(node):
+    target=ast.dump(ast.parse("len(rows) != expected",mode="eval").body,include_attributes=False)
+    indices=[i for i,s in enumerate(node.body) if isinstance(s,ast.If) and ast.dump(s.test,include_attributes=False)==target]
+    if len(indices)!=1 or [a.arg for a in node.args.args]!=["model","res"]:
+        raise RuntimeError("native validation count contract changed")
+    i=indices[0]
+    node.body[i].test=ast.parse("_pp_count != expected",mode="eval").body
+    node.body[i:i]=ast.parse("_pp_count, _pp_segment_errors = _pp_logical_operation_count(rows, model)\nerrs.extend(_pp_segment_errors)").body
+    node.name="_pp_native_operation_segments_validator"
+    return node
+
+
+def install_native_operation_segments(ga,source_path,pins=None):
+    """Install atomically, leaving the legacy allocator/validator untouched on mismatch."""
+    if pins:
+        return False
+    allocator=ga.get("_pp_schedule_operation")
+    sequence_key="_pp_schedule_sequence_unbatched" if callable(ga.get("_pp_schedule_sequence_unbatched")) else "_pp_schedule_sequence"
+    sequence=ga.get(sequence_key)
+    validator=ga.get("_pp_validate_generic")
+    if not all(callable(f) for f in (allocator,sequence,validator)):
+        return False
+    try:
+        nodes=list(_native_nodes(source_path,{"_pp_schedule_sequence","_pp_validate_generic"}))
+        seq_node=_rewrite_sequence(_exact_node(sequence,nodes))
+        val_node=_rewrite_validator(_exact_node(validator,nodes))
+        seq_fn=_compile_function(seq_node,ga)
+        val_fn=_compile_function(val_node,ga)
+    except (RuntimeError,OSError,SyntaxError,TypeError,AttributeError,ValueError):
+        return False
+    ga["_pp_allocate_operation_segments"]=lambda ctx,order,op,earliest:allocate_operation_segments(ga["_pp_schedule_operation"],ctx,order,op,earliest)
+    ga["_pp_logical_operation_count"]=_logical_count
+    ga[sequence_key]=seq_fn
+    ga["_pp_validate_generic"]=val_fn
+    return True
