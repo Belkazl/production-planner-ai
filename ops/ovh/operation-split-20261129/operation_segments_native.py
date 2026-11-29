@@ -410,7 +410,7 @@ def _rewrite_validator(node):
     return node
 
 
-def install_native_operation_segments(ga,source_path,pins=None):
+def install_native_operation_segments(ga,source_path,pins=None,strict=False):
     """Install atomically, leaving the legacy allocator/validator untouched on mismatch."""
     if pins:
         return False
@@ -427,6 +427,8 @@ def install_native_operation_segments(ga,source_path,pins=None):
         seq_fn=_compile_function(seq_node,ga)
         val_fn=_compile_function(val_node,ga)
     except (RuntimeError,OSError,SyntaxError,TypeError,AttributeError,ValueError):
+        if strict:
+            raise
         return False
     ga["_pp_allocate_operation_segments"]=lambda ctx,order,op,earliest:allocate_operation_segments(ga["_pp_schedule_operation"],ctx,order,op,earliest)
     ga["_pp_logical_operation_count"]=_logical_count
