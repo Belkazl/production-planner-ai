@@ -47,9 +47,10 @@ jobs:
           steps=[]
           def verify():
               cfg=json.loads((root/'production/current/ga-worker.json').read_text())
-              os.environ.update({k:v for k,v in cfg.items() if isinstance(v,str) and k.startswith('PP_') and (k.endswith(('_B64','_CODE','_SHA256','_V1','_V2','_INSTALL')) or k=='PP_START_CMD_GOOD')})
+              os.environ.update({k:v for k,v in cfg.items() if isinstance(v,str) and k.startswith('PP_') and (k.endswith(('_B64','_CODE','_SHA256','_V1','_V2','_INSTALL')) or k=='PP_START_CMD_GOOD' or k.startswith('PP_RUNTIME_SRC_'))})
               sys.path.insert(0,str(root/'sources/current/ga'))
               from ga_workers import compile_legacy_ga, full_runtime_adapter as adapter
+              steps.append('compile')
               compile_legacy_ga.build()
               steps.append('build')
               helper=runpy.run_path('segments.py')
