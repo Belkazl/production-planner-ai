@@ -323,7 +323,7 @@ def _native_nodes(source_path,names):
         except (SyntaxError,ValueError):return
         for node in ast.walk(tree):
             if isinstance(node,ast.FunctionDef) and node.name in names:
-                yield node
+                yield node,tree
             elif isinstance(node,ast.Constant) and isinstance(node.value,str) and any("def "+name in node.value for name in names):
                 yield from scan(node.value,depth+1)
     if source_path is not None and Path(source_path).is_file():
@@ -364,13 +364,27 @@ def _code_signature(code):
 def _exact_node(fn,nodes):
     if not isinstance(fn,types.FunctionType) or fn.__closure__:
         raise RuntimeError("native segment function contract changed")
-    for node in nodes:
+    for node,tree in nodes:
         if node.name!=fn.__name__ or node.decorator_list:
             continue
-        compiled=compile(ast.fix_missing_locations(ast.Module(body=[deepcopy(node)],type_ignores=[])),"<operation-segment-contract>","exec",dont_inherit=True)
-        code=next((c for c in compiled.co_consts if isinstance(c,types.CodeType) and c.co_name==node.name),None)
-        if code and _code_signature(code)==_code_signature(fn.__code__):
-            return deepcopy(node)
+        # The compiler's call layout can depend on module context. Compile
+        # the whole exact source module without executing its statements.
+        # Also support the isolated declaration-only QA module.
+        declarations=[n for n in tree.body if isinstance(n,(ast.Import,ast.ImportFrom,ast.FunctionDef))]
+        variants=[tree,ast.Module(body=declarations,type_ignores=[]),ast.Module(body=[node],type_ignores=[])]
+        for variant in variants:
+            try:
+                compiled=compile(ast.fix_missing_locations(deepcopy(variant)),"<operation-segment-contract>","exec",dont_inherit=True)
+            except (SyntaxError,ValueError,TypeError):
+                continue
+            pending=list(compiled.co_consts)
+            while pending:
+                code=pending.pop()
+                if not isinstance(code,types.CodeType):
+                    continue
+                if code.co_name==node.name and _code_signature(code)==_code_signature(fn.__code__):
+                    return deepcopy(node)
+                pending.extend(code.co_consts)
     raise RuntimeError("exact native segment function unavailable")
 
 
