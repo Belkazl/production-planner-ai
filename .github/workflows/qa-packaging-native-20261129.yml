@@ -1,0 +1,72 @@
+name: Test native packaging on OVH in an isolated temporary directory
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-packaging-native-20261129.yml]
+permissions: {contents: read}
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Run synthetic acceptance entirely on OVH
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" "$USER@$HOST")
+          stage="liftorbit-migration/packing-qa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          "${sshcmd[@]}" "umask 077; mkdir '$stage' && cat > '$stage/packing.py'" < ops/ovh/operation-split-20261129/packaging_segments.py
+          "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          cd "$HOME/$1"
+          base="$HOME/liftorbit-migration/sources/current/ga"
+          # Require a private /tmp before the compiler creates its runtime.
+          command -v bwrap >/dev/null || { echo PRIVATE_TMP_UNAVAILABLE; exit 3; }
+          bwrap --unshare-user --unshare-net --die-with-parent --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --chdir "$PWD" python3 -B - <<'PY'
+          import os,sys,json,contextlib
+          from pathlib import Path
+          root=Path.home()/'liftorbit-migration'
+          sys.path.insert(0,str(root/'sources/current/ga'))
+          from ga_workers import compile_legacy_ga as compiler,full_runtime_adapter as adapter
+          import runpy
+          patch=runpy.run_path('packing.py')
+          captured=[]
+          def install(ga,model,objective=None,pins=None):
+              old_install(ga,model,objective=objective,pins=pins)
+              patch['install_packaging_split'](ga,model,pins)
+          old_install=adapter.install_operation_interleave
+          adapter.install_operation_interleave=install
+          with open(os.devnull,'w') as sink,contextlib.redirect_stdout(sink),contextlib.redirect_stderr(sink):
+              config=json.loads((root/'production/current/ga-worker.json').read_text())
+              for key,value in config.items():
+                  if key.startswith('PP_') and isinstance(value,str) and (key.endswith(('_B64','_CODE','_SHA256','_V1','_V2','_INSTALL')) or key=='PP_START_CMD_GOOD'):
+                      os.environ[key]=value
+              compiler.build()
+              eq=[dict(id='OVEN',kind='firing',capacity=200,capacity_unit='m2',timing_profile=dict(timing_mode='fixed',duration_min=30)),dict(id='PACK',kind='packaging',capacity=200,capacity_unit='m2',timing_profile=dict(timing_mode='rate',rate_value=240,rate_unit='m2/h',duration_min=50))]
+              for e in eq:e['name']=e['id']
+              def op(name,n,m,e,d):
+                  return dict(id=name,name=name,sequence=n,duration_min=d,resource_requirements=[dict(resource_type=k,resource_ref=v,resource_refs=[v],match_mode='specific',quantity=1) for k,v in [('equipment',m),('employee',e)]])
+              for clock in ('11:15','16:15'):
+                  model=dict(scheduler_mode='resource',quantity_unit='m2',start='2026-12-01T'+clock+':00',shifts={'day':[['08:00','12:00'],['13:00','17:00']]},equipment=eq,employees=[dict(id=i,name=i,role='operator',shift='day') for i in ['E1','E2']],orders=[dict(id='Q',quantity=200,area=200,unit='m2',technical_process_id='P')],technical_processes=[dict(id='P',name='P',operations=[op('FIRE',1,'OVEN','E1',30),op('PACK_OP',2,'PACK','E2',50)])],materials=[],constraints=[],setup_rules=[])
+                  plan=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1}},lambda event:None)
+                  captured.append([(r['operation_id'],r['start_min'],r['end_min'],r.get('quantity',r['batch_quantity'])) for r in plan['operations']])
+          for rows,offset in zip(captured,(105,945)):
+              print('SYNTHETIC_SCHEDULE',rows)
+              assert rows==[('FIRE',0,30,200),('PACK_OP',30,45,60),('PACK_OP',offset,offset+35,140)]
+          PY
+          REMOTE
