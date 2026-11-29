@@ -1,0 +1,188 @@
+"""Unit tests for the native allocation hook, not a post-processing plan repair."""
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from operation_segments_native import allocate_operation_segments, install_native_operation_segments, _logical_count
+
+NATIVE = '''
+def _pp_schedule_operation(ctx, order, op, earliest):
+    duration=float(op["duration_min"])
+    employee=op["employee"]
+    machine=op["equipment"]
+    times={earliest}
+    for a,b in ctx["emp_windows"][employee]:
+        times.add(max(a,earliest))
+    for key,rid in (("emp_busy",employee),("eq_busy",machine)):
+        times.update(max(earliest,b) for a,b in ctx[key].get(rid,[]))
+    for t in sorted(times):
+        e=t+duration
+        if not any(a<=t and e<=b+1e-8 for a,b in ctx["emp_windows"][employee]):continue
+        if any(t<b-1e-8 and e>a+1e-8 for key,rid in (("emp_busy",employee),("eq_busy",machine)) for a,b in ctx[key].get(rid,[])):continue
+        uses=[]
+        if op.get("material"):
+            amount=op["material"]*(order["quantity"] if op.get("per_unit") else 1)
+            available=ctx.get("stock",1e9)
+            if sum(q for _,q in ctx["consumptions"].get("M",[]))+amount>available:continue
+            uses=[("M",amount,True)]
+            ctx["consumptions"].setdefault("M",[]).append((t,amount))
+        ctx["emp_busy"].setdefault(employee,[]).append((t,e))
+        ctx["eq_busy"].setdefault(machine,[]).append((t,e))
+        return t,e,[employee],[machine],uses
+    raise RuntimeError("no feasible operation")
+
+def _pp_schedule_sequence(model, order_ids):
+    ctx=model["ctx"]; rows=[]; wait_total=0
+    for order in model["orders"]:
+        if order["id"] not in order_ids:continue
+        ready=0
+        for op in model["technical_processes"][0]["operations"]:
+            earliest=ready
+            s,e,eids,qids,muses=_pp_schedule_operation(ctx,order,op,earliest)
+            wait_total+=s-earliest
+            if not op.get("parallel_allowed"):ready=e
+            stage_end=max(ready,e)
+            rows.append({"order":order["id"],"technical_process_id":"P","operation_id":op["id"],"sequence":op["sequence"],"start_min":s,"end_min":e,"duration_min":e-s,"employee_ids":eids,"equipment_ids":qids,"materials":muses})
+        ready=stage_end
+    return {"operations":rows,"duration_minutes":max(r["end_min"] for r in rows),"ctx":ctx,"operator_wait_minutes":wait_total}
+
+def _pp_validate_generic(model,res):
+    errs=[]; rows=res.get("operations") or []
+    expected=len(model["orders"])*len(model["technical_processes"][0]["operations"])
+    if len(rows)!=expected:errs.append("operation_count")
+    for field in ("equipment_ids","employee_ids"):
+        ints={}
+        for r in rows:
+            for k in r[field]:
+                ints.setdefault(k,[]).append((r["start_min"],r["end_min"]))
+        for intervals in ints.values():
+            intervals.sort()
+            if any(a[1]>b[0]+1e-8 for a,b in zip(intervals,intervals[1:])):errs.append("resource_overlap")
+    byorder={}
+    for r in rows:byorder.setdefault(r["order"],[]).append(r)
+    for chain in byorder.values():
+        prev=0
+        for seq in sorted(set(r["sequence"] for r in chain)):
+            stage=[r for r in chain if r["sequence"]==seq]
+            if min(r["start_min"] for r in stage)<prev-1e-8:errs.append("precedence")
+            prev=max(r["end_min"] for r in stage)
+    return sorted(set(errs))
+'''
+
+
+def fixture(first=30,packing=50,offset=105,qty=200,unit="m2",split=True):
+    fire={"id":"OP_SORT","name":"QA sort","sequence":1,"employee":"E1","equipment":"SORT","duration_min":first}
+    pack={"id":"OP_PACK","name":"QA packing","sequence":2,"employee":"E2","equipment":"PACK","duration_min":packing,"allow_split":split}
+    equipment=[{"id":"SORT","timing_profile":{"timing_mode":"fixed"}},{"id":"PACK","timing_profile":{"timing_mode":"rate"}}]
+    ctx={"employees":[{"id":"E1"},{"id":"E2"}],"equipment":equipment,"emp_windows":{"E1":[(0,45),(offset,offset+150)],"E2":[(0,45),(offset,offset+150)]},"emp_busy":{},"eq_busy":{},"consumptions":{},"model":{"quantity_unit":unit}}
+    order={"id":"A","quantity":qty,"area":qty,"unit":unit,"technical_process_id":"P"}
+    model={"orders":[order],"technical_processes":[{"id":"P","operations":[fire,pack]}],"ctx":ctx,"quantity_unit":unit}
+    return model
+
+
+class NativeSegmentsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path=Path(self.temp.name)/"core.py"
+        self.path.write_text(NATIVE)
+        self.ga={}
+        exec(compile(NATIVE,str(self.path),"exec"),self.ga)
+
+    def solve(self,model,pins=None):
+        self.assertTrue(install_native_operation_segments(self.ga,self.path,pins))
+        result=self.ga["_pp_schedule_sequence"](model,["A"])
+        self.assertEqual(self.ga["_pp_validate_generic"](model,result),[])
+        return result
+
+    def test_native_reservations_and_split(self):
+        model=fixture()
+        result=self.solve(model)
+        rows=result["operations"]
+        self.assertEqual([(r["start_min"],r["end_min"]) for r in rows],[(0,30),(30,45),(105,140)])
+        self.assertEqual([r["operation_quantity"] for r in rows[1:]],[60,140])
+        self.assertEqual(model["ctx"]["eq_busy"]["PACK"],[(30,45),(105,140)])
+        self.assertEqual(model["ctx"]["emp_busy"]["E2"],[(30,45),(105,140)])
+        self.assertEqual(result["duration_minutes"],140)
+        self.assertEqual(_logical_count(rows,model),(2,[]))
+        for mut in ("quantity","segment_index","resource","start"):
+            bad=deepcopy(result)
+            r=bad["operations"][-1]
+            if mut=="quantity":r["operation_quantity"]-=1
+            elif mut=="segment_index":r["segment_index"]=1
+            elif mut=="resource":r["employee_ids"]=["E3"]
+            else:r["start_min"]=20
+            self.assertTrue(self.ga["_pp_validate_generic"](model,bad))
+
+    def test_shift_and_whole_quantity(self):
+        model=fixture(offset=945)
+        result=self.solve(model)
+        self.assertEqual([(r["start_min"],r["end_min"],r.get("operation_quantity")) for r in result["operations"][1:]],[(30,45,60),(945,980,140)])
+
+    def test_exact_fit_is_not_split(self):
+        model=fixture(first=15,packing=30)
+        result=self.solve(model)
+        self.assertEqual(len(result["operations"]),2)
+        self.assertEqual((result["operations"][1]["start_min"],result["operations"][1]["end_min"]),(15,45))
+
+    def test_nondivisible_and_fixed_cycle_remain_whole(self):
+        for split,fixed in ((False,False),(True,True)):
+            ga={}
+            exec(compile(NATIVE,str(self.path),"exec"),ga)
+            model=fixture(split=split)
+            if fixed:model["ctx"]["equipment"][1]["timing_profile"]["timing_mode"]="fixed"
+            self.assertTrue(install_native_operation_segments(ga,self.path))
+            result=ga["_pp_schedule_sequence"](model,["A"])
+            self.assertEqual(len(result["operations"]),2)
+            self.assertEqual(result["operations"][1]["start_min"],105)
+            self.assertEqual(ga["_pp_validate_generic"](model,result),[])
+
+    def test_material_consumption_is_not_duplicated(self):
+        model=fixture()
+        op=model["technical_processes"][0]["operations"][1]
+        op.update(material=0.5,per_unit=True)
+        result=self.solve(model)
+        self.assertEqual(model["ctx"]["consumptions"]["M"],[(30,30),(105,70)])
+        self.assertEqual(sum(q for _,q in model["ctx"]["consumptions"]["M"]),100)
+
+    def test_fixed_material_and_affected_setup_stay_whole(self):
+        for setup in (False,True):
+            model=fixture()
+            if setup:model["ctx"]["model"]["setup_rules"]=[{"equipment_id":"PACK"}]
+            else:model["technical_processes"][0]["operations"][1].update(material=1,per_unit=False)
+            ctx=model["ctx"]
+            op=model["technical_processes"][0]["operations"][1]
+            parts=allocate_operation_segments(self.ga["_pp_schedule_operation"],ctx,model["orders"][0],op,30)
+            self.assertEqual(len(parts),1)
+            self.assertEqual(parts[0][:2],(105,155))
+            self.assertEqual(ctx["eq_busy"]["PACK"],[(105,155)])
+            if not setup:self.assertEqual(ctx["consumptions"]["M"],[(105,1)])
+
+    def test_no_overlapping_resources_or_fractional_pieces(self):
+        model=fixture(qty=7,unit="pcs",packing=50)
+        ctx=model["ctx"]
+        ctx["emp_busy"]["E2"]=[(30,35)]
+        parts=allocate_operation_segments(self.ga["_pp_schedule_operation"],ctx,model["orders"][0],model["technical_processes"][0]["operations"][1],30)
+        self.assertEqual([p[-1] for p in parts],[1,6])
+        self.assertGreaterEqual(parts[0][0],35)
+        self.assertLessEqual(parts[0][1],45+1e-7)
+        self.assertEqual(sum(p[-1] for p in parts),7)
+
+    def test_downstream_waits_for_last_segment(self):
+        model=fixture()
+        model["technical_processes"][0]["operations"].append({"id":"SHIP","sequence":3,"employee":"E1","equipment":"SORT","duration_min":10})
+        result=self.solve(model)
+        self.assertEqual(result["operations"][-1]["start_min"],140)
+        self.assertEqual(result["operations"][-1]["end_min"],150)
+
+    def test_install_contract_fail_closed(self):
+        before=self.ga["_pp_schedule_sequence"]
+        self.assertFalse(install_native_operation_segments(self.ga,self.path,pins=[{}]))
+        self.assertIs(self.ga["_pp_schedule_sequence"],before)
+        self.path.write_text("pass")
+        self.assertFalse(install_native_operation_segments(self.ga,self.path))
+        self.assertIs(self.ga["_pp_schedule_sequence"],before)
+
+
+if __name__=="__main__":
+    unittest.main()
