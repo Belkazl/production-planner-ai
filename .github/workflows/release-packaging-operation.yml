@@ -58,6 +58,11 @@ jobs:
           cp "$backup/candidate.py" "$target"
           trap 'cp "$backup/original.py" "$target"; sudo -n /usr/local/sbin/liftorbit-ops update >"$backup/restore.log" 2>&1' ERR
           sudo -n /usr/local/sbin/liftorbit-ops update >"$backup/update.log" 2>&1
+          for attempt in $(seq 1 48); do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1 && curl -fsS --max-time 8 https://app.liftorbit.app/ >/dev/null; then break; fi
+            sleep 5
+          done
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
           REMOTE
           if ! node ops/ovh/operation-split-qa-20261128/live.mjs; then
             "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
@@ -67,7 +72,11 @@ jobs:
           cmp full_runtime_adapter.py "$b/candidate.py"
           cp "$b/original.py" full_runtime_adapter.py
           sudo -n /usr/local/sbin/liftorbit-ops update >"$b/restore.log" 2>&1
-          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
+          for attempt in $(seq 1 48); do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then exit 0; fi
+            sleep 5
+          done
+          exit 1
           REMOTE
             exit 1
           fi
