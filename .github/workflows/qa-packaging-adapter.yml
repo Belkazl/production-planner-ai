@@ -2,7 +2,7 @@ name: Verify full worker adapter on OVH using isolated synthetic plans
 on:
   push:
     branches: [qa/operation-level-split-20261128]
-    paths: [.github/workflows/qa-packaging-adapter.yml]
+    paths: [.github/workflows/qa-packaging-adapter.yml, ops/ovh/operation-split-20261129/operation_segments_native.py]
 permissions: {contents: read}
 jobs:
   inspect:
