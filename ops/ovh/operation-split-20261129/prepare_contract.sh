@@ -14,7 +14,7 @@ stage="liftorbit-migration/pack-adapter-qa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 tar -C "$d/sysroot" -cf - usr | "${sshcmd[@]}" "umask 077; mkdir '$stage' && cd '$stage' && tar -xf -"
 "${sshcmd[@]}" "cat > '$stage/segments.py'" < ops/ovh/operation-split-20261129/operation_segments_native.py
 npm install --prefix "$d/ts" --ignore-scripts --no-save typescript@5.8.3 >/dev/null
-for artifact in "$(command -v node)" "$d/ts/node_modules/typescript/lib/typescript.js" ops/ovh/operation-split-20261129/check_application.cjs; do
+for artifact in "$(command -v node)" "$d/ts/node_modules/typescript/lib/typescript.js" ops/ovh/operation-split-20261129/check_application.cjs ops/ovh/operation-split-20261129/patch_segment_bridge.cjs; do
   name=$(basename "$artifact")
   "${sshcmd[@]}" "umask 077; cat > '$stage/$name'" < "$artifact"
 done
