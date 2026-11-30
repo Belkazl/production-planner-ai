@@ -79,6 +79,33 @@ def verify():
             assert rows[1]['batch_id']==rows[2]['batch_id']
             assert rows[1]['batch_quantity']==rows[2]['batch_quantity']==200
             steps.append(kind+'_'+stamp+'_calendar_pass')
+    # A nonterminal sorting operation must retain its complete logical
+    # batch until the following packing stage, despite several interruptions.
+    model=json.loads(Path('sorting-1115.json').read_text())
+    model['shifts']['day']=[['08:00','11:50'],['12:00','12:10'],['12:20','12:30'],['14:00','17:00']]
+    from copy import deepcopy
+    for field in ('equipment','autoclaves'):
+        eq=deepcopy(next(e for e in model[field] if e['id']=='PACK'))
+        eq.update(id='FINAL',__ppid='FINAL',name='QA final packing',kind='packaging',performance=600)
+        eq['timing_profile'].update(rate_value=600,performance=600,rate_per_hour=600,quantity_per_hour=600,duration_min=20)
+        model[field].append(eq)
+    model['employees'].append({'id':'E3','name':'QA final packer','role':'operator','shift':'day'})
+    op=deepcopy(model['technical_processes'][0]['operations'][1])
+    op.update(id='OP_PACK',name='QA final packing',sequence=3,duration_min=20,allow_interrupt=True)
+    for req in op['resource_requirements']:
+        rid='E3' if req['resource_type']=='employee' else 'FINAL'
+        req.update(resource_ref=rid,resource_refs=[rid])
+    model['technical_processes'][0]['operations'].append(op)
+    Path('multi-gap.json').write_text(json.dumps(model))
+    result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+    json.dumps(result,allow_nan=False)
+    Path('multi-gap-plan.json').write_text(json.dumps(result))
+    rows=result['operations']
+    intervals=[(r['operation_id'],r['start_min'],r['end_min'],r.get('quantity',r['batch_quantity'])) for r in rows]
+    print('MULTIPLE_INTERRUPTION_CHAIN',intervals)
+    assert result['valid'] and intervals==[('FIRE',0,30,200),('OP_SORT',30,35,20),('OP_SORT',45,55,40),('OP_SORT',65,75,40),('OP_SORT',165,190,100),('OP_PACK',190,210,200)]
+    assert len({r['batch_id'] for r in rows})==1 and all(r['batch_quantity']==200 for r in rows)
+    steps.append('multiple_interruptions_and_downstream_pass')
 
 try:
     verify()
