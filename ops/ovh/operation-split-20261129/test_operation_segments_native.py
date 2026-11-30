@@ -224,6 +224,50 @@ class NativeSegmentsTests(unittest.TestCase):
         result=self.solve(model)
         self.assertEqual([(r["start_min"],r["end_min"]) for r in result["operations"]],[(0,15),(15,45)])
 
+    def test_interrupt_across_multiple_non_lunch_gaps(self):
+        model=fixture()
+        ctx=model["ctx"]
+        # Five different work windows with an overnight and a weekend gap.
+        ctx["emp_windows"]["E2"]=[(0,40),(50,60),(100,110),(4000,4010),(6000,6100)]
+        result=self.solve(model)
+        parts=result["operations"][1:]
+        self.assertEqual([(r["start_min"],r["end_min"]) for r in parts],[(30,40),(50,60),(100,110),(4000,4010),(6000,6010)])
+        self.assertEqual(sum(r["operation_quantity"] for r in parts),200)
+        self.assertEqual(sum(r["duration_min"] for r in parts),50)
+        self.assertEqual(parts[-1]["end_min"]-parts[0]["start_min"],5980)
+
+    def test_interrupt_equipment_downtime_and_employee_reservation(self):
+        model=fixture()
+        ctx=model["ctx"]
+        ctx["emp_windows"]["E2"]=[(0,45),(60,250)]
+        ctx["eq_windows"]={"PACK":[(0,40),(75,250)]}
+        ctx["emp_busy"]["E2"]=[(90,100)]
+        native=self.ga["_pp_schedule_operation"]
+        # Fixture native allocator does not itself model equipment windows;
+        # the generic preemption candidate must nevertheless respect them.
+        parts=allocate_operation_segments(native,ctx,model["orders"][0],model["technical_processes"][0]["operations"][1],30)
+        self.assertEqual([(a[0],a[1],a[5]) for a in parts],[(30,40,40),(75,90,60),(100,125,100)])
+
+    def test_interrupt_long_operation_without_contiguous_slot(self):
+        model=fixture(packing=50)
+        ctx=model["ctx"]
+        ctx["emp_windows"]["E2"]=[(30,40),(60,80),(1440,1460)]
+        result=self.solve(model)
+        parts=result["operations"][1:]
+        self.assertEqual([(r["start_min"],r["end_min"],r["operation_quantity"]) for r in parts],[(30,40,40),(60,80,80),(1440,1460,80)])
+        self.assertEqual(sum(r["duration_min"] for r in parts),50)
+
+    def test_interrupt_flag_overrides_legacy_split_flag(self):
+        for flag in (True,False):
+            ga={}
+            exec(compile(NATIVE,str(self.path),"exec"),ga)
+            model=fixture(split=not flag)
+            op=model["technical_processes"][0]["operations"][1]
+            op.update(id="FINISH",name="Finishing",allow_interrupt=flag)
+            self.assertTrue(install_native_operation_segments(ga,self.path))
+            rows=ga["_pp_schedule_sequence"](model,["A"])["operations"]
+            self.assertEqual(len(rows),3 if flag else 2)
+
     def test_install_contract_fail_closed(self):
         before=self.ga["_pp_schedule_sequence"]
         self.assertFalse(install_native_operation_segments(self.ga,self.path,pins=[{}]))

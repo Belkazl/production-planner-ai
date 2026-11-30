@@ -69,6 +69,8 @@ def _machine_map(ctx):
 
 
 def _policy(op):
+    if "allow_interrupt" in op:
+        return op["allow_interrupt"] is True
     if "allow_split" in op:
         return op["allow_split"] is True
     # Existing processes without a split flag keep a conservative migration
@@ -106,39 +108,92 @@ def _setup_safe(ctx,op,eids,qids):
     return True
 
 
+def _merge_intervals(spans,start,end):
+    out=[]
+    for a,b in sorted((max(start,_n(a)),min(end,_n(b))) for a,b in spans if b>start and a<end):
+        if b<=a+EPS:
+            continue
+        if out and a<=out[-1][1]+EPS:
+            out[-1]=(out[-1][0],max(b,out[-1][1]))
+        else:
+            out.append((a,b))
+    return out
+
+
+def _intersect_intervals(left,right):
+    out=[]
+    i=j=0
+    while i<len(left) and j<len(right):
+        a,b=left[i]
+        c,d=right[j]
+        s,e=max(a,c),min(b,d)
+        if e>s+EPS:
+            out.append((s,e))
+        if b<=d:
+            i+=1
+        else:
+            j+=1
+    return out
+
+
 def _available_windows(ctx,eids,qids,start,end):
-    windows=[[(start,end)]]
+    """Intersect all resource calendars and remove all existing reservations.
+
+    No assumption about time of day, number of breaks, or their duration.
+    """
+    if end<=start+EPS:
+        return []
+    free=[(start,end)]
     for rid in eids:
         spans=(ctx.get("emp_windows") or {}).get(rid)
         if spans is None:
             return []
-        windows.append([(a,b) for a,b in spans if a<end and b>start])
+        free=_intersect_intervals(free,_merge_intervals(spans,start,end))
     eq_cal=ctx.get("eq_windows") or {}
     for rid in qids:
         if rid in eq_cal:
-            windows.append([(a,b) for a,b in eq_cal[rid] if a<end and b>start])
+            free=_intersect_intervals(free,_merge_intervals(eq_cal[rid],start,end))
     busy=[]
     for key,rids in (("emp_busy",eids),("eq_busy",qids)):
         for rid in rids:
             busy.extend(ctx[key].get(rid,[]))
-    boundaries={start,end}
-    for a,b in [r for spans in windows for r in spans]+busy:
-        if start<a<end:boundaries.add(a)
-        if start<b<end:boundaries.add(b)
-    out=[]
-    times=sorted(boundaries)
-    for a,b in zip(times,times[1:]):
-        if b-a<=EPS:
-            continue
-        if any(not any(s<=a+EPS and t>=b-EPS for s,t in spans) for spans in windows):
-            continue
-        if any(a<t-EPS and b>s+EPS for s,t in busy):
-            continue
-        if out and _close(out[-1][1],a):
-            out[-1]=(out[-1][0],b)
-        else:
-            out.append((a,b))
-    return out
+    blocked=_merge_intervals(busy,start,end)
+    available=[]
+    j=0
+    for a,b in free:
+        while j<len(blocked) and blocked[j][1]<=a+EPS:
+            j+=1
+        cursor=a
+        k=j
+        while k<len(blocked) and blocked[k][0]<b-EPS:
+            s,e=blocked[k]
+            if s>cursor+EPS:
+                available.append((cursor,min(s,b)))
+            cursor=max(cursor,e)
+            if cursor>=b-EPS:
+                break
+            k+=1
+        if cursor<b-EPS:
+            available.append((cursor,b))
+    return available
+
+
+def _calendar_end(ctx,eids,qids):
+    limits=[]
+    for rid in eids:
+        spans=(ctx.get("emp_windows") or {}).get(rid)
+        if not spans:
+            raise ValueError("unknown employee availability")
+        limits.append(max(_n(b) for _,b in spans))
+    for rid in qids:
+        spans=(ctx.get("eq_windows") or {}).get(rid)
+        if spans is not None:
+            if not spans:
+                raise ValueError("equipment unavailable")
+            limits.append(max(_n(b) for _,b in spans))
+    if not limits:
+        raise ValueError("unknown operation horizon")
+    return min(limits)
 
 
 def _consumption(allocations):
@@ -162,10 +217,12 @@ def _part_op(op,fraction):
 
 
 def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=False):
-    """Return native (s,e,eids,qids,muses) tuples plus logical segment quantity.
+    """Allocate one logical operation in the earliest feasible working intervals.
 
-    The ordinary allocator is used for every fragment, including all resource
-    checks and reservations. The caller is the native per-operation loop.
+    Each physical interval retains the original batch identity. The native
+    allocator checks and reserves each interval. Breaks and other gaps never
+    become employee work or material consumption. Commit only a complete,
+    quantity-conserving candidate; otherwise retain the ordinary allocation.
     """
     def whole():
         return [(*native(ctx,order,op,earliest),None)]
@@ -178,19 +235,55 @@ def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=Fals
         baseline_ctx=_copy_context(ctx)
     except (TypeError,ValueError,KeyError):
         return whole()
-    baseline=native(baseline_ctx,order,op,earliest)
+    baseline=None
+    baseline_error=None
+    try:
+        baseline=native(baseline_ctx,order,op,earliest)
+    except RuntimeError as error:
+        baseline_error=error
     def fallback():
+        if baseline is None:
+            raise baseline_error
         _commit(ctx,baseline_ctx)
         return [(*baseline,None)]
     try:
-        s,e,eids,qids,muses=baseline
-        duration=_n(e)-_n(s)
-        if duration<=EPS or s<=earliest+EPS or not eids or not qids:
+        unit=str(order.get("unit",(ctx.get("model") or {}).get("quantity_unit",""))).casefold()
+        discrete=unit in DISCRETE
+        if discrete and not _close(total,round(total)):
             return fallback()
         equipment=_machine_map(ctx)
-        if packaging_only and any(equipment[str(rid)].get("kind") != "packaging" for rid in qids):
-            return fallback()
-        if not all(_rate_machine(equipment[str(rid)]) for rid in qids):
+        if baseline is not None:
+            s,e,eids,qids,muses=baseline
+            duration=_n(e)-_n(s)
+            if duration<=EPS or s<=earliest+EPS or not eids or not qids:
+                return fallback()
+            limit=float(e)
+            expected_materials=_consumption([baseline])
+        else:
+            # A long interruptible operation can be feasible even if no one
+            # contiguous slot exists. Prove proportional timing and consumption
+            # with two isolated native reservations before considering it.
+            probe=min(total/4, max(1.0,total/20)) if not discrete else float(max(1,math.floor(total/10)))
+            if probe<=EPS or 2*probe>=total-EPS:
+                return fallback()
+            def preview(amount):
+                copy=_copy_context(ctx)
+                return native(copy,_scaled_order(order,amount),_part_op(op,amount/total),earliest)
+            one=preview(probe)
+            two=preview(2*probe)
+            eids,qids=one[2],one[3]
+            if not eids or not qids or set(eids)!=set(two[2]) or set(qids)!=set(two[3]):
+                return fallback()
+            if not _close(two[1]-two[0],2*(one[1]-one[0])):
+                return fallback()
+            expected_materials={k:v*total/probe for k,v in _consumption([one]).items()}
+            if not _same_consumption(_consumption([two]),{k:v*2*probe/total for k,v in expected_materials.items()}):
+                return fallback()
+            duration=(one[1]-one[0])*total/probe
+            if duration<=EPS:
+                return fallback()
+            limit=_calendar_end(ctx,eids,qids)
+        if packaging_only and any(equipment[str(rid)].get("kind")!="packaging" for rid in qids):
             return fallback()
         if not _setup_safe(ctx,op,eids,qids):
             return fallback()
@@ -198,35 +291,46 @@ def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=Fals
             eq=equipment[str(rid)]
             if any(eq.get(k) for k in ("calendar","work_schedule","schedule","shift")) and rid not in (ctx.get("eq_windows") or {}):
                 return fallback()
-        unit=str(order.get("unit",(ctx.get("model") or {}).get("quantity_unit",""))).casefold()
-        discrete=unit in DISCRETE
-        if discrete and not _close(total,round(total)):
-            return fallback()
-        windows=_available_windows(ctx,eids,qids,float(earliest),float(s))
+        # A full operation takes precedence over fragmentation if it can be
+        # completed before or at the same time as the ordinary allocation.
+        windows=_available_windows(ctx,eids,qids,float(earliest),limit)
         if not windows:
             return fallback()
         per_unit=duration/total
         trial=_copy_context(ctx)
         remaining=total
         parts=[]
-        last=float(earliest)
-        def attempt(amount,begin,limit):
+        def attempt(amount,begin,end):
             tmp=_copy_context(trial)
             try:
-                alloc=native(tmp,_scaled_order(order,amount),_part_op(op,amount/total),begin)
+                full=_close(amount,total)
+                alloc=native(tmp,order if full else _scaled_order(order,amount),
+                             op if full else _part_op(op,amount/total),begin)
                 a,b,staff,machines,_=alloc
-                if a<begin-EPS or b>limit+EPS or b<=a or not _close(b-a,per_unit*amount):
+                if a<begin-EPS or b>end+EPS or b<=a or not _close(b-a,per_unit*amount):
                     return None
                 if set(staff)!=set(eids) or set(machines)!=set(qids):
                     return None
                 return alloc,tmp
             except RuntimeError:
-                # An infeasible trial cannot alter the authoritative ledger.
                 return None
+        # Fixed-cycle equipment stays indivisible, even if its operation flag
+        # is enabled. Ordinary early whole placement is still permitted.
+        can_interrupt=all(_rate_machine(equipment[str(rid)]) for rid in qids)
         for a,b in windows:
-            a=max(a,last)
-            if b<=a+EPS:
-                continue
+            if b-a+EPS>=duration:
+                candidate=attempt(total,a,b)
+                if candidate is not None:
+                    alloc,tmp=candidate
+                    if (baseline is None or alloc[0]<baseline[0]-EPS) and _same_consumption(_consumption([alloc]),expected_materials):
+                        _commit(ctx,tmp)
+                        return [(*alloc,None)]
+                break
+        if not can_interrupt:
+            return fallback()
+        for a,b in windows:
+            if remaining<=EPS:
+                break
             q=min(remaining,(b-a)/per_unit)
             if discrete:
                 q=float(math.floor(q+EPS))
@@ -238,22 +342,13 @@ def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=Fals
             alloc,trial=accepted
             parts.append((*alloc,q))
             remaining-=q
-            last=alloc[1]
-            if remaining<=EPS:
-                break
-            if len(parts)>=63:
+            if len(parts)>64:
                 return fallback()
-        if not parts:
+        if remaining>EPS or len(parts)<2 or not _close(sum(p[5] for p in parts),total):
             return fallback()
-        if remaining>EPS:
-            accepted=attempt(remaining,last,e)
-            if accepted is None:
-                return fallback()
-            alloc,trial=accepted
-            parts.append((*alloc,remaining))
-        if len(parts)<2 or not _close(sum(p[5] for p in parts),total) or parts[-1][1]>e+EPS:
+        if baseline is not None and (parts[0][0]>=baseline[0]-EPS or parts[-1][1]>baseline[1]+EPS):
             return fallback()
-        if not _same_consumption(_consumption([baseline]),_consumption(parts)):
+        if not _same_consumption(_consumption(parts),expected_materials):
             return fallback()
         _commit(ctx,trial)
         return parts
