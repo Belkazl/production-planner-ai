@@ -26,37 +26,16 @@ jobs:
           printf '%s\n' "$KH" > "$d/kh"
           chmod 600 "$d/key" "$d/kh"
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
-          import ast, json, base64, gzip
+          import re
           from pathlib import Path
-          root=Path.home()/'liftorbit-migration'
-          cfg=json.loads((root/'production/current/ga-worker.json').read_text())
-          seen=set()
-          def inspect(source,label,depth=0):
-              if depth>4 or source in seen or '_pp_schedule_sequence' not in source:return
-              seen.add(source)
-              try:tree=ast.parse(source)
-              except SyntaxError:return
-              for n in ast.walk(tree):
-                  if isinstance(n,ast.FunctionDef) and ('_pp_schedule_sequence' in n.name or n.name=='_pp_validate_generic'):
-                      print('SCHEDULER_INTERFACE',label,n.name,[a.arg for a in n.args.args],sorted({q.func.id for q in ast.walk(n) if isinstance(q,ast.Call) and isinstance(q.func,ast.Name) and ('schedule_sequence' in q.func.id or 'schedule_operation' in q.func.id or 'validate_generic' in q.func.id)}))
-                  elif isinstance(n,ast.Assign) and isinstance(n.value,ast.Name) and ('schedule_sequence' in n.value.id or 'validate_generic' in n.value.id):
-                      print('SCHEDULER_ALIAS',label,[t.id for t in n.targets if isinstance(t,ast.Name)],n.value.id)
-                  elif isinstance(n,ast.Constant) and isinstance(n.value,str) and '_pp_schedule_sequence' in n.value:
-                      inspect(n.value,label+' embedded',depth+1)
-          for key,value in cfg.items():
-              if not key.startswith('PP_') or not isinstance(value,str):continue
-              if 'def _pp_schedule_sequence' in value or 'def _pp_validate_generic' in value:inspect(value,key)
-              try:
-                  data=base64.b64decode(value,validate=True)
-                  if data.startswith(bytes([31,139])):data=gzip.decompress(data)
-                  inspect(data.decode(),key)
-              except (ValueError,UnicodeError,OSError):pass
-          for filename in ('full_runtime_adapter.py','joint_minibatch.py','compile_legacy_ga.py','operation_interleave.py'):
-              path=root/'sources/current/ga/ga_workers'/filename
-              tree=ast.parse(path.read_text())
-              for n in ast.walk(tree):
-                  if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in {'install_operation_interleave','install_packaging_early_fit','install_joint_minibatch_search'}:
-                      print('WORKER_HOOK',filename,n.lineno,n.func.id)
-                  elif isinstance(n,ast.FunctionDef) and n.name in {'_namespace','_install_expansion_hook','_install_capacity_eligibility','evaluate_feasibility','_live_scheduler_preview','_pp_shift_safe_checkpoint'}:
-                      print('WORKER_INTERFACE',filename,n.name,[a.arg for a in n.args.args],sorted({q.func.id for q in ast.walk(n) if isinstance(q,ast.Call) and isinstance(q.func,ast.Name) and ('verify' in q.func.id or 'validat' in q.func.id or 'repair' in q.func.id)}))
+          root=Path.home()/'liftorbit-migration/sources/ovh-app/current'
+          p=root/'python-ga-upstream.mjs'
+          src=p.read_text()
+          # Report only internal function locations and categorized condition
+          # names. Never export the implementation or account data.
+          labels=('operation','batch','quantity','area','segment','length','count','duration','order','employee','equipment','resource','material','valid','model','setup','key','sequence','start','end','id')
+          for i,line in enumerate(src.splitlines(),1):
+              if re.search(r'\b(?:function\s+|const\s+|let\s+)(?:owned|\w*(?:[Oo]wned|[Mm]atch|[Bb]atch|[Vv]alidat|[Cc]heckPlan)\w*)\s*(?:\(|=)',line):
+                  names=re.findall(r'\b(?:function|const|let)\s+(\w+)',line)
+                  print('BRIDGE_INTERFACE',i,names[:5], [x for x in labels if x in line.lower()])
           PY
