@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const ts=require('./typescript.js');
 
 function ppValidOperationSegments(rows,model,plan,isSetup){
-  const marked=r=>r&&('segment_index' in r||'segment_count' in r||'operation_quantity' in r);
+  const marked=r=>r&&('segment_index' in r||'segment_count' in r);
   if(!rows.some(marked))return true;
   const groups=new Map(),whole=new Set();
   const id=(v)=>v==null?null:String(v);
@@ -29,7 +29,7 @@ function ppValidOperationSegments(rows,model,plan,isSetup){
     const key=keyOf(r);
     if(!marked(r)){whole.add(key);continue;}
     if(!Number.isInteger(r.segment_index)||!Number.isInteger(r.segment_count)||r.segment_count<2||r.segment_count>64||r.segment_index<1||r.segment_index>r.segment_count)return false;
-    if(r.operation_id==null||(r.batch_id??r.batch)==null||(r.order??r.order_id)==null||!finite(Number(r.sequence)))return false;
+    if(r.operation_id==null||(r.batch_id??r.batch)==null||(r.order??r.order_id)==null||r.sequence==null||!finite(Number(r.sequence)))return false;
     const order=orders.get(id(r.order??r.order_id));
     if(!order)return false;
     const tp=processes.get(id(order.technical_process_id));
