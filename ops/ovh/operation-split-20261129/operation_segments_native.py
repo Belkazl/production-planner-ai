@@ -454,7 +454,41 @@ def _rewrite_validator(node):
     return node
 
 
-def install_native_operation_segments(ga,source_path,pins=None,strict=False):
+def _fingerprint(function):
+    from hashlib import sha256
+    def stable(value):
+        if isinstance(value, tuple):
+            return tuple(stable(item) for item in value)
+        if isinstance(value, frozenset):
+            return ("frozenset", tuple(sorted(repr(stable(item)) for item in value)))
+        return value
+    return sha256(repr(stable(_code_signature(function.__code__))).encode()).hexdigest()
+
+
+def prepare_contract(ga, source_path):
+    """Build private function templates during release preparation on the server."""
+    seq_key = "_pp_schedule_sequence_unbatched" if callable(ga.get("_pp_schedule_sequence_unbatched")) else "_pp_schedule_sequence"
+    nodes = list(_native_nodes(source_path, {"_pp_schedule_sequence", "_pp_validate_generic"}))
+    prepared = {}
+    for key, rewrite in ((seq_key, _rewrite_sequence), ("_pp_validate_generic", _rewrite_validator)):
+        function = ga[key]
+        original = _exact_node(function, nodes)
+        prepared[key] = (_fingerprint(function), ast.unparse(original),
+                         ast.unparse(ast.fix_missing_locations(rewrite(deepcopy(original)))))
+    return prepared
+
+
+def _prepared_node(function, template):
+    fingerprint, original, patched = template
+    if _fingerprint(function) != fingerprint:
+        # Independently verify original instructions if the worker interpreter
+        # differs from the release host. Never install against an unknown body.
+        tree = ast.parse(original)
+        _exact_node(function, [(tree.body[0], tree)])
+    return ast.parse(patched).body[0]
+
+
+def install_native_operation_segments(ga,source_path,pins=None,strict=False,prepared=None):
     """Install atomically, leaving the legacy allocator/validator untouched on mismatch."""
     if pins:
         return False
@@ -465,12 +499,16 @@ def install_native_operation_segments(ga,source_path,pins=None,strict=False):
     if not all(callable(f) for f in (allocator,sequence,validator)):
         return False
     try:
-        nodes=list(_native_nodes(source_path,{"_pp_schedule_sequence","_pp_validate_generic"}))
-        seq_node=_rewrite_sequence(_exact_node(sequence,nodes))
-        val_node=_rewrite_validator(_exact_node(validator,nodes))
+        if prepared is None:
+            nodes=list(_native_nodes(source_path,{"_pp_schedule_sequence","_pp_validate_generic"}))
+            seq_node=_rewrite_sequence(_exact_node(sequence,nodes))
+            val_node=_rewrite_validator(_exact_node(validator,nodes))
+        else:
+            seq_node=_prepared_node(sequence,prepared[sequence_key])
+            val_node=_prepared_node(validator,prepared["_pp_validate_generic"])
         seq_fn=_compile_function(seq_node,ga)
         val_fn=_compile_function(val_node,ga)
-    except (RuntimeError,OSError,SyntaxError,TypeError,AttributeError,ValueError):
+    except (RuntimeError,OSError,SyntaxError,TypeError,AttributeError,ValueError,KeyError):
         if strict:
             raise
         return False

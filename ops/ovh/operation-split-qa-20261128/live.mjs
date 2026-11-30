@@ -52,17 +52,27 @@ async function verifyWindow(startTime, nextOffset) {
    const settings=route.request().postDataJSON();
    return route.continue({postData:JSON.stringify({...settings,generations:3,population:6})});
  });
- await opt.click();assert.ok((await posted).status()<400,"optimizer request accepted");
+ await opt.click();
+ const launch=await posted;
+ assert.ok(launch.status()<400,"optimizer request accepted");
+ const receipt=await launch.json();
+ assert.notEqual(receipt.ok,false,"site accepted the optimization");
+ const storedPlan=()=>page.evaluate(id=>JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id)?.lastPlan||null,id);
+ const observe=async()=>{
+   const response=await page.request.get(base+"/api/plan-progress",{headers:{"Cache-Control":"no-cache"}});
+   assert.equal(response.status(),200);
+   return response.json();
+ };
  let final;
  let previousPhase=null;
- for(let i=0;i<240;i++){
-   const p=await request("/api/plan-progress");
+ for(let i=0;i<65;i++){
+   const p={data:await observe(),status:200};
    const phase=String(p.data?.phase||"");
-   if(i%20===0){
+   if(i%10===0){
       const pstate=p.data||{};
       console.log("SYNTHETIC_PLAN_STATUS", JSON.stringify({elapsedPolls:i, running:pstate.running===true, valid:pstate.result?.valid===true,
-        hasResult:!!pstate.result, generation:Number.isFinite(pstate.generation)?pstate.generation:null,
-        hasError:!!pstate.error, hasPreview:!!pstate.preview}));
+        stage:["queued","loading_runtime","validating_model","installing_model","building_first_plan","optimizing","finalizing","completed"].includes(pstate.stage)?pstate.stage:null, percent:pstate.percent,done:pstate.done,success:pstate.success, hasResult:!!pstate.result, generation:Number.isFinite(pstate.generation)?pstate.generation:null,
+        hasError:!!pstate.error, hasPreview:!!pstate.best_preview, storedValid:(await storedPlan())?.valid===true}));
    }
    if(phase!==previousPhase){
       console.log("SYNTHETIC_OPTIMIZER_PHASE", phase.replace(/[^a-z0-9_-]/gi,"").slice(0,64),p.status);
@@ -74,8 +84,11 @@ async function verifyWindow(startTime, nextOffset) {
      console.log("SYNTHETIC_OPTIMIZER_FAILURE",phase,known?known[0]:"unclassified");
      throw Error("native optimizer failed: "+phase);
    }
+   const saved=await storedPlan();
+   if(saved?.valid===true && !saved.partial && !p.data?.running){final=saved;break;}
    await page.waitForTimeout(1000);
  }
+ if(!final)await page.request.post(base+"/api/optimizer-stop",{data:{}});
  assert.ok(final,"valid native optimization completed");
  const rows=(final.operations||[]).filter(o=>o.operation_id==="FIRE"||o.operation_id==="PACK_OP"||/QA furnace|QA packing/.test(String(o.operation_name||o.name||"")));
  assert.ok(rows.length>=2,"expected native operation rows");

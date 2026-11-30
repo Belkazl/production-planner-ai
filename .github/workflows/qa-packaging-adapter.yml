@@ -68,7 +68,9 @@ jobs:
               original=adapter.install_packaging_early_fit
               def install(ga,model,pins):
                   original(ga,model,pins)
-                  ok=helper['install_native_operation_segments'](ga,adapter.SOURCE,pins)
+                  contract=helper['prepare_contract'](ga,adapter.SOURCE)
+                  ok=helper['install_native_operation_segments'](ga,None,pins,strict=True,prepared=contract)
+                  if ok: Path('prepared.json').write_text(json.dumps(contract))
                   steps.append('installed' if ok else 'contract_mismatch')
               adapter.install_packaging_early_fit=install
               for clock,offset in [('11:15',105),('16:15',945)]:
