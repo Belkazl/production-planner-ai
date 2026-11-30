@@ -183,6 +183,31 @@ class NativeSegmentsTests(unittest.TestCase):
         self.assertEqual(result["operations"][-1]["start_min"],140)
         self.assertEqual(result["operations"][-1]["end_min"],150)
 
+    def test_sorting_and_explicitly_divisible_operation(self):
+        for operation_id,name,explicit in (("OP_SORT","Сортировка и контроль",False),("OP_FINISH","Finishing",True)):
+            ga={}
+            exec(compile(NATIVE,str(self.path),"exec"),ga)
+            model=fixture()
+            first,op=model["technical_processes"][0]["operations"]
+            first["id"]="PREP"
+            op["id"]=operation_id
+            op["name"]=name
+            if not explicit:op.pop("allow_split")
+            self.assertTrue(install_native_operation_segments(ga,self.path))
+            result=ga["_pp_schedule_sequence"](model,["A"])
+            self.assertEqual([(r["start_min"],r["end_min"],r["operation_quantity"]) for r in result["operations"] if r["operation_id"]==operation_id],[(30,45,60),(105,140,140)])
+            self.assertFalse(ga["_pp_validate_generic"](model,result))
+
+    def test_sorting_exact_fit_before_lunch(self):
+        model=fixture(first=15,packing=30)
+        first,op=model["technical_processes"][0]["operations"]
+        first["id"]="PREP"
+        op["id"]="OP_SORT"
+        op["name"]="Сортировка и контроль"
+        op.pop("allow_split")
+        result=self.solve(model)
+        self.assertEqual([(r["start_min"],r["end_min"]) for r in result["operations"]],[(0,15),(15,45)])
+
     def test_install_contract_fail_closed(self):
         before=self.ga["_pp_schedule_sequence"]
         self.assertFalse(install_native_operation_segments(self.ga,self.path,pins=[{}]))
