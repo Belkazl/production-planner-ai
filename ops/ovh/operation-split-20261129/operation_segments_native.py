@@ -71,7 +71,10 @@ def _machine_map(ctx):
 def _policy(op):
     if "allow_split" in op and op["allow_split"] is not True:
         return False
-    return str(op.get("id","")).upper() in {"OP_PACK","PACK_OP"} or str(op.get("name","")).strip().casefold() in {"packaging","packing","упаковка","qa packing"}
+    # Existing processes without a split flag keep a conservative migration
+    # default for quantity-based packing and quality sorting only. All other
+    # operations may opt in explicitly; fixed cycles remain indivisible.
+    return str(op.get("id","")).upper() in {"OP_PACK","PACK_OP","OP_SORT","SORT_OP"} or str(op.get("name","")).strip().casefold() in {"packaging","packing","упаковка","qa packing","sorting","sorting and quality control","quality control","сортировка и контроль","сортировка","контроль качества","qa sorting"}
 
 
 def _rate_machine(eq):
