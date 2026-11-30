@@ -71,6 +71,34 @@ function evaluate(name,model,plan,bindings={}){
  }
  return null;
 }
+const failedChecks=new Set();
+function instrument(source){
+ const tree=ts.createSourceFile('bridge.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+ const edits=[];
+ function walk(n){
+   if(ts.isReturnStatement(n)&&n.expression?.kind===ts.SyntaxKind.FalseKeyword){
+     let p=n.parent;
+     while(p&&!ts.isIfStatement(p)&&!ts.isFunctionLike(p))p=p.parent;
+     if(p&&ts.isIfStatement(p)){
+       const expr=p.expression.getText(tree);
+       // Only report established plan contract fields, never source or identifiers.
+       const fields=['operations','generic_operations','batches','order_sequence','technical_processes','batch_count','batch_id','batch_quantity',
+         'operation_quantity','operation_id','sequence','duration_min','start_min','end_min','equipment_ids','employee_ids','material_ids','quantity','area','size','length','resources','Set','has','includes','order'];
+       const words=expr.match(/[A-Za-z_][A-Za-z_0-9]*/g)||[];
+       const label=fields.filter(f=>words.includes(f)).join('+')||'other';
+       edits.push([n.getStart(tree),n.end,'{globalThis.__qaFailed.add('+JSON.stringify(label)+');return false;}']);
+     }
+   }
+   ts.forEachChild(n,walk);
+ }
+ walk(tree); for(const [a,b,patch] of edits.reverse())source=source.slice(0,a)+patch+source.slice(b);return source;
+}
+globalThis.__qaFailed=failedChecks;
+const bridgeURL=require('node:url').pathToFileURL(path.join(app,'python-ga-upstream.mjs')).href;
+require('node:module').registerHooks({load(url,context,next){
+ const r=next(url,context);if(url!==bridgeURL)return r;
+ return {...r,source:instrument(String(r.source))};
+}});
 async function main(){
  const {createPythonGAUpstream}=await import(require('node:url').pathToFileURL(path.join(app,'python-ga-upstream.mjs')).href);
  let complete=false;
@@ -78,7 +106,8 @@ async function main(){
   const outcomes=[];
   for(const t of ['1115','1615']){
    const model=JSON.parse(fs.readFileSync(t+'.json')),plan=JSON.parse(fs.readFileSync(t+'-plan.json'));
-   const checkPlan=(candidate,model)=>evaluate(symbol,model,candidate);
+   const seen=[];
+   const checkPlan=(candidate,model)=>{const value=evaluate(symbol,model,candidate);seen.push(value);return value;};
    if(checkPlan(plan,model)!==true)break;
    let saved=null;
    const bridge=createPythonGAUpstream({enabled:true,origin:'http://ga-worker-qa.railway.internal:8080',token:'synthetic-test-token-only-00000000',upstreamUrl:()=>'/unused',
@@ -92,10 +121,11 @@ async function main(){
    const req=(route,method='GET')=>new Request('https://app.liftorbit.app'+route,{method,headers:{cookie:'test_session=synthetic','x-liftorbit-qa-trace':'1'}});
    const start=await bridge.fetch(req('/api/plan','POST'),{body:JSON.stringify({__pp_async_start:true,generations:3,population:6})});
    if(start.status!==202){console.log('SYNTHETIC_BRIDGE_START',start.status);break;}
+   failedChecks.clear();seen.length=0;
    const res=await bridge.fetch(req('/api/plan-progress'));const data=await res.json();
    const d=data.diagnostic||{};
    const ok=data.success===true&&data.result?.valid===true&&data.result.operations?.length===3;
-   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent}));
+   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,failedChecks:[...failedChecks]}));
    outcomes.push(ok);
   }
   if(outcomes.length===2&&outcomes.every(Boolean))complete=true;
