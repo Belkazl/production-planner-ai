@@ -62,7 +62,9 @@ jobs:
           b=pathlib.Path(sys.argv[1])
           previous=b.parent/'native-segments-46419945717-1'
           assert pathlib.Path('full_runtime_adapter.py').read_bytes()==(previous/'candidate.py').read_bytes()
-          source=(previous/'original.py').read_text()
+          base_release=b.parent/'native-segments-46383522402-1'
+          assert (previous/'original.py').read_bytes()==(base_release/'candidate.py').read_bytes(), 'release ancestry mismatch'
+          source=(base_release/'original.py').read_text()
           anchor='    install_packaging_early_fit(ga, normalized, pins)\n'
           assert source.count(anchor)==1 and 'install_native_operation_segments' not in source
           # The established deployment copies the adapter as a single module.
