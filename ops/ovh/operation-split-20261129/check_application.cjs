@@ -10,26 +10,42 @@ function index(text,depth=0){
  function visit(n){
    if(ts.isFunctionDeclaration(n)&&n.name&&n.body)add(n.name.text,n.getText(tree).replace(/^export\s+(default\s+)?/,''));
    if(ts.isVariableDeclaration(n)&&ts.isIdentifier(n.name)&&n.initializer&&(ts.isFunctionExpression(n.initializer)||ts.isArrowFunction(n.initializer)))add(n.name.text,'const '+n.name.text+'='+n.initializer.getText(tree)+';');
+   if(ts.isShorthandPropertyAssignment(n)&&n.name.text==='checkPlan')names.add('checkPlan');
    if(ts.isPropertyAssignment(n)&&n.name.getText(tree).replace(/['"]/g,'')==='checkPlan'){
      if(ts.isIdentifier(n.initializer))names.add(n.initializer.text);
      else if(ts.isArrowFunction(n.initializer)||ts.isFunctionExpression(n.initializer)){add('qaCheck','const qaCheck='+n.initializer.getText(tree)+';');names.add('qaCheck');}
    }
-   if(ts.isStringLiteralLike(n)&&n.text.length>120&&/function\s+[A-Za-z_$]/.test(n.text)&&/plan/i.test(n.text))index(n.text,depth+1);
+   if(ts.isStringLiteralLike(n)&&(/\bcheckPlan\s*:/.test(n.text)||(n.text.length>120&&/function\s+[A-Za-z_$]/.test(n.text)&&/plan/i.test(n.text))))index(n.text,depth+1);
    ts.forEachChild(n,visit);
  }
  function add(name,fn){if(!defs.has(name))defs.set(name,new Set());defs.get(name).add(fn);}
  visit(tree);
 }
 for(const f of files){let p=path.join(app,f);if(fs.existsSync(p))index(fs.readFileSync(p,'utf8'));}
-function category(condition){
+function fieldGroups(condition){
+ const labels=[];
  for(const [name,re] of Object.entries({batch_volume:/batch_quantity|batch_capacity/,segment_volume:/operation_quantity|\.quantity|\.area/,logical_count:/\.length|\.size/,time:/duration_min|start_min|end_min/,operation_id:/operation_id|sequence/,resource_id:/equipment_ids|employee_ids|resources/,order_id:/\.order\b|order_id/,batch_id:/batch_id|\.batch\b/})){
-   if(re.test(condition))tests.add(name);
+   if(re.test(condition))labels.push(name);
  }
+ return labels.length?labels.join("+"):"other_check";
+}
+function traceReturns(fn){
+ const tree=ts.createSourceFile("predicate.ts",fn,ts.ScriptTarget.Latest,true);
+ const edits=[];
+ function visit(n){
+   if(ts.isReturnStatement(n)&&n.expression?.kind===ts.SyntaxKind.FalseKeyword){
+     let parent=n.parent;while(parent&&!ts.isIfStatement(parent)&&!ts.isFunctionLike(parent))parent=parent.parent;
+     const label=fieldGroups(parent&&ts.isIfStatement(parent)?parent.expression.getText(tree):"");
+     edits.push([n.getStart(tree),n.end,`{mark(${JSON.stringify(label)});return false;}`]);
+   }
+   ts.forEachChild(n,visit);
+ }
+ visit(tree);for(const [a,b,code] of edits.reverse())fn=fn.slice(0,a)+code+fn.slice(b);return fn;
 }
 function evaluate(name,model,plan){
  const group=defs.get(name);
  if(!group||group.size!==1){issues.add(group?'multiple_bindings':'unresolved_binding');return null;}
- let selected=[...group][0];const loaded=new Set([name]);
+ let selected=traceReturns([...group][0]);const loaded=new Set([name]);
  for(let tries=0;tries<32;tries++){
    try{
      const source=ts.transpile(selected+'\n'+name+'(plan, model)',{target:ts.ScriptTarget.ES2022});
@@ -50,7 +66,7 @@ function evaluate(name,model,plan){
        candidates=defs.get(missing);
      }
      if(!candidates||candidates.size!==1){issues.add(candidates?'multiple_dependencies':'unresolved_dependency');return null;}
-     loaded.add(missing);selected=[...candidates][0]+'\n'+selected;
+     loaded.add(missing);selected=traceReturns([...candidates][0])+'\n'+selected;
    }
  }
  return null;
@@ -60,6 +76,6 @@ for(const symbol of names){
  const results=['1115','1615'].map(t=>evaluate(symbol,JSON.parse(fs.readFileSync(t+'.json')),JSON.parse(fs.readFileSync(t+'-plan.json'))));
  if(results.includes(null))continue;
  console.log('SYNTHETIC_APPLICATION_ACCEPTANCE',results.every(Boolean)?'accepted':'rejected');
- if(results.every(Boolean))complete=true;
+ if(results.every(Boolean))complete=true; else console.log('SYNTHETIC_ROW_CONTRACT', [...tests].sort().join(','));
 }
 if(!complete){console.log('SYNTHETIC_CONTRACT_STATUS',names.size?'binding_located':'binding_unresolved', [...issues].join(','));process.exitCode=1;}
