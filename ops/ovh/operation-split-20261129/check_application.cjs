@@ -74,25 +74,40 @@ function evaluate(name,model,plan,bindings={}){
 const failedChecks=new Set();
 function instrument(source){
  const tree=ts.createSourceFile('bridge.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
- const edits=[];
- function walk(n){
-   if(ts.isReturnStatement(n)&&n.expression?.kind===ts.SyntaxKind.FalseKeyword){
-     let p=n.parent;
-     while(p&&!ts.isIfStatement(p)&&!ts.isFunctionLike(p))p=p.parent;
-     if(p&&ts.isIfStatement(p)){
-       const expr=p.expression.getText(tree);
-       // Only report established plan contract fields, never source or identifiers.
-       const fields=['operations','generic_operations','batches','order_sequence','technical_processes','batch_count','batch_id','batch_quantity',
-         'operation_quantity','operation_id','sequence','duration_min','start_min','end_min','equipment_ids','employee_ids','material_ids','quantity','area','size','length','resources','Set','has','includes','order'];
-       const words=expr.match(/[A-Za-z_][A-Za-z_0-9]*/g)||[];
-       const label=fields.filter(f=>words.includes(f)).join('+')||'other';
-       edits.push([n.getStart(tree),n.end,'{globalThis.__qaFailed.add('+JSON.stringify(label)+');return false;}']);
-     }
-   }
-   ts.forEachChild(n,walk);
+ const funcs=new Map(), active=new Set();
+ function scan(n){
+   const k=ts.isVariableDeclaration(n)&&ts.isIdentifier(n.name)&&n.initializer&&ts.isFunctionLike(n.initializer)?[n.name.text,n.initializer]:
+           ts.isFunctionDeclaration(n)&&n.name?[n.name.text,n]:null;
+   if(k)funcs.set(...k);
+   ts.forEachChild(n,scan);
  }
- walk(tree); for(const [a,b,patch] of edits.reverse())source=source.slice(0,a)+patch+source.slice(b);return source;
+ scan(tree);
+ function follow(k){
+   if(active.has(k)||!funcs.has(k))return;
+   active.add(k);
+   const visit=n=>{if(ts.isCallExpression(n)&&ts.isIdentifier(n.expression))follow(n.expression.text);ts.forEachChild(n,visit);};
+   visit(funcs.get(k).body);
+ }
+ follow('owned');
+ const ids=new Set([...active].map(k=>funcs.get(k)));
+ const flags=['batch','capacity','volume','count','size','length','quantity','area','order','equipment','employee','material','operation','sequence','process','resource','duration','start','end','null','finite','valid','preview','normaliz','id','setup','signature','segment','duplicate','time','match','key','calendar','policy','trace','model'];
+ const label=n=>{const x=n.getText(tree).toLowerCase();return flags.filter(k=>x.includes(k)).slice(0,12).join('+')||'other';};
+ const transformed=ts.transform(tree,[ctx=>{
+   const trace=(node,inScope=false)=>{
+     const scoped=inScope||ids.has(node);
+     const result=ts.visitEachChild(node,n=>trace(n,scoped),ctx);
+     if(!scoped)return result;
+     let tag=null;
+     if(ts.isCallExpression(node))tag='call';
+     if(ts.isBinaryExpression(node)&&['==','===','!=','!==','<','<=','>','>=','&&','||'].includes(node.operatorToken.getText(tree)))tag=node.operatorToken.getText(tree);
+     if(!tag)return result;
+     return ts.factory.createCallExpression(ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier('globalThis'),'__qaValue'),undefined,
+       [ts.factory.createStringLiteral(tag+':'+label(node)),result]);
+   };return root=>trace(root);
+ }]).transformed[0];
+ return ts.createPrinter().printFile(transformed);
 }
+globalThis.__qaValue=(label,value)=>{if(value===false||value==null)failedChecks.add(label);return value;};
 globalThis.__qaFailed=failedChecks;
 const bridgeURL=require('node:url').pathToFileURL(fs.realpathSync(path.join(app,'python-ga-upstream.mjs'))).href;
 let traceInstalled=false;
@@ -127,7 +142,7 @@ async function main(){
    const res=await bridge.fetch(req('/api/plan-progress'));const data=await res.json();
    const d=data.diagnostic||{};
    const ok=data.success===true&&data.result?.valid===true&&data.result.operations?.length===3;
-   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,traceInstalled,failedChecks:[...failedChecks]}));
+   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,traceInstalled,failedChecks:[...failedChecks].slice(-32)}));
    outcomes.push(ok);
   }
   if(outcomes.length===2&&outcomes.every(Boolean))complete=true;
