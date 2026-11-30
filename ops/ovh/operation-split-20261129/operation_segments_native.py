@@ -69,8 +69,8 @@ def _machine_map(ctx):
 
 
 def _policy(op):
-    if "allow_split" in op and op["allow_split"] is not True:
-        return False
+    if "allow_split" in op:
+        return op["allow_split"] is True
     # Existing processes without a split flag keep a conservative migration
     # default for quantity-based packing and quality sorting only. All other
     # operations may opt in explicitly; fixed cycles remain indivisible.
