@@ -268,6 +268,67 @@ class NativeSegmentsTests(unittest.TestCase):
             rows=ga["_pp_schedule_sequence"](model,["A"])["operations"]
             self.assertEqual(len(rows),3 if flag else 2)
 
+    def test_existing_setup_rule_does_not_block_first_use(self):
+        model=fixture()
+        model["ctx"]["equipment"][1].update(kind="packaging",name="FASTWRAP")
+        model["ctx"]["model"]["setup_rules"]=[{"equipment_ref":"kind:packaging","setup_parameter":"format","from_state":"*","to_state":"*","duration_min":30}]
+        model["orders"][0]["parameters"]={"format":"600x600"}
+        model["ctx"]["model"]["orders"]=model["orders"]
+        rows=self.solve(model)["operations"]
+        self.assertEqual([(r["start_min"],r["end_min"],r.get("operation_quantity")) for r in rows[1:]],[(30,45,60),(105,140,140)])
+
+    def test_setup_transition_checks_actual_neighbor_state(self):
+        for state,expect_split in (("A",True),("B",False)):
+            model=fixture()
+            ctx=model["ctx"]
+            ctx["equipment"][1].update(kind="packaging",name="FASTWRAP")
+            order=model["orders"][0]
+            order["parameters"]={"format":"A"}
+            before={"id":"PREVIOUS","parameters":{"format":state}}
+            ctx["model"]["orders"]=[order,before]
+            ctx["model"]["setup_rules"]=[{"equipment_ref":"FASTWRAP","setup_parameter":"format","from_state":"*","to_state":"*","duration_min":20}]
+            ctx["eq_busy"]["PACK"]=[(0,20)]
+            history=[{"order":"PREVIOUS","equipment_ids":["PACK"],"start_min":0,"end_min":20}]
+            op=model["technical_processes"][0]["operations"][1]
+            parts=allocate_operation_segments(self.ga["_pp_schedule_operation"],ctx,order,op,30,history=history)
+            if expect_split:
+                self.assertEqual([(p[0],p[1],p[5]) for p in parts],[(30,45,60),(105,140,140)])
+            else:
+                self.assertEqual(len(parts),1)
+                self.assertEqual(parts[0][:2],(105,155))
+                self.assertEqual(ctx["eq_busy"]["PACK"],[(0,20),(105,155)])
+
+    def test_setup_guard_respects_future_reservation_and_forbidden_transition(self):
+        for state,forbidden,expect_split in (("A",False,True),("B",True,False),("B",False,False)):
+            model=fixture()
+            ctx=model["ctx"]
+            ctx["equipment"][1].update(kind="packaging")
+            order=model["orders"][0]
+            order["parameters"]={"format":"A"}
+            next_order={"id":"NEXT","parameters":{"format":state}}
+            ctx["model"]["orders"]=[order,next_order]
+            ctx["model"]["setup_rules"]=[{"equipment_ref":"PACK","setup_parameter":"format","from_state":"*","to_state":"*","duration_min":20,"forbidden":forbidden}]
+            ctx["eq_busy"]["PACK"]=[(180,200)]
+            history=[{"order":"NEXT","equipment_ids":["PACK"],"start_min":180,"end_min":200}]
+            op=model["technical_processes"][0]["operations"][1]
+            parts=allocate_operation_segments(self.ga["_pp_schedule_operation"],ctx,order,op,30,history=history)
+            self.assertEqual(len(parts),2 if expect_split else 1)
+
+    def test_positive_setup_on_other_equipment_does_not_block_packaging(self):
+        model=fixture()
+        model["ctx"]["model"]["setup_rules"]=[{"equipment_ref":"SORT","setup_parameter":"format","from_state":"*","to_state":"*","duration_min":60}]
+        rows=self.solve(model)["operations"]
+        self.assertEqual([(r["start_min"],r["end_min"]) for r in rows],[(0,30),(30,45),(105,140)])
+
+    def test_setup_unknown_neighbor_fails_closed(self):
+        model=fixture()
+        ctx=model["ctx"]
+        ctx["model"]["setup_rules"]=[{"equipment_ref":"PACK","setup_parameter":"format","from_state":"*","to_state":"*","duration_min":20}]
+        ctx["eq_busy"]["PACK"]=[(0,20)]
+        parts=allocate_operation_segments(self.ga["_pp_schedule_operation"],ctx,model["orders"][0],model["technical_processes"][0]["operations"][1],30)
+        self.assertEqual(len(parts),1)
+        self.assertEqual(parts[0][:2],(105,155))
+
     def test_install_contract_fail_closed(self):
         before=self.ga["_pp_schedule_sequence"]
         self.assertFalse(install_native_operation_segments(self.ga,self.path,pins=[{}]))

@@ -85,25 +85,145 @@ def _rate_machine(eq):
     return mode in {"rate","throughput","per_unit","unit_rate","units_per_hour","min_per_unit"}
 
 
-def _setup_safe(ctx,op,eids,qids):
-    """No configuration changes on this segment's resources may be invented.
+def _setup_parameter(order,key):
+    for field in ("parameters","production_parameters"):
+        values=order.get(field) or {}
+        if isinstance(values,dict) and values.get(key) is not None:
+            return str(values[key]).strip()
+    value=order.get(key)
+    return None if value is None else str(value).strip()
 
-    Existing unrelated rules do not disable splitting. Unknown/ambiguous rule
-    targeting is conservative until the setup engine exposes its segment API.
+
+def _machine_setup_rules(ctx,op,eids,qid):
+    """Recognize the setup engine's equipment selector and state contract.
+
+    Unknown rule schemas affecting the operation are not guessed at.
+    """
+    rules=(ctx.get("model") or {}).get("setup_rules") or []
+    eq=_machine_map(ctx).get(str(qid),{})
+    kind=str(eq.get("kind") or "").strip().casefold()
+    names={"*",str(qid).casefold(),str(eq.get("name") or "").strip().casefold(),kind,"kind:"+kind}
+    names.discard("")
+    relevant=[]
+    for rule in rules:
+        if not isinstance(rule,dict):
+            return None
+        ref=rule.get("equipment_ref")
+        aliases=rule.get("equipment_ids",rule.get("equipment_id"))
+        if ref is None and aliases is not None:
+            refs=aliases if isinstance(aliases,(list,tuple)) else [aliases]
+            if not any(str(r).strip().casefold() in names for r in refs):
+                continue
+            # The established transition engine uses equipment_ref, not aliases.
+            return None
+        if ref is None or ref=="":
+            ref="*"
+        if not isinstance(ref,(str,int)):
+            return None
+        if str(ref).strip().casefold() not in names:
+            # Explicitly unrelated equipment never blocks this interval.
+            continue
+        if any(rule.get(key) for key in ("operation_id","operation_ids","employee_id","resource_ref","resource_refs","initial_state","initial_setup")):
+            return None
+        if not isinstance(rule.get("setup_parameter"),str) or not rule["setup_parameter"].strip():
+            return None
+        try:
+            if _n(rule.get("duration_min"))<0:
+                return None
+        except (ValueError,TypeError):
+            return None
+        relevant.append(rule)
+    return relevant
+
+
+def _transition_without_setup(rules,previous,next_order):
+    if previous is None or next_order is None:
+        # The existing transition engine has no changeover before first use.
+        return True
+    for key in dict.fromkeys(r["setup_parameter"] for r in rules):
+        old,new=_setup_parameter(previous,key),_setup_parameter(next_order,key)
+        if old is None or new is None or old=="" or new=="":
+            return False
+        if old==new:
+            continue
+        chosen=None
+        rank=-1
+        for rule in rules:
+            if rule["setup_parameter"]!=key:
+                continue
+            source=str(rule.get("from_state") or "*")
+            target=str(rule.get("to_state") or "*")
+            if source not in ("*",old) or target not in ("*",new):
+                continue
+            specificity=int(source!="*")+int(target!="*")
+            if specificity>rank:
+                chosen,rank=rule,specificity
+        if chosen is None or chosen.get("forbidden") or _n(chosen["duration_min"])>EPS:
+            return False
+    return True
+
+
+def _setup_window_safe(ctx,op,order,eids,qids,start,end,history,parts):
+    """Check only the actual neighboring machine states of this candidate.
+
+    If inserting an operation needs a positive/forbidden/unknown transition,
+    leave it to the existing setup-aware scheduler. Never delete or assume a
+    required setup is free. Existing reservations remain authoritative.
     """
     model=ctx.get("model") or {}
-    targets={str(op.get("id")),*map(str,eids),*map(str,qids)}
-    for rule in model.get("setup_rules") or []:
-        if not isinstance(rule,dict):
+    if not model.get("setup_rules"):
+        return True
+    orders={str(o.get("id")):o for o in model.get("orders",[]) if isinstance(o,dict)}
+    orders[str(order.get("id"))]=order
+    for qid in qids:
+        rules=_machine_setup_rules(ctx,op,eids,qid)
+        if rules is None:
             return False
-        refs=set()
-        for key in ("operation_id","operation_ids","equipment_id","equipment_ids","equipment_ref","resource_ref","resource_refs","employee_id"):
-            v=rule.get(key)
-            if isinstance(v,(list,tuple)):
-                refs.update(map(str,v))
-            elif isinstance(v,(str,int)) and v!="":
-                refs.add(str(v))
-        if not refs or targets&refs:
+        if not rules:
+            continue
+        previous=None
+        following=None
+        before=-math.inf
+        after=math.inf
+        # The native ledger may contain future reservations from an earlier
+        # scheduled batch. Map the immediate neighbors to actual order state.
+        events=[]
+        for row in history or ():
+            if str(qid) not in {str(x) for x in row.get("equipment_ids",[])}:
+                continue
+            if row.get("is_setup") or row.get("phase")=="setup" or row.get("type")=="setup":
+                continue
+            row_order=orders.get(str(row.get("order",row.get("order_id"))))
+            events.append((_n(row["start_min"]),_n(row["end_min"]),row_order))
+        for alloc in parts:
+            if str(qid) in {str(x) for x in alloc[3]}:
+                events.append((_n(alloc[0]),_n(alloc[1]),order))
+        for a,b in ctx["eq_busy"].get(qid,[]):
+            a,b=_n(a),_n(b)
+            if a<end-EPS and b>start+EPS:
+                return False
+            if b<=start+EPS and b>before:
+                before=b
+                previous=(a,b)
+            elif a>=end-EPS and a<after:
+                after=a
+                following=(a,b)
+        def state(interval):
+            if interval is None:
+                return True,None
+            matches=[o for a,b,o in events if _close(a,interval[0]) and _close(b,interval[1])]
+            if len(matches)!=1 or matches[0] is None:
+                return False,None
+            return True,matches[0]
+        ok1,old=state(previous)
+        ok2,new=state(following)
+        if not ok1 or not ok2:
+            return False
+        # Keep any existing positive-duration state change intact; only
+        # insert a candidate when both new adjacencies require no changeover.
+        if not (_transition_without_setup(rules,old,new)
+                and _transition_without_setup(rules,old,order)
+                and _transition_without_setup(rules,order,new)):
             return False
     return True
 
@@ -216,7 +336,7 @@ def _part_op(op,fraction):
     return result
 
 
-def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=False):
+def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=False,history=None):
     """Allocate one logical operation in the earliest feasible working intervals.
 
     Each physical interval retains the original batch identity. The native
@@ -285,8 +405,6 @@ def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=Fals
             limit=_calendar_end(ctx,eids,qids)
         if packaging_only and any(equipment[str(rid)].get("kind")!="packaging" for rid in qids):
             return fallback()
-        if not _setup_safe(ctx,op,eids,qids):
-            return fallback()
         for rid in qids:
             eq=equipment[str(rid)]
             if any(eq.get(k) for k in ("calendar","work_schedule","schedule","shift")) and rid not in (ctx.get("eq_windows") or {}):
@@ -310,6 +428,8 @@ def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=Fals
                 if a<begin-EPS or b>end+EPS or b<=a or not _close(b-a,per_unit*amount):
                     return None
                 if set(staff)!=set(eids) or set(machines)!=set(qids):
+                    return None
+                if not _setup_window_safe(trial,op,order,staff,machines,a,b,history,parts):
                     return None
                 return alloc,tmp
             except RuntimeError:
@@ -533,7 +653,7 @@ def _rewrite_sequence(node):
         raise RuntimeError("native row append contract changed")
     # Preserve native row construction, counters, and stage precedence.
     # Only the original allocation site emits additional physical rows.
-    pre=ast.parse("_pp_logical_earliest = earliest\n_pp_segment_ready = earliest\n_pp_allocated = _pp_allocate_operation_segments(ctx, order, op, earliest)").body
+    pre=ast.parse("_pp_logical_earliest = earliest\n_pp_segment_ready = earliest\n_pp_allocated = _pp_allocate_operation_segments(ctx, order, op, earliest, rows)").body
     loop=ast.parse("for _pp_i, _pp_allocation in enumerate(_pp_allocated, 1):\n    s, e, eids, qids, muses, _pp_q = _pp_allocation\n    earliest = _pp_segment_ready").body[0]
     update=ast.parse("if _pp_q is not None:\n    rows[-1].update(quantity=_pp_q, operation_quantity=_pp_q, segment_index=_pp_i, segment_count=len(_pp_allocated))\n_pp_segment_ready = e").body
     loop.body.extend(tail+update)
@@ -612,7 +732,7 @@ def install_native_operation_segments(ga,source_path,pins=None,strict=False,prep
         if strict:
             raise
         return False
-    ga["_pp_allocate_operation_segments"]=lambda ctx,order,op,earliest:allocate_operation_segments(ga["_pp_schedule_operation"],ctx,order,op,earliest,packaging_only)
+    ga["_pp_allocate_operation_segments"]=lambda ctx,order,op,earliest,rows=None:allocate_operation_segments(ga["_pp_schedule_operation"],ctx,order,op,earliest,packaging_only,history=rows)
     ga["_pp_logical_operation_count"]=_logical_count
     ga[sequence_key]=seq_fn
     ga["_pp_validate_generic"]=val_fn
