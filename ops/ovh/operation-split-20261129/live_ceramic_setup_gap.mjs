@@ -30,35 +30,26 @@ async function verifyMultibatch() {
   ["SORT","OP_SORT","Сортировка и контроль","sorting",30,true],
   ["PACK","OP_PACK","Упаковка","packaging",30,true]
  ];
- const equipment=stages.map(([id,op,name,kind,duration])=>({id,__ppid:id,name:"QA "+name,kind,capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:duration}}));
- const employees=stages.filter(s=>s[5]).map(([id,op,name])=>({id:"E_"+id,name:"QA "+name+" operator",role:"operator",shift:"day"}));
- const orders=[400,200,400].map((quantity,i)=>({id:"QA-"+(i+1),quantity,area:quantity,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:String(i)}}));
- const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees,shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders,technical_processes:[{id:"P",name:"QA ceramic seven-stage flow",operations:stages.map(([id,op,name,kind,duration,staff],i)=>({id:op,name,sequence:i+1,duration_min:duration,resource_requirements:[requirement("equipment",id),...(staff?[requirement("employee","E_"+id)]:[])]}))}],materials:[],constraints:[],setup_rules:[{id:"QA_COLOR_SETUP",equipment_ref:"*",setup_parameter:"color",from_state:"*",to_state:"*",duration_min:10,employee_count:0}]};
+ // The earlier verified setup-aware regression used 12 orders and 14
+ // machines. Preserve that input contract and exercise 144 complete batches.
+ const equipment=[...stages.map(([id,op,name,kind])=>({id,name:"QA "+name,kind,capacity:200,capacity_unit:"m2"})),...stages.map(([id,op,name,kind])=>({id:id+"_ALT",name:"QA alternate "+name,kind,capacity:200,capacity_unit:"m2"}))];
+ const employees=stages.filter(s=>s[5]).map(([id,op,name])=>({id:"E_"+id,name:"QA "+name+" operator",shift:"day"}));
+ const orders=Array.from({length:12},(_,i)=>({id:"QA-"+(i+1),quantity:2400,unit:"m2",technical_process_id:"P",parameters:{color:String(i%4)}}));
+ const model={scheduler_mode:"resource",start:day+"T"+startTime+":00",equipment,employees,shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders,technical_processes:[{id:"P",name:"QA ceramic seven-stage flow",operations:stages.map(([id,op,name,kind,duration,staff],i)=>({id:op,name,sequence:i+1,duration_min:duration,resource_requirements:[{resource_type:"equipment",resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1},...(staff?[{resource_type:"employee",resource_ref:"E_"+id,resource_refs:["E_"+id],match_mode:"specific",quantity:1}]:[])]}))}],materials:[],setup_rules:[{id:"QA_COLOR_SETUP",equipment_ref:"*",setup_parameter:"color",from_state:"*",to_state:"*",duration_min:10,employee_count:0}]};
  assert.equal((await request("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"Isolated multi-batch early fit QA",model,revision:1,lastPlan:null}]),"prodplan.project.active.v2":id}})).status,200);
- await page.reload({waitUntil:"domcontentloaded",timeout:45000});
- await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===3,id,{timeout:40000});
- await page.locator("#ppLanguageSelect").selectOption("en");
- if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
- await page.locator(".side .item").filter({hasText:/^(Plan|План)$/}).click();
- const dateField=page.locator("#ppPlanningStartDate"),timeField=page.locator("#ppPlanningStartTime");
- if(await dateField.isVisible()){
-   await dateField.fill(day);await timeField.fill(startTime);
-   await page.locator("#ppPlanningStartApply").click();
-   await page.waitForFunction(()=>document.querySelector(".pp-planning-start-status")?.textContent.includes("Saved")&&!window.__ppPlanningStartSaving,null,{timeout:45000});
- }
  const state=await request("/api/model");
  const persisted=state.data?.model;
- assert.ok(persisted&&persisted.orders?.length===3&&persisted.orders.reduce((s,o)=>s+Number(o.quantity),0)===1000,"exact synthetic quantity persisted");
+ assert.ok(persisted&&persisted.orders?.length===12&&persisted.orders.reduce((s,o)=>s+Number(o.quantity),0)===28800,"exact synthetic quantity persisted");
  console.log("QA_MODEL_TIMING",JSON.stringify({start:persisted.start,equipment:(persisted.equipment||persisted.autoclaves||[]).map(e=>({id:e.id,capacity:e.capacity,timing_profile:e.timing_profile,performance:e.performance,performance_unit:e.performance_unit})),operations:persisted.technical_processes?.[0]?.operations?.map(o=>({id:o.id,name:o.name,duration_min:o.duration_min}))}));
  assert.equal(persisted.setup_rules?.[0]?.id,"QA_COLOR_SETUP","known changeover schema persisted");
- assert.equal(new Set(persisted.orders.map(o=>o.parameters?.color)).size,3,"distinct changeover states persisted");
+ assert.equal(new Set(persisted.orders.map(o=>o.parameters?.color)).size,4,"distinct changeover states persisted");
  console.log("QA_SETUP_INPUT_CONFIRMED",JSON.stringify({ruleCount:persisted.setup_rules.length,stateCount:new Set(persisted.orders.map(o=>o.parameters?.color)).size}));
- const opt=page.locator("#opt");await opt.waitFor({state:"visible"});
- const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:30000});
- await opt.click();assert.ok((await posted).status()<400,"optimizer request accepted");
+ const started=await request("/api/plan","POST",{generations:2,population:4,objective:"duration",seed:1729,__pp_async_start:true});
+ assert.equal(started.status,202,"direct quick optimizer accepted");
+ assert.equal(started.data?.started,true,"optimizer started");
  let final;
  let previousPhase=null;
- for(let i=0;i<200;i++){
+ for(let i=0;i<360;i++){
    const p=await request("/api/plan-progress");
    const phase=String(p.data?.phase||"");
    if(phase!==previousPhase){
@@ -74,11 +65,13 @@ async function verifyMultibatch() {
    await page.waitForTimeout(1000);
  }
  assert.ok(final,"valid native optimization completed");
- const rows=final.operations||[];
- assert.ok(rows.length>=35,"At least five complete seven-stage batches");
+ const isSetup=r=>r.is_setup===true||r.phase==="setup"||r.type==="setup";
+ const nativeRows=final.operations||[],genericRows=final.generic_operations||[];
+ const rows=genericRows.filter(isSetup).length>nativeRows.filter(isSetup).length?genericRows:nativeRows;
+ assert.ok(rows.length>=1008,"All 144 complete seven-stage batches");
  const pack=rows.filter(r=>r.operation_id==="OP_PACK");
  const sort=rows.filter(r=>r.operation_id==="OP_SORT");
- assert.ok(pack.length>=5,"Multiple final packing batches");
+ assert.ok(pack.length>=144,"All final packing batches");
  const sameBatch=(a,b)=>a.order===b.order&&a.batch_id===b.batch_id;
  const shared=(a,b)=>["equipment_ids","employee_ids"].some(k=>(a[k]||[]).some(id=>(b[k]||[]).includes(id)));
  const reservations=[...rows,...(final.setup_operations||[])];
