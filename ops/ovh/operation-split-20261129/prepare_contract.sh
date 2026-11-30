@@ -184,6 +184,28 @@ def verify():
     # regression; this check establishes the real seven-stage native timing.
     steps.append('native_seven_stage_exact_fit_pass')
 
+    # Isolated comparison only: establish whether the setup generator runs
+    # before or after the operation-segment hook. Same model, same seed.
+    adapter.install_packaging_early_fit=original
+    adapter._packing_helper['install_native_operation_segments']=lambda *args,**kwargs:False
+    baseline=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+    assert baseline['valid']
+    steps.append('baseline_setup_counts_'+str(sum(is_setup(r) for r in baseline.get('operations',[])))+'_'+str(sum(is_setup(r) for r in baseline.get('generic_operations',[])))+'_'+str(len(baseline.get('setup_operations') or [])))
+    # Test the exact legacy workstation schema that previously produced
+    # changeovers, not a customer's data or live account.
+    historic={
+        'scheduler_mode':'resource','start':model['start'],
+        'equipment':[{'id':'QEQ_'+str(i),'name':'QA workstation '+str(i),'kind':'workstation','capacity':600,'capacity_unit':'m2'} for i in range(14)],
+        'employees':[{'id':'QEMP_'+str(i),'name':'QA operator '+str(i),'shift':'day'} for i in range(5)],
+        'shifts':{'day':[['08:00','12:00'],['13:00','17:00']]},
+        'orders':[{'id':'QORD_'+str(i),'quantity':7200,'unit':'m2','technical_process_id':'QPROCESS','parameters':{'color':str(i%4)}} for i in range(12)],
+        'technical_processes':[{'id':'QPROCESS','name':'Legacy setup QA','operations':[{'id':'QOP_'+str(i),'name':'Operation '+str(i),'sequence':i+1,'duration_min':10,'resource_requirements':[requirement('equipment','QEQ_'+str(i)),requirement('employee','QEMP_'+str(i%5))]} for i in range(7)]}],
+        'materials':[],'setup_rules':[{'id':'QA_COLOR_SETUP','equipment_ref':'*','setup_parameter':'color','from_state':'*','to_state':'*','duration_min':10,'employee_count':0}]
+    }
+    prior=adapter.run({'model':historic,'options':{'generations':2,'population':4,'seed':1729,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+    assert prior['valid']
+    steps.append('legacy_workstation_setup_counts_'+str(len(prior.get('operations',[])))+'_'+str(sum(is_setup(r) for r in prior.get('operations',[])))+'_'+str(sum(is_setup(r) for r in prior.get('generic_operations',[])))+'_'+str(len(prior.get('setup_operations') or [])))
+
 try:
     verify()
 except Exception as error:
