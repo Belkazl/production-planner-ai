@@ -36,6 +36,14 @@ async function verifyWindow(startTime, nextOffset) {
  const persisted=state.data?.model;
  assert.ok(persisted&&persisted.orders?.[0]?.quantity===200,"exact synthetic quantity persisted");
  console.log("QA_MODEL_TIMING",JSON.stringify({start:persisted.start,equipment:(persisted.equipment||persisted.autoclaves||[]).map(e=>({id:e.id,capacity:e.capacity,timing_profile:e.timing_profile,performance:e.performance,performance_unit:e.performance_unit})),operations:persisted.technical_processes?.[0]?.operations?.map(o=>({id:o.id,name:o.name,duration_min:o.duration_min}))}));
+ if(process.env.QA_FIXTURE_DIR){
+   assert.equal(persisted.orders.length,1);
+   assert.equal(persisted.orders[0].id,"SPLIT-QA-1");
+   const {writeFile}=await import("node:fs/promises");
+   await writeFile(process.env.QA_FIXTURE_DIR+"/"+startTime.replace(":","")+".json",JSON.stringify(persisted),{mode:0o600});
+   await page.close();
+   return;
+ }
  const opt=page.locator("#opt");await opt.waitFor({state:"visible"});
  const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:30000});
  // One order has a single sequencing permutation. Exercise the real planner with a bounded search.

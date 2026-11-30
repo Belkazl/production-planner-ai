@@ -11,6 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Read back the two isolated website fixtures
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          mkdir -m700 "$RUNNER_TEMP/pack-fixtures"
+          QA_FIXTURE_DIR="$RUNNER_TEMP/pack-fixtures" node ops/ovh/operation-split-qa-20261128/live.mjs
       - name: Test unit contracts and private native operation allocator
         shell: bash
         env:
@@ -33,6 +40,9 @@ jobs:
           stage="liftorbit-migration/pack-adapter-qa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           tar -C "$d/sysroot" -cf - usr | "${sshcmd[@]}" "umask 077; mkdir '$stage' && cd '$stage' && tar -xf -"
           "${sshcmd[@]}" "cat > '$stage/segments.py'" < ops/ovh/operation-split-20261129/operation_segments_native.py
+          for clock in 1115 1615; do
+            "${sshcmd[@]}" "umask 077; cat > '$stage/$clock.json'" < "$RUNNER_TEMP/pack-fixtures/$clock.json"
+          done
           "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
           set -euo pipefail
           cd "$HOME/$1"
@@ -62,12 +72,9 @@ jobs:
                   steps.append('installed' if ok else 'contract_mismatch')
               adapter.install_packaging_early_fit=install
               for clock,offset in [('11:15',105),('16:15',945)]:
-                  eq=[dict(id='OVEN',kind='firing',capacity=200,capacity_unit='m2',timing_profile=dict(timing_mode='fixed',duration_min=30)),dict(id='PACK',kind='packaging',capacity=200,capacity_unit='m2',timing_profile=dict(timing_mode='rate',rate_value=240,rate_unit='m2/h',duration_min=50))]
-                  for e in eq:e['name']=e['id']
-                  def op(name,n,m,e,d):
-                      return dict(id=name,name=name,sequence=n,duration_min=d,resource_requirements=[dict(resource_type=k,resource_ref=v,resource_refs=[v],match_mode='specific',quantity=1,unit='pcs') for k,v in [('equipment',m),('employee',e)]])
-                  model=dict(scheduler_mode='resource',quantity_unit='m2',start='2026-12-01T'+clock+':00',shifts={'day':[['08:00','12:00'],['13:00','17:00']]},equipment=eq,autoclaves=eq,employees=[dict(id=i,name=i,role='operator',shift='day') for i in ['E1','E2']],orders=[dict(id='Q',quantity=200,area=200,unit='m2',technical_process_id='P')],technical_processes=[dict(id='P',name='P',operations=[op('FIRE',1,'OVEN','E1',30),op('PACK_OP',2,'PACK','E2',50)])],materials=[],constraints=[],setup_rules=[])
-                  result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:None)
+                  model=json.loads(Path(clock.replace(':','')+'.json').read_text())
+                  result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+                  json.dumps(result,allow_nan=False)
                   steps.append('solved')
                   rows=result['operations']
                   assert result['valid'] and [(r['start_min'],r['end_min'],r.get('quantity',r['batch_quantity'])) for r in rows]==[(0,30,200),(30,45,60),(offset,offset+35,140)]
