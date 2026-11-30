@@ -102,6 +102,15 @@ function instrument(source){
        return ts.factory.createCallExpression(ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier('globalThis'),'__qaReturn'),undefined,
          [ts.factory.createStringLiteral(scoped+':'+line+':'+tag+':'+label(node)),expression]);
      }
+     if(ts.isThrowStatement(node)){
+       return ts.factory.updateThrowStatement(result,ts.factory.createCallExpression(ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier('globalThis'),'__qaThrow'),undefined,[ts.factory.createStringLiteral(scoped+':'+line+':throw:'+label(node)),result.expression]));
+     }
+     if(ts.isCatchClause(node)){
+       const ident=result.variableDeclaration?.name;
+       const v=ident&&ts.isIdentifier(ident)?ident:ts.factory.createIdentifier('__qaCaught');
+       const d=result.variableDeclaration||ts.factory.createVariableDeclaration(v);
+       return ts.factory.updateCatchClause(result,d,ts.factory.updateBlock(result.block,[ts.factory.createExpressionStatement(ts.factory.createCallExpression(ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier('globalThis'),'__qaCatch'),undefined,[ts.factory.createStringLiteral(scoped+':'+line+':catch'),v])),...result.block.statements]));
+     }
      if(ts.isReturnStatement(node)&&result.expression)return ts.factory.updateReturnStatement(result,record(result.expression,'return'));
      if(ts.isArrowFunction(node)&&!ts.isBlock(node.body))return ts.factory.updateArrowFunction(result,result.modifiers,result.typeParameters,result.parameters,result.type,result.equalsGreaterThanToken,record(result.body,'arrow'));
      return result;
@@ -110,6 +119,8 @@ function instrument(source){
  return ts.createPrinter().printFile(transformed);
 }
 globalThis.__qaReturn=(label,value)=>{if(value===false||value==null)failedChecks.add(label);return value;};
+globalThis.__qaThrow=(label,value)=>{failedChecks.add(label);return value;};
+globalThis.__qaCatch=(label,error)=>{failedChecks.add(label+':'+(['Error','TypeError','RangeError','ReferenceError','SyntaxError'].includes(error?.name)?error.name:'other'));};
 globalThis.__qaFailed=failedChecks;
 const bridgeURL=require('node:url').pathToFileURL(fs.realpathSync(path.join(app,'python-ga-upstream.mjs'))).href;
 let traceInstalled=false;
