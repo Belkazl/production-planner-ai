@@ -24,6 +24,8 @@ jobs:
           test "$(git hash-object ops/ovh/operation-split-20261129/packaging_early_fit.py)" = 192ea02b610c7944d763157667d7f401948f1d37
           test "$(git hash-object ops/ovh/operation-split-20261129/test_packaging_early_fit.py)" = 39facc3fec78570064a4e6605520a3f50ccbcbe2
           python3 ops/ovh/operation-split-20261129/test_packaging_early_fit.py
+          test "$(git hash-object ops/ovh/operation-split-20261129/prepare_contract.sh)" = 329a989ba6a01af29df328a777c95eb773ce915b
+          test "$(git hash-object ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs)" = 6ff918eb2e892468b4bffac47ba4636a9e699192
           node --check ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
           node --check ops/ovh/operation-split-qa-20261128/live.mjs
           node --check ops/ovh/operation-split-20261129/live_early_fit.mjs
