@@ -13,6 +13,11 @@ sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyC
 stage="liftorbit-migration/pack-adapter-qa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 tar -C "$d/sysroot" -cf - usr | "${sshcmd[@]}" "umask 077; mkdir '$stage' && cd '$stage' && tar -xf -"
 "${sshcmd[@]}" "cat > '$stage/segments.py'" < ops/ovh/operation-split-20261129/operation_segments_native.py
+npm install --prefix "$d/ts" --ignore-scripts --no-save typescript@5.8.3 >/dev/null
+for artifact in "$(command -v node)" "$d/ts/node_modules/typescript/lib/typescript.js" ops/ovh/operation-split-20261129/check_application.cjs; do
+  name=$(basename "$artifact")
+  "${sshcmd[@]}" "umask 077; cat > '$stage/$name'" < "$artifact"
+done
 for clock in 1115 1615; do
   "${sshcmd[@]}" "umask 077; cat > '$stage/$clock.json'" < "$RUNNER_TEMP/pack-fixtures/$clock.json"
 done
@@ -50,6 +55,7 @@ def verify():
         model=json.loads(Path(clock.replace(':','')+'.json').read_text())
         result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
         json.dumps(result,allow_nan=False)
+        Path(clock.replace(':','')+'-plan.json').write_text(json.dumps(result))
         steps.append('solved')
         rows=result['operations']
         assert result['valid'] and [(r['start_min'],r['end_min'],r.get('quantity',r['batch_quantity'])) for r in rows]==[(0,30,200),(30,45,60),(offset,offset+35,140)]
@@ -68,6 +74,10 @@ if ! "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" /usr/bin/test -f /tmp/qa-privat
 status=0
 timeout 180 "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" python3 -B probe.py >probe.log 2>&1 || status=$?
 if test -f qa-status; then cat qa-status; fi
+if [[ "$status" == 0 ]]; then
+  chmod 700 ./node
+  ./node check_application.cjs 2>application-private.log || status=$?
+fi
 if [[ "$status" == 0 && "$2" == prepare ]]; then
   backup="$HOME/liftorbit-migration/patch-backups/native-segments-$3-$4"
   test -s prepared.json && test -d "$backup" && test ! -e "$backup/prepared.json"
