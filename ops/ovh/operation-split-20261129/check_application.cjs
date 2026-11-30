@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ts=require('./typescript.js');
 const app=path.join(process.env.HOME,'liftorbit-migration/sources/ovh-app/current');
-const files=['python-ga-upstream-build.ts','tenant-model-runtime.js','tenant-model-build.ts','index.ts','baselines/2026-10-10/aps-setup-bridge/index.ts'];
+const files=['python-ga-upstream.mjs','python-ga-upstream-build.ts','tenant-model-runtime.js','tenant-model-build.ts','index.ts','baselines/2026-10-10/aps-setup-bridge/index.ts'];
 const defs=new Map(), names=new Set(), tests=new Set(), issues=new Set();
 function index(text,depth=0){
  if(depth>2||text.length>25e6)return;
@@ -42,14 +42,14 @@ function traceReturns(fn){
  }
  visit(tree);for(const [a,b,code] of edits.reverse())fn=fn.slice(0,a)+code+fn.slice(b);return fn;
 }
-function evaluate(name,model,plan){
+function evaluate(name,model,plan,bindings={}){
  const group=defs.get(name);
  if(!group||group.size!==1){issues.add(group?'multiple_bindings':'unresolved_binding');return null;}
  let selected=traceReturns([...group][0]);const loaded=new Set([name]);
  for(let tries=0;tries<32;tries++){
    try{
      const source=ts.transpile(selected+'\n'+name+'(plan, model)',{target:ts.ScriptTarget.ES2022});
-     const out=vm.runInNewContext(source,{model,plan,mark:label=>tests.add(label)},{timeout:2000,contextCodeGeneration:{strings:false,wasm:false}});
+     const out=vm.runInNewContext(source,{...bindings,model,plan,mark:label=>tests.add(label)},{timeout:2000,contextCodeGeneration:{strings:false,wasm:false}});
      if(typeof out!=='boolean'){issues.add('nonboolean');return null;}
      return out;
    }catch(e){
@@ -73,9 +73,15 @@ function evaluate(name,model,plan){
 }
 let complete=false;
 for(const symbol of names){
- const results=['1115','1615'].map(t=>evaluate(symbol,JSON.parse(fs.readFileSync(t+'.json')),JSON.parse(fs.readFileSync(t+'-plan.json'))));
- if(results.includes(null))continue;
- console.log('SYNTHETIC_APPLICATION_ACCEPTANCE',results.every(Boolean)?'accepted':'rejected');
- if(results.every(Boolean))complete=true; else console.log('SYNTHETIC_ROW_CONTRACT', [...tests].sort().join(','));
+ const results=['1115','1615'].map(t=>{
+   const model=JSON.parse(fs.readFileSync(t+'.json')), plan=JSON.parse(fs.readFileSync(t+'-plan.json'));
+   const checkPlan=(candidate,currentModel)=>evaluate(symbol,currentModel,candidate);
+   const raw=checkPlan(plan,model);
+   if(raw===null)return null;
+   const owned=evaluate('owned',model,plan,{checkPlan});
+   console.log('SYNTHETIC_RESULT_CONTRACT',JSON.stringify({raw,owned,checks:[...tests]}));
+   return raw===true&&owned===true;
+ });
+ if(results.every(x=>x===true))complete=true;
 }
-if(!complete){console.log('SYNTHETIC_CONTRACT_STATUS',names.size?'binding_located':'binding_unresolved', [...issues].join(','));process.exitCode=1;}
+if(!complete){console.log('SYNTHETIC_CONTRACT_STATUS', names.size?'binding_located':'binding_unresolved',[...issues].join(','));process.exitCode=1;}
