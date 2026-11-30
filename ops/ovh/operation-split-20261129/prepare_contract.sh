@@ -47,7 +47,7 @@ def verify():
     def install(ga,model,pins):
         original(ga,model,pins)
         contract=helper['prepare_contract'](ga,adapter.SOURCE)
-        ok=helper['install_native_operation_segments'](ga,None,pins,strict=True,prepared=contract)
+        ok=helper['install_native_operation_segments'](ga,None,pins,strict=True,prepared=contract,packaging_only=True)
         if ok: Path('prepared.json').write_text(json.dumps(contract))
         steps.append('installed' if ok else 'contract_mismatch')
     adapter.install_packaging_early_fit=install
@@ -82,6 +82,7 @@ if [[ "$status" == 0 && "$2" == prepare ]]; then
   backup="$HOME/liftorbit-migration/patch-backups/native-segments-$3-$4"
   test -s prepared.json && test -d "$backup" && test ! -e "$backup/prepared.json"
   install -m 600 prepared.json "$backup/prepared.json"
+  install -m 600 verified-bridge-original.mjs verified-bridge-candidate.mjs "$backup/"
 fi
 exit "$status"
 REMOTE

@@ -95,6 +95,16 @@ class NativeSegmentsTests(unittest.TestCase):
             self.assertEqual(len(result["operations"]),2)
             self.assertFalse(any("segment_index" in row for row in result["operations"]))
 
+    def test_packaging_release_keeps_other_rate_stations_whole(self):
+        for kind, expected_rows in (("sorting", 2), ("packaging", 3)):
+            model=fixture()
+            model["ctx"]["equipment"][1]["kind"]=kind
+            namespace={}
+            exec(compile(NATIVE,str(self.path),"exec"),namespace)
+            self.assertTrue(install_native_operation_segments(namespace,self.path,packaging_only=True))
+            result=namespace["_pp_schedule_sequence"](model,["A"])
+            self.assertEqual(len(result["operations"]),expected_rows)
+
     def setUp(self):
         self.temp=TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

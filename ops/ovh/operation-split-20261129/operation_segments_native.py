@@ -161,7 +161,7 @@ def _part_op(op,fraction):
     return result
 
 
-def allocate_operation_segments(native,ctx,order,op,earliest):
+def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=False):
     """Return native (s,e,eids,qids,muses) tuples plus logical segment quantity.
 
     The ordinary allocator is used for every fragment, including all resource
@@ -188,6 +188,8 @@ def allocate_operation_segments(native,ctx,order,op,earliest):
         if duration<=EPS or s<=earliest+EPS or not eids or not qids:
             return fallback()
         equipment=_machine_map(ctx)
+        if packaging_only and any(equipment[str(rid)].get("kind") != "packaging" for rid in qids):
+            return fallback()
         if not all(_rate_machine(equipment[str(rid)]) for rid in qids):
             return fallback()
         if not _setup_safe(ctx,op,eids,qids):
@@ -491,7 +493,7 @@ def _prepared_node(function, template):
     return ast.parse(patched).body[0]
 
 
-def install_native_operation_segments(ga,source_path,pins=None,strict=False,prepared=None):
+def install_native_operation_segments(ga,source_path,pins=None,strict=False,prepared=None,packaging_only=False):
     """Install atomically, leaving the legacy allocator/validator untouched on mismatch."""
     if pins:
         return False
@@ -515,7 +517,7 @@ def install_native_operation_segments(ga,source_path,pins=None,strict=False,prep
         if strict:
             raise
         return False
-    ga["_pp_allocate_operation_segments"]=lambda ctx,order,op,earliest:allocate_operation_segments(ga["_pp_schedule_operation"],ctx,order,op,earliest)
+    ga["_pp_allocate_operation_segments"]=lambda ctx,order,op,earliest:allocate_operation_segments(ga["_pp_schedule_operation"],ctx,order,op,earliest,packaging_only)
     ga["_pp_logical_operation_count"]=_logical_count
     ga[sequence_key]=seq_fn
     ga["_pp_validate_generic"]=val_fn

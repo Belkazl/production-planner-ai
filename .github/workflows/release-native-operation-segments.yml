@@ -18,8 +18,8 @@ jobs:
         with: {node-version: '22'}
       - name: Verify privately tested exact source and regression suite
         run: |
-          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = 3e7d8f41769236f6853391d602cd4b92d4f4f213
-          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 375acad32a26945ebda874a238d3a6b7392703e5
+          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = 3fd20f28436d1923c4f6fdbfcd952548990ff1f0
+          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 0d1728cbfaadd6bbe39f9f75cee9d486123eb35d
           python3 ops/ovh/operation-split-20261129/test_operation_segments_native.py
           node --check ops/ovh/operation-split-qa-20261128/live.mjs
           node --check ops/ovh/operation-split-20261129/live_early_fit.mjs
@@ -50,6 +50,7 @@ jobs:
           "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
           set -euo pipefail
           b="$HOME/$1"
+          bridge="$HOME/liftorbit-migration/sources/ovh-app/current/python-ga-upstream.mjs"
           cd "$HOME/liftorbit-migration/sources/current/ga/ga_workers"
           target=full_runtime_adapter.py
           cp -p "$target" "$b/original.py"
@@ -64,7 +65,7 @@ jobs:
           helper=(b/'segments.py').read_text()
           prepared=json.loads((b/'prepared.json').read_text())
           hook=('    if not pins and any(e.get("kind") == "packaging" for e in normalized.get("equipment", [])):\n'
-                '        _packing_helper["install_native_operation_segments"](ga, None, pins, prepared=_packing_contract)\n')
+                '        _packing_helper["install_native_operation_segments"](ga, None, pins, prepared=_packing_contract, packaging_only=True)\n')
           candidate=(source.replace(anchor,anchor+hook)
                      +'\n_packing_contract = '+repr(prepared)+'\n'
                      +'\n_packing_helper = {"__name__": "operation_segments_native"}\n'
@@ -75,11 +76,13 @@ jobs:
           (b/'candidate.py').write_text(candidate)
           print('NATIVE_SEGMENT_SOURCE_PREPARED')
           PY
+          cmp -s "$bridge" "$b/verified-bridge-original.mjs"
           cmp "$target" "$b/original.py"
           sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
           restore(){
             rc=$?
             trap - ERR
+            cp "$b/verified-bridge-original.mjs" "$bridge"
             cp -p "$b/original.py" "$target"
             sudo -n /usr/local/sbin/liftorbit-ops update >"$b/restore.log" 2>&1
             sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
@@ -87,6 +90,7 @@ jobs:
             exit "$rc"
           }
           trap restore ERR
+          cp "$b/verified-bridge-candidate.mjs" "$bridge"
           cp "$b/candidate.py" "$target"
           sudo -n /usr/local/sbin/liftorbit-ops update >"$b/update.log" 2>&1
           for attempt in $(seq 1 48); do
@@ -103,8 +107,11 @@ jobs:
             "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
           set -euo pipefail
           b="$HOME/$1"
+          bridge="$HOME/liftorbit-migration/sources/ovh-app/current/python-ga-upstream.mjs"
           cd "$HOME/liftorbit-migration/sources/current/ga/ga_workers"
+          cmp -s "$bridge" "$b/verified-bridge-candidate.mjs"
           cmp full_runtime_adapter.py "$b/candidate.py"
+          cp "$b/verified-bridge-original.mjs" "$bridge"
           cp -p "$b/original.py" full_runtime_adapter.py
           sudo -n /usr/local/sbin/liftorbit-ops update >"$b/restore.log" 2>&1
           for attempt in $(seq 1 48); do

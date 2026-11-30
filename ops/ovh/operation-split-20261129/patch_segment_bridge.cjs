@@ -19,7 +19,7 @@ function ppValidOperationSegments(rows,model,plan,isSetup){
   const knownIds=new Set(['OP_PACK','PACK_OP','OP_SORT','SORT_OP']);
   const knownNames=new Set(['packaging','packing','упаковка','qa packing','sorting','sorting and quality control','quality control','сортировка и контроль','сортировка','контроль качества','qa sorting']);
   const allow=op=>Object.hasOwn(op,'allow_split')?op.allow_split===true:knownIds.has(String(op.id||'').toUpperCase())||knownNames.has(String(op.name||'').trim().toLowerCase());
-  const rate=e=>['rate','throughput','per_unit','unit_rate','units_per_hour','min_per_unit'].includes(String(e?.timing_profile?.timing_mode??e?.timing_profile?.mode??'').toLowerCase());
+  const rate=e=>e?.kind==='packaging'&&['rate','throughput','per_unit','unit_rate','units_per_hour','min_per_unit'].includes(String(e?.timing_profile?.timing_mode??e?.timing_profile?.mode??'').toLowerCase());
   for(const r of rows){
     if(!r||typeof r!=='object')return false;
     if(isSetup(r)){
@@ -104,7 +104,7 @@ function patchSource(source){
   const decl=combined[0].parent.parent;
   assert(ts.isVariableStatement(decl),'combined row contract changed');
   const edits=[
-    [array.end-1,array.end-1,', row.segment_index ?? null'],
+    [array.end-1,array.end-1,', ...(row.segment_index == null ? [] : [row.segment_index])'],
     [decl.end,decl.end,'\n    if (!ppValidOperationSegments(primary, model, plan, isSetup) || !ppValidOperationSegments(combined, model, plan, isSetup)) return null;'],
     [target.getStart(tree),target.getStart(tree),ppValidOperationSegments.toString()+'\n']
   ];
