@@ -93,21 +93,23 @@ function instrument(source){
  const flags=['batch','capacity','volume','count','size','length','quantity','area','order','equipment','employee','material','operation','sequence','process','resource','duration','start','end','null','finite','valid','preview','normaliz','id','setup','signature','segment','duplicate','time','match','key','calendar','policy','trace','model'];
  const label=n=>{const x=n.getText(tree).toLowerCase();return flags.filter(k=>x.includes(k)).slice(0,12).join('+')||'other';};
  const transformed=ts.transform(tree,[ctx=>{
-   const trace=(node,inScope=false)=>{
-     const scoped=inScope||ids.has(node);
+   const trace=(node,owner=null)=>{
+     const scoped=ids.has(node)?([...active].find(k=>funcs.get(k)===node)||"owned"):owner;
      const result=ts.visitEachChild(node,n=>trace(n,scoped),ctx);
      if(!scoped)return result;
-     let tag=null;
-     if(ts.isCallExpression(node))tag='call';
-     if(ts.isBinaryExpression(node)&&['==','===','!=','!==','<','<=','>','>=','&&','||'].includes(node.operatorToken.getText(tree)))tag=node.operatorToken.getText(tree);
-     if(!tag)return result;
-     return ts.factory.createCallExpression(ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier('globalThis'),'__qaValue'),undefined,
-       [ts.factory.createStringLiteral(tag+':'+label(node)),result]);
+     const line=tree.getLineAndCharacterOfPosition(node.getStart(tree)).line+1;
+     function record(expression,tag){
+       return ts.factory.createCallExpression(ts.factory.createPropertyAccessExpression(ts.factory.createIdentifier('globalThis'),'__qaReturn'),undefined,
+         [ts.factory.createStringLiteral(scoped+':'+line+':'+tag+':'+label(node)),expression]);
+     }
+     if(ts.isReturnStatement(node)&&result.expression)return ts.factory.updateReturnStatement(result,record(result.expression,'return'));
+     if(ts.isArrowFunction(node)&&!ts.isBlock(node.body))return ts.factory.updateArrowFunction(result,result.modifiers,result.typeParameters,result.parameters,result.type,result.equalsGreaterThanToken,record(result.body,'arrow'));
+     return result;
    };return root=>trace(root);
  }]).transformed[0];
  return ts.createPrinter().printFile(transformed);
 }
-globalThis.__qaValue=(label,value)=>{if(value===false||value==null)failedChecks.add(label);return value;};
+globalThis.__qaReturn=(label,value)=>{if(value===false||value==null)failedChecks.add(label);return value;};
 globalThis.__qaFailed=failedChecks;
 const bridgeURL=require('node:url').pathToFileURL(fs.realpathSync(path.join(app,'python-ga-upstream.mjs'))).href;
 let traceInstalled=false;
@@ -142,7 +144,7 @@ async function main(){
    const res=await bridge.fetch(req('/api/plan-progress'));const data=await res.json();
    const d=data.diagnostic||{};
    const ok=data.success===true&&data.result?.valid===true&&data.result.operations?.length===3;
-   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,traceInstalled,failedChecks:[...failedChecks].slice(-32)}));
+   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,traceInstalled,failedChecks:[...failedChecks].slice(-48)}));
    outcomes.push(ok);
   }
   if(outcomes.length===2&&outcomes.every(Boolean))complete=true;
