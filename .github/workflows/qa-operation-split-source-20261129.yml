@@ -29,12 +29,10 @@ jobs:
           import re
           from pathlib import Path
           src=(Path.home()/'liftorbit-migration/sources/ovh-app/current/python-ga-upstream.mjs').read_text().splitlines()
-          for i,line in enumerate(src[20:150],21):
-              if not re.search(r'\b(throw|return null|stable|reject|assert|key|signature)\b',line):continue
-              # Preserve schema/identifier names and structural operators only;
-              # redact string and numeric literals from closed source.
-              line=re.sub(r"""(["'])(?:\\.|(?!\1).)*\1""",lambda m: m.group(0) if re.fullmatch(r"""["'][a-z][a-z0-9_]{1,55}["']""",m.group(0)) else "'<literal>'",line)
-              fields=re.findall(r'[.](\w+)|\b(?:const|let|function|throw)\s+(\w+)',line)
+          for i in list(range(12,32))+list(range(74,104))+list(range(112,149)):
+              line=src[i-1]
+              # List identifier names and structural operators; redact arbitrary literals.
+              line=re.sub(r"""(["'])(?:\\.|(?!\1).)*\1""",lambda m:m.group(0) if re.fullmatch(r"""["'][a-z][a-z0-9_]{1,55}["']""",m.group(0)) else "'<literal>'",line)
               tokens=re.findall(r'\b(?:[A-Za-z_$][\w$]*)\b|===|!==|==|!=|>=|<=|&&|\|\||[(){}\[\],.:?+*/<>-]',line)
-              print('BRIDGE_CANONICAL_CHECK',i,' '.join(tokens)[:650])
+              print('BRIDGE_IDENTITY_SHAPE',i,' '.join(tokens)[:500])
           PY
