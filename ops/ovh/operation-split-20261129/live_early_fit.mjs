@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 const require=createRequire(import.meta.url);
 const {chromium}=require("/tmp/liftorbit-operation-split-qa/node_modules/playwright-core");
 const base="https://app.liftorbit.app";
+const sorting=process.env.QA_OPERATION_KIND==="sorting";
+const operationId=sorting?"OP_SORT":"PACK_OP";
+const operationName=sorting?"QA sorting":"QA packing";
+const operationKind=sorting?"sorting":"packaging";
 const browser=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox","--disable-dev-shm-usage"]});
 async function verifyWindow(startTime, nextOffset) {
  const page=await browser.newPage({viewport:{width:1440,height:900}});
@@ -18,8 +22,8 @@ async function verifyWindow(startTime, nextOffset) {
  const day=date.toISOString().slice(0,10);
  const id="prj_split_"+randomUUID().replaceAll("-","").slice(0,13);
  const requirement=(resource_type,resource_ref)=>({resource_type,match_mode:"specific",resource_ref,resource_refs:[resource_ref],quantity:1,unit:"pcs",...(resource_type==="employee"?{consumption_rule:"during_operation"}:{})});
- const equipment=[{id:"OVEN",__ppid:"OVEN",name:"QA full-cycle oven",kind:"firing",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:30}},{id:"PACK",__ppid:"PACK",name:"QA packing station",kind:"packaging",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"rate",rate_value:400,rate_unit:"m2/h",performance:400,performance_unit:"m2/h",rate_per_hour:400,quantity_per_hour:400,duration_min:30},performance:400,performance_unit:"m2/h"}];
- const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees:[{id:"E1",name:"QA furnace operator",role:"operator",shift:"day"},{id:"E2",name:"QA packer",role:"operator",shift:"day"}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders:[{id:"SPLIT-QA-1",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],technical_processes:[{id:"P",name:"QA furnace and packing",operations:[{id:"FIRE",name:"QA furnace",sequence:1,duration_min:30,resource_requirements:[requirement("equipment","OVEN"),requirement("employee","E1")]},{id:"PACK_OP",allow_split:false,name:"QA packing",sequence:2,duration_min:30,resource_requirements:[requirement("equipment","PACK"),requirement("employee","E2")]}]}],materials:[],constraints:[],setup_rules:[]};
+ const equipment=[{id:"OVEN",__ppid:"OVEN",name:"QA full-cycle oven",kind:"firing",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:30}},{id:"PACK",__ppid:"PACK",name:"QA packing station",kind:operationKind,capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"rate",rate_value:400,rate_unit:"m2/h",performance:400,performance_unit:"m2/h",rate_per_hour:400,quantity_per_hour:400,duration_min:30},performance:400,performance_unit:"m2/h"}];
+ const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees:[{id:"E1",name:"QA furnace operator",role:"operator",shift:"day"},{id:"E2",name:"QA packer",role:"operator",shift:"day"}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders:[{id:"SPLIT-QA-1",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],technical_processes:[{id:"P",name:"QA furnace and packing",operations:[{id:"FIRE",name:"QA furnace",sequence:1,duration_min:30,resource_requirements:[requirement("equipment","OVEN"),requirement("employee","E1")]},{id:operationId,allow_split:false,name:operationName,sequence:2,duration_min:30,resource_requirements:[requirement("equipment","PACK"),requirement("employee","E2")]}]}],materials:[],constraints:[],setup_rules:[]};
  assert.equal((await request("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"Isolated whole packaging early fit QA",model,revision:1,lastPlan:null}]),"prodplan.project.active.v2":id}})).status,200);
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===1,id,{timeout:40000});
@@ -63,13 +67,13 @@ async function verifyWindow(startTime, nextOffset) {
    await page.waitForTimeout(1000);
  }
  assert.ok(final,"valid native optimization completed");
- const rows=(final.operations||[]).filter(o=>o.operation_id==="FIRE"||o.operation_id==="PACK_OP"||/QA furnace|QA packing/.test(String(o.operation_name||o.name||"")));
+ const rows=(final.operations||[]).filter(o=>o.operation_id==="FIRE"||o.operation_id===operationId||/QA furnace|QA packing|QA sorting/.test(String(o.operation_name||o.name||"")));
  assert.ok(rows.length>=2,"expected native operation rows");
  // Output only synthetic schedule rows, not user data, credentials or closed source.
  console.log("OPERATION_SPLIT_QA_ROWS",JSON.stringify(rows));
  const number=o=>Number(o.quantity??o.qty??o.area??o.batch_quantity??o.batch_size??o.volume);
  const name=o=>String(o.operation_id||o.operation_name||o.name||"");
- const fires=rows.filter(o=>/FIRE|furnace/i.test(name(o))),packs=rows.filter(o=>/PACK_OP|packing/i.test(name(o)));
+ const fires=rows.filter(o=>/FIRE|furnace/i.test(name(o))),packs=rows.filter(o=>name(o)===operationId||/packing|sorting/i.test(name(o)));
  const quantities=packs.map(number);
  const sum=quantities.reduce((a,b)=>a+b,0);
  const result={fullFurnace:fires.length===1&&Math.abs(number(fires[0])-200)<1e-6,packCount:packs.length,packQuantities:quantities,packTotal:sum};
