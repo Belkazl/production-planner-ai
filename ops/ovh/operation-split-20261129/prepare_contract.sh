@@ -14,7 +14,7 @@ stage="liftorbit-migration/pack-adapter-qa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 tar -C "$d/sysroot" -cf - usr | "${sshcmd[@]}" "umask 077; mkdir '$stage' && cd '$stage' && tar -xf -"
 "${sshcmd[@]}" "cat > '$stage/segments.py'" < ops/ovh/operation-split-20261129/operation_segments_native.py
 npm install --prefix "$d/ts" --ignore-scripts --no-save typescript@5.8.3 >/dev/null
-for artifact in "$(command -v node)" "$d/ts/node_modules/typescript/lib/typescript.js" ops/ovh/operation-split-20261129/check_application.cjs ops/ovh/operation-split-20261129/patch_segment_bridge.cjs; do
+for artifact in "$(command -v node)" "$d/ts/node_modules/typescript/lib/typescript.js" ops/ovh/operation-split-20261129/check_application.cjs ops/ovh/operation-split-20261129/patch_segment_bridge.cjs ops/ovh/operation-split-20261129/packaging_early_fit.py; do
   name=$(basename "$artifact")
   "${sshcmd[@]}" "umask 077; cat > '$stage/$name'" < "$artifact"
 done
@@ -43,7 +43,7 @@ def verify():
     steps.append('build')
     assert isinstance(adapter._packing_helper,dict), 'expected installed release helper'
     helper=runpy.run_path('segments.py')
-    original=adapter.install_packaging_early_fit
+    original=runpy.run_path('packaging_early_fit.py')['install_packaging_early_fit']
     # Exercise the candidate in this isolated adapter process. The currently
     # deployed packaging-only hook remains installed on the live service.
     def install(ga,model,pins):
@@ -136,6 +136,44 @@ def verify():
         assert result['valid'] and actual==expected
         assert not any(r.get('is_setup') for r in result['operations'])
         steps.append(key+'_pass')
+
+    # Use multiple real format changes, seven operations and a 30-minute
+    # fixed-cycle packing operation, rather than a one-order rate-only test.
+    model=json.loads(Path('setup-exact.json').read_text())
+    model['start']=model['start'].split('T')[0]+'T08:00:00'
+    stages=[
+        ('PRESS','OP_PRESS','pressing',13,True),
+        ('DRY','OP_DRY','drying',75,False),
+        ('GLAZE','OP_GLAZE','glazing',12,True),
+        ('PRINT','OP_DECOR','decoration',10,True),
+        ('FIRE','OP_FIRE','firing',70,False),
+        ('SORT','OP_SORT','sorting',30,True),
+        ('PACK','OP_PACK','packaging',30,True)
+    ]
+    def requirement(kind,rid):
+        return {'resource_type':kind,'match_mode':'specific','resource_ref':rid,'resource_refs':[rid],'quantity':1,'unit':'pcs',**({'consumption_rule':'during_operation'} if kind=='employee' else {})}
+    equipment=[{'id':rid,'__ppid':rid,'name':'QA '+kind,'kind':kind,'capacity':200,'capacity_unit':'m2','timing_profile':{'timing_mode':'fixed','duration_min':duration}} for rid,op,kind,duration,staff in stages]
+    model['equipment']=equipment
+    model['autoclaves']=deepcopy(equipment)
+    model['employees']=[{'id':'EMP_'+rid,'name':'QA '+kind+' operator','role':'operator','shift':'day'} for rid,op,kind,duration,staff in stages if staff]
+    model['orders']=[{'id':'QA-'+str(i+1),'quantity':q,'area':q,'unit':'m2','technical_process_id':'P','process_hours':1,'parameters':{'format':f}} for i,(q,f) in enumerate([(400,'600x600'),(200,'800x800'),(400,'300x300')])]
+    model['technical_processes']=[{'id':'P','name':'QA seven-stage ceramic flow','operations':[{'id':op,'name':kind,'sequence':i+1,'duration_min':duration,'resource_requirements':[requirement('equipment',rid)]+([requirement('employee','EMP_'+rid)] if staff else [])} for i,(rid,op,kind,duration,staff) in enumerate(stages)]}]
+    model['setup_rules']=[{'id':'QA_PACK_FORMAT','equipment_ref':'PACK','setup_parameter':'format','from_state':'*','to_state':'*','duration_min':15,'employee_count':0},{'id':'QA_PRESS_FORMAT','equipment_ref':'PRESS','setup_parameter':'format','from_state':'*','to_state':'*','duration_min':5,'employee_count':0}]
+    result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+    assert result['valid']
+    rows=result['operations']
+    is_setup=lambda r:r.get('is_setup') is True or r.get('phase')=='setup' or r.get('type')=='setup'
+    setups=[r for r in rows+(result.get('setup_operations') or []) if is_setup(r)]
+    assert setups,'test must contain real changeover reservations'
+    production=[r for r in rows if not is_setup(r)]
+    packs=sorted([r for r in production if r['operation_id']=='OP_PACK'],key=lambda r:r['start_min'])
+    assert len(packs)==5
+    first=packs[0]
+    chain=[r for r in production if r['order']==first['order'] and r['batch_id']==first['batch_id'] and r['sequence']<first['sequence']]
+    ready=max(r['end_min'] for r in chain)
+    steps.append('real_setup_first_pack_'+str(ready)+'_'+str(first['start_min'])+'_'+str(first['end_min']))
+    assert ready==210 and first['start_min']==210 and first['end_min']==240
+    steps.append('real_setup_seven_stage_pass')
 
 try:
     verify()
