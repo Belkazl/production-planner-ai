@@ -64,6 +64,40 @@ class EarlyFitTests(unittest.TestCase):
         base,model=fixture()
         base["operations"][1]["material_ids"]=["M"]
         self.assertEqual(run(base,model),base)
+    def test_later_real_changeover_does_not_block_first_batch_before_lunch(self):
+        base,model=fixture()
+        base["setup_operations"]=[dict(equipment_ids=["PACK"],employee_ids=["E2"],start_min=330,end_min=345)]
+        model["setup_rules"]=[dict(equipment_ref="PACK",setup_parameter="format",duration_min=15)]
+        result=run(base,model)
+        self.assertEqual((result["operations"][1]["start_min"],result["operations"][1]["end_min"]),(210,240))
+        self.assertEqual(result["setup_operations"],base["setup_operations"])
+        self.assertEqual(result["duration_minutes"],345)
+
+    def test_completed_setup_allows_earlier_whole_fit(self):
+        base,model=fixture()
+        base["setup_operations"]=[dict(equipment_ids=["PACK"],employee_ids=["E2"],start_min=180,end_min=210)]
+        result=run(base,model)
+        self.assertEqual((result["operations"][1]["start_min"],result["operations"][1]["end_min"]),(210,240))
+        self.assertEqual(result["setup_operations"],base["setup_operations"])
+
+    def test_cannot_move_across_required_setup_or_prior_machine_state(self):
+        base,model=fixture()
+        base["setup_operations"]=[dict(equipment_ids=["PACK"],employee_ids=["E2"],start_min=210,end_min=220)]
+        self.assertEqual(run(base,model),base)
+        base,model=fixture()
+        model["setup_rules"]=[dict(equipment_ref="PACK",setup_parameter="format",duration_min=15)]
+        earlier=dict(base["operations"][1],order="2602",batch_id="2602.1",start_min=300,end_min=320,duration_min=20)
+        base["operations"][1].update(start_min=330,end_min=360)
+        base["operations"].append(earlier)
+        base["duration_minutes"]=360
+        result=run(base,model)
+        # Machine state order must not change, even if both operations
+        # can be compacted. No new or removed setup is inferred.
+        pack=[r for r in result["operations"] if r["operation_id"]=="OP_PACK"]
+        before=next(r for r in pack if r["order"]=="2602")
+        after=next(r for r in pack if r["order"]=="2601")
+        self.assertGreaterEqual(after["start_min"],before["end_min"])
+
     def test_pins_and_validator_preserved(self):
         base,model=fixture()
         self.assertEqual(run(base,model,pins=["fixed"]),base)
