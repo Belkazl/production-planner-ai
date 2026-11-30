@@ -18,7 +18,7 @@ jobs:
         with: {node-version: '22'}
       - name: Verify privately tested exact source and regression suite
         run: |
-          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = f69c46fad993c17df20c80d1a75f629e65d43547
+          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = 3e7d8f41769236f6853391d602cd4b92d4f4f213
           test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 375acad32a26945ebda874a238d3a6b7392703e5
           python3 ops/ovh/operation-split-20261129/test_operation_segments_native.py
           node --check ops/ovh/operation-split-qa-20261128/live.mjs
@@ -44,6 +44,9 @@ jobs:
           sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" "$USER@$HOST")
           stage="liftorbit-migration/patch-backups/native-segments-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           "${sshcmd[@]}" "umask 077; mkdir '$stage' && cat > '$stage/segments.py'" < ops/ovh/operation-split-20261129/operation_segments_native.py
+          mkdir -m700 "$RUNNER_TEMP/pack-fixtures"
+          QA_FIXTURE_DIR="$RUNNER_TEMP/pack-fixtures" node ops/ovh/operation-split-qa-20261128/live.mjs
+          bash ops/ovh/operation-split-20261129/prepare_contract.sh prepare
           "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
           set -euo pipefail
           b="$HOME/$1"
@@ -51,7 +54,7 @@ jobs:
           target=full_runtime_adapter.py
           cp -p "$target" "$b/original.py"
           python3 - "$b" <<'PY'
-          import ast, sys, pathlib
+          import ast, sys, pathlib, json
           b=pathlib.Path(sys.argv[1])
           source=pathlib.Path('full_runtime_adapter.py').read_text()
           anchor='    install_packaging_early_fit(ga, normalized, pins)\n'
@@ -59,9 +62,11 @@ jobs:
           # The established deployment copies the adapter as a single module.
           # Keep the packing helper in a separate namespace within that artifact.
           helper=(b/'segments.py').read_text()
+          prepared=json.loads((b/'prepared.json').read_text())
           hook=('    if not pins and any(e.get("kind") == "packaging" for e in normalized.get("equipment", [])):\n'
-                '        _packing_helper["install_native_operation_segments"](ga, SOURCE, pins)\n')
+                '        _packing_helper["install_native_operation_segments"](ga, None, pins, prepared=_packing_contract)\n')
           candidate=(source.replace(anchor,anchor+hook)
+                     +'\n_packing_contract = '+repr(prepared)+'\n'
                      +'\n_packing_helper = {"__name__": "operation_segments_native"}\n'
                      +'exec(compile('+repr(helper)+', "<operation_segments_native>", "exec"), _packing_helper)\n')
           assert candidate.count(anchor)==1
