@@ -41,25 +41,45 @@ def verify():
     steps.append('compile')
     compile_legacy_ga.build()
     steps.append('build')
-    assert 'install_native_operation_segments' not in Path(adapter.__file__).read_text(), 'isolated hook requires restored baseline'
+    assert isinstance(adapter._packing_helper,dict), 'expected installed release helper'
     helper=runpy.run_path('segments.py')
     original=adapter.install_packaging_early_fit
+    # Exercise the candidate in this isolated adapter process. The currently
+    # deployed packaging-only hook remains installed on the live service.
     def install(ga,model,pins):
         original(ga,model,pins)
         contract=helper['prepare_contract'](ga,adapter.SOURCE)
-        ok=helper['install_native_operation_segments'](ga,None,pins,strict=True,prepared=contract,packaging_only=True)
+        ok=helper['install_native_operation_segments'](ga,None,pins,strict=True,prepared=contract)
         if ok: Path('prepared.json').write_text(json.dumps(contract))
         steps.append('installed' if ok else 'contract_mismatch')
+        assert ok
     adapter.install_packaging_early_fit=install
-    for clock,offset in [('11:15',105),('16:15',945)]:
-        model=json.loads(Path(clock.replace(':','')+'.json').read_text())
-        result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
-        json.dumps(result,allow_nan=False)
-        Path(clock.replace(':','')+'-plan.json').write_text(json.dumps(result))
-        steps.append('solved')
-        rows=result['operations']
-        assert result['valid'] and [(r['start_min'],r['end_min'],r.get('quantity',r['batch_quantity'])) for r in rows]==[(0,30,200),(30,45,60),(offset,offset+35,140)]
-        steps.append('calendar_pass')
+    def already_installed(ga,*args,**kwargs):
+        assert callable(ga.get('_pp_allocate_operation_segments'))
+        return True
+    adapter._packing_helper['install_native_operation_segments']=already_installed
+    for kind,oid,name in [('packaging','PACK_OP','QA packing'),('sorting','OP_SORT','QA sorting'),('finishing','FINISH','QA finishing')]:
+        for clock,offset in [('11:15',105),('16:15',945)]:
+            stamp=clock.replace(':','')
+            model=json.loads(Path(stamp+'.json').read_text())
+            for field in ('equipment','autoclaves'):
+                for eq in model.get(field,[]):
+                    if eq.get('id')=='PACK':eq['kind']=kind
+            op=model['technical_processes'][0]['operations'][1]
+            op.update(id=oid,name=name)
+            if kind=='finishing':op.update(allow_interrupt=True,allow_split=False)
+            key=stamp if kind=='packaging' else kind+'-'+stamp
+            Path(key+'.json').write_text(json.dumps(model))
+            result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+            json.dumps(result,allow_nan=False)
+            Path(key+'-plan.json').write_text(json.dumps(result))
+            steps.append(kind+'_'+stamp+'_solved')
+            rows=result['operations']
+            assert result['valid'] and [(r['start_min'],r['end_min'],r.get('quantity',r['batch_quantity'])) for r in rows]==[(0,30,200),(30,45,60),(offset,offset+35,140)]
+            assert rows[1]['batch_id']==rows[2]['batch_id']
+            assert rows[1]['batch_quantity']==rows[2]['batch_quantity']==200
+            steps.append(kind+'_'+stamp+'_calendar_pass')
+
 try:
     verify()
 except Exception as error:
