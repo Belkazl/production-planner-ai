@@ -107,6 +107,36 @@ def verify():
     assert len({r['batch_id'] for r in rows})==1 and all(r['batch_quantity']==200 for r in rows)
     steps.append('multiple_interruptions_and_downstream_pass')
 
+    # A configured changeover rule does not imply a changeover is needed.
+    for key,first_minutes,pack_minutes,expected in [
+        ('setup-exact',210,30,[(0,210,200),(210,240,200)]),
+        ('setup-split',225,50,[(0,225,200),(225,240,60),(300,335,140)])
+    ]:
+        model=json.loads(Path('1115.json').read_text())
+        model['start']=model['start'].split('T')[0]+'T08:00:00'
+        model['orders'][0]['parameters']={'format':'600x600'}
+        model['setup_rules']=[{'id':'QA_SETUP','equipment_ref':'PACK','setup_parameter':'format','from_state':'*','to_state':'*','duration_min':20,'employee_count':0}]
+        for field in ('equipment','autoclaves'):
+            for eq in model[field]:
+                if eq['id']=='OVEN':
+                    eq['timing_profile']['duration_min']=first_minutes
+                if eq['id']=='PACK':
+                    rate=200*60/pack_minutes
+                    eq.update(name='QA FASTWRAP',performance=rate,performance_unit='m2/h')
+                    eq['timing_profile'].update(rate_value=rate,performance=rate,rate_per_hour=rate,quantity_per_hour=rate,duration_min=pack_minutes)
+        model['technical_processes'][0]['operations'][0]['duration_min']=first_minutes
+        model['technical_processes'][0]['operations'][1]['duration_min']=pack_minutes
+        Path(key+'.json').write_text(json.dumps(model))
+        result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+        json.dumps(result,allow_nan=False)
+        Path(key+'-plan.json').write_text(json.dumps(result))
+        rows=[r for r in result['operations'] if not r.get('is_setup')]
+        actual=[(r['start_min'],r['end_min'],r.get('quantity',r['batch_quantity'])) for r in rows]
+        steps.append(key+'_solved')
+        assert result['valid'] and actual==expected
+        assert not any(r.get('is_setup') for r in result['operations'])
+        steps.append(key+'_pass')
+
 try:
     verify()
 except Exception as error:
