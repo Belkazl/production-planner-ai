@@ -129,7 +129,11 @@ require('node:module').registerHooks({load(url,context,next){
  const r=next(url,context);if(url!==bridgeURL)return r;
  traceInstalled=true;
  const original=typeof r.source==='string'?r.source:Buffer.from(r.source).toString('utf8');
- const candidate=patchSource(original);
+ // This release changes only the worker. Replay the exact deployed web
+ // validator unchanged; the segment-aware guard was installed previously.
+ const assert=require('node:assert/strict');
+ assert.ok(original.includes(ppValidOperationSegments.toString()),'deployed segment guard differs from the verified release');
+ const candidate=original;
  fs.writeFileSync('verified-bridge-original.mjs',original,{mode:0o600});
  fs.writeFileSync('verified-bridge-candidate.mjs',candidate,{mode:0o600});
  return {...r,source:process.env.QA_BRIDGE_TRACE==="1"?instrument(candidate):candidate};
