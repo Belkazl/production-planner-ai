@@ -143,12 +143,13 @@ async function main(){
  let complete=false;
  for(const symbol of names){
   const outcomes=[];
-  for(const t of ['1115','1615','sorting-1115','sorting-1615','finishing-1115','finishing-1615','multi-gap']){
+  for(const t of ['1115','1615','sorting-1115','sorting-1615','finishing-1115','finishing-1615','multi-gap','setup-exact','setup-split']){
    const model=JSON.parse(fs.readFileSync(t+'.json')),plan=JSON.parse(fs.readFileSync(t+'-plan.json'));
    const assert=require('node:assert/strict');
    const isSetup=r=>r.is_setup===true||r.phase==='setup';
    const validate=(p,m=model)=>ppValidOperationSegments(p.operations,m,p,isSetup);
    assert.equal(validate(plan),true,'valid native segments must pass the new guard');
+   if(plan.operations.some(r=>r.segment_index)){
    const negative=[
      ['duplicate_segment',p=>p.operations.push(structuredClone(p.operations.find(r=>r.segment_index===1)))],
      ['lost_quantity',p=>p.operations.find(r=>r.segment_index===1).operation_quantity-=1],
@@ -168,6 +169,7 @@ async function main(){
    disabledOp.allow_split=false;
    assert.equal(validate(plan,disabled),false,'explicitly forbidden split');
    console.log('SEGMENT_IDENTITY_GUARD_PASS',t,negative.length+1);
+   }
 
    const seen=[];
    const checkPlan=(candidate,model)=>{const value=evaluate(symbol,model,candidate);seen.push(value);return value;};
@@ -191,7 +193,7 @@ async function main(){
    console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,traceInstalled,failedChecks:[...failedChecks].slice(-48)}));
    outcomes.push(ok);
   }
-  if(outcomes.length===7&&outcomes.every(Boolean))complete=true;
+  if(outcomes.length===9&&outcomes.every(Boolean))complete=true;
  }
  if(!complete)process.exitCode=1;
 }
