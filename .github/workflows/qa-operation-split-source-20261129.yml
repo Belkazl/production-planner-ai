@@ -28,14 +28,11 @@ jobs:
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
           import re
           from pathlib import Path
-          root=Path.home()/'liftorbit-migration/sources/ovh-app/current'
-          p=root/'python-ga-upstream.mjs'
-          src=p.read_text()
-          # Report only internal function locations and categorized condition
-          # names. Never export the implementation or account data.
-          labels=('operation','batch','quantity','area','segment','length','count','duration','order','employee','equipment','resource','material','valid','model','setup','key','sequence','start','end','id')
-          for i,line in enumerate(src.splitlines(),1):
-              if re.search(r'\b(?:function\s+|const\s+|let\s+)(?:owned|\w*(?:[Oo]wned|[Mm]atch|[Bb]atch|[Vv]alidat|[Cc]heckPlan)\w*)\s*(?:\(|=)',line):
-                  names=re.findall(r'\b(?:function|const|let)\s+(\w+)',line)
-                  print('BRIDGE_INTERFACE',i,names[:5], [x for x in labels if x in line.lower()])
+          src=(Path.home()/'liftorbit-migration/sources/ovh-app/current/python-ga-upstream.mjs').read_text().splitlines()
+          for i in (36,52,69,145,146,147,148,149,150,151,152,153,154,155,253,254,255,256,257):
+              line=src[i-1]
+              # Return only structural predicates, not arbitrary literals or source.
+              fields=re.findall(r'[.](\w+)|\b(?:const|let|if|return|for|function)\s+(\w+)',line)
+              operators=re.findall(r'===|!==|==|!=|>=|<=|&&|\|\||\bnull\b|\bfalse\b|\btrue\b',line)
+              print('BRIDGE_CHECK_SHAPE',i,[a or b for a,b in fields],operators)
           PY
