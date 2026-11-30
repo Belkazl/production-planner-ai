@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ts=require('./typescript.js');
 const app=path.join(process.env.HOME,'liftorbit-migration/sources/ovh-app/current');
 const files=['python-ga-upstream-build.ts','tenant-model-runtime.js','tenant-model-build.ts','index.ts','baselines/2026-10-10/aps-setup-bridge/index.ts'];
-const defs=new Map(), names=new Set(), tests=new Set();
+const defs=new Map(), names=new Set(), tests=new Set(), issues=new Set();
 function index(text,depth=0){
  if(depth>2||text.length>25e6)return;
  const tree=ts.createSourceFile('contract.ts',text,ts.ScriptTarget.Latest,true);
@@ -14,7 +14,7 @@ function index(text,depth=0){
      if(ts.isIdentifier(n.initializer))names.add(n.initializer.text);
      else if(ts.isArrowFunction(n.initializer)||ts.isFunctionExpression(n.initializer)){add('qaCheck','const qaCheck='+n.initializer.getText(tree)+';');names.add('qaCheck');}
    }
-   if(ts.isStringLiteralLike(n)&&/\bcheckPlan\s*:|function\s+\w*(?:PlanOwned|PlanMatchesModel)\w*\s*\(/i.test(n.text))index(n.text,depth+1);
+   if(ts.isStringLiteralLike(n)&&n.text.length>120&&/function\s+[A-Za-z_$]/.test(n.text)&&/plan/i.test(n.text))index(n.text,depth+1);
    ts.forEachChild(n,visit);
  }
  function add(name,fn){if(!defs.has(name))defs.set(name,new Set());defs.get(name).add(fn);}
@@ -27,24 +27,33 @@ function category(condition){
  }
 }
 function evaluate(name,model,plan){
- const todo=[name],loaded=new Set(),code=[];
- while(todo.length){
-    const k=todo.pop();if(loaded.has(k))continue;loaded.add(k);
-    const group=defs.get(k);if(!group||group.size!==1)return null;
-    const fn=[...group][0];code.push(fn);
-    for(const token of fn.matchAll(/[A-Za-z_$][\w$]*/g)){if(defs.has(token[0])&&!loaded.has(token[0]))todo.push(token[0]);}
- }
- try{
-   const source=ts.transpile(code.join('\n')+'\n'+name+'(plan, model)',{target:ts.ScriptTarget.ES2022});
-   const out=vm.runInNewContext(source,{model,plan},{timeout:2000,contextCodeGeneration:{strings:false,wasm:false}});
-   if(typeof out!=='boolean')return null;
-   if(!out){
-     for(const fn of code){const tree=ts.createSourceFile('predicate.ts',fn,ts.ScriptTarget.Latest,true);
-       const visit=n=>{if(ts.isIfStatement(n)&&/return\s+false/.test(n.thenStatement.getText(tree)))category(n.expression.getText(tree));ts.forEachChild(n,visit);};visit(tree);
+ const group=defs.get(name);
+ if(!group||group.size!==1){issues.add(group?'multiple_bindings':'unresolved_binding');return null;}
+ let selected=[...group][0];const loaded=new Set([name]);
+ for(let tries=0;tries<32;tries++){
+   try{
+     const source=ts.transpile(selected+'\n'+name+'(plan, model)',{target:ts.ScriptTarget.ES2022});
+     const out=vm.runInNewContext(source,{model,plan,mark:label=>tests.add(label)},{timeout:2000,contextCodeGeneration:{strings:false,wasm:false}});
+     if(typeof out!=='boolean'){issues.add('nonboolean');return null;}
+     return out;
+   }catch(e){
+     const missing=e.name==='ReferenceError'&&/^([a-zA-Z_$][\w$]*) is not defined$/.exec(e.message)?.[1];
+     if(!missing){issues.add(['TypeError','SyntaxError','ReferenceError'].includes(e.name)?e.name:'evaluation_failure');return null;}
+     if(loaded.has(missing)){issues.add('dependency_cycle');return null;}
+     let candidates=defs.get(missing);
+     if(!candidates){
+       const rootFiles=fs.readdirSync(app).filter(f=>/\.(?:m?js|ts)$/.test(f));
+       for(const f of rootFiles){const p=path.join(app,f);if(fs.statSync(p).size>12e6)continue;
+         const text=fs.readFileSync(p,'utf8');
+         if(text.includes('function '+missing+'(')||text.includes('const '+missing+' ' )||text.includes('const '+missing+'='))index(text);
+       }
+       candidates=defs.get(missing);
      }
+     if(!candidates||candidates.size!==1){issues.add(candidates?'multiple_dependencies':'unresolved_dependency');return null;}
+     loaded.add(missing);selected=[...candidates][0]+'\n'+selected;
    }
-   return out;
- }catch{return null;}
+ }
+ return null;
 }
 let complete=false;
 for(const symbol of names){
@@ -53,4 +62,4 @@ for(const symbol of names){
  console.log('SYNTHETIC_APPLICATION_ACCEPTANCE',results.every(Boolean)?'accepted':'rejected');
  if(results.every(Boolean))complete=true;
 }
-if(!complete){console.log('SYNTHETIC_CONTRACT_STATUS',names.size?'binding_located':'binding_unresolved');process.exitCode=1;}
+if(!complete){console.log('SYNTHETIC_CONTRACT_STATUS',names.size?'binding_located':'binding_unresolved', [...issues].join(','));process.exitCode=1;}
