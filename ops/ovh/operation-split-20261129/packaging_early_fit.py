@@ -14,6 +14,10 @@ def _packing_resource_keys(row):
     }
 
 
+def _packing_is_setup(row):
+    return row.get("is_setup") is True or str(row.get("phase","")).lower()=="setup" or str(row.get("type","")).lower()=="setup"
+
+
 def _packing_earliest_slot(ready, latest, duration, calendars, occupied):
     """Return the earliest contiguous jointly free interval; exact fits count."""
     eps = 1e-8
@@ -61,22 +65,26 @@ def install_packaging_early_fit(ga, model, pins):
         setups = candidate.get("setup_operations") or []
         if not isinstance(setups, list):
             return base
-        # A setup on the same resource may establish configuration state.
-        # Leave such resources untouched rather than moving across a setup.
+        # A later setup is not a reservation of the entire machine timeline.
+        # Include actual setup intervals in the calendars, preserving the
+        # ordering of production and setup on every affected machine.
+        production = [r for r in rows if not _packing_is_setup(r)]
+        all_rows = rows + setups
         setup_resources = set()
-        for setup in setups:
+        for setup in setups + [r for r in rows if _packing_is_setup(r)]:
             keys = _packing_resource_keys(setup)
             if not keys:
                 return base
             setup_resources.update(keys)
         indexed = {}
         chains = {}
-        for row in rows:
+        for row in all_rows:
             for resource in _packing_resource_keys(row):
                 indexed.setdefault(resource, []).append(row)
+        for row in production:
             chains.setdefault((row.get("order"), row.get("batch_id")), []).append(row)
         moved = []
-        for row in sorted(rows, key=lambda r: r["start_min"]):
+        for row in sorted(production, key=lambda r: r["start_min"]):
             machines = row.get("equipment_ids") or []
             employees = row.get("employee_ids") or []
             if len(machines) != 1 or not employees or row.get("materials") or row.get("material_ids"):
@@ -85,7 +93,7 @@ def install_packaging_early_fit(ga, model, pins):
             if machine.get("kind") != "packaging" or row.get("segment_count"):
                 continue
             resources = _packing_resource_keys(row)
-            if resources & setup_resources or any(e not in calendars for e in employees):
+            if any(e not in calendars for e in employees):
                 continue
             # Only change a terminal operation of an identified batch.
             batch_key = (row.get("order"), row.get("batch_id"))
@@ -99,6 +107,14 @@ def install_packaging_early_fit(ga, model, pins):
             old_start, old_end = float(row["start_min"]), float(row["end_min"])
             if not all(isfinite(x) for x in (ready, duration, old_start, old_end)) or duration <= 0:
                 continue
+            # Keep machine state order, including a required setup's end.
+            # A setup on another date, or on another order later today, must
+            # never prevent packing an already ready first batch.
+            machine_key=("equipment",machines[0])
+            if machine_key in setup_resources or model.get("setup_rules") or active.get("setup_rules"):
+                preceding=[float(other["end_min"]) for other in indexed.get(machine_key,[])
+                           if other is not row and float(other["end_min"])<=old_start+1e-8]
+                ready=max([ready]+preceding)
             if abs(old_end-old_start-duration) > 1e-7 or ready >= old_start-1e-8:
                 continue
             windows = [calendars[e] for e in employees]
