@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 const require=createRequire(import.meta.url);
 const {chromium}=require("/tmp/liftorbit-operation-split-qa/node_modules/playwright-core");
 const base="https://app.liftorbit.app";
-const sorting=process.env.QA_OPERATION_KIND==="sorting";
-const operationId=sorting?"OP_SORT":"PACK_OP";
-const operationName=sorting?"QA sorting":"QA packing";
-const operationKind=sorting?"sorting":"packaging";
+const operationKind=process.env.QA_OPERATION_KIND||"packaging";
+const sorting=operationKind==="sorting",finishing=operationKind==="finishing";
+assert.ok(["packaging","sorting","finishing"].includes(operationKind));
+const operationId=sorting?"OP_SORT":finishing?"FINISH":"PACK_OP";
+const operationName=sorting?"QA sorting":finishing?"QA finishing":"QA packing";
 const browser=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox","--disable-dev-shm-usage"]});
 async function verifyWindow(startTime, nextOffset) {
  const page=await browser.newPage({viewport:{width:1440,height:900}});
@@ -23,7 +24,7 @@ async function verifyWindow(startTime, nextOffset) {
  const id="prj_split_"+randomUUID().replaceAll("-","").slice(0,13);
  const requirement=(resource_type,resource_ref)=>({resource_type,match_mode:"specific",resource_ref,resource_refs:[resource_ref],quantity:1,unit:"pcs",...(resource_type==="employee"?{consumption_rule:"during_operation"}:{})});
  const equipment=[{id:"OVEN",__ppid:"OVEN",name:"QA full-cycle oven",kind:"firing",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:30}},{id:"PACK",__ppid:"PACK",name:"QA packing station",kind:operationKind,capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"rate",rate_value:240,rate_unit:"m2/h",performance:240,performance_unit:"m2/h",rate_per_hour:240,quantity_per_hour:240,duration_min:50},performance:240,performance_unit:"m2/h"}];
- const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees:[{id:"E1",name:"QA furnace operator",role:"operator",shift:"day"},{id:"E2",name:"QA packer",role:"operator",shift:"day"}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders:[{id:"SPLIT-QA-1",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],technical_processes:[{id:"P",name:"QA furnace and packing",operations:[{id:"FIRE",name:"QA furnace",sequence:1,duration_min:30,resource_requirements:[requirement("equipment","OVEN"),requirement("employee","E1")]},{id:operationId,name:operationName,sequence:2,duration_min:50,resource_requirements:[requirement("equipment","PACK"),requirement("employee","E2")]}]}],materials:[],constraints:[],setup_rules:[]};
+ const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees:[{id:"E1",name:"QA furnace operator",role:"operator",shift:"day"},{id:"E2",name:"QA packer",role:"operator",shift:"day"}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders:[{id:"SPLIT-QA-1",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],technical_processes:[{id:"P",name:"QA furnace and packing",operations:[{id:"FIRE",name:"QA furnace",sequence:1,duration_min:30,resource_requirements:[requirement("equipment","OVEN"),requirement("employee","E1")]},{id:operationId,name:operationName,sequence:2,...(finishing?{allow_interrupt:true,allow_split:false}:{}),duration_min:50,resource_requirements:[requirement("equipment","PACK"),requirement("employee","E2")]}]}],materials:[],constraints:[],setup_rules:[]};
  assert.equal((await request("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"Isolated operation split QA",model,revision:1,lastPlan:null}]),"prodplan.project.active.v2":id}})).status,200);
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===1,id,{timeout:40000});
@@ -39,6 +40,7 @@ async function verifyWindow(startTime, nextOffset) {
  const state=await request("/api/model");
  const persisted=state.data?.model;
  assert.ok(persisted&&persisted.orders?.[0]?.quantity===200,"exact synthetic quantity persisted");
+ if(finishing)assert.equal(persisted.technical_processes[0].operations[1].allow_interrupt,true,"interrupt policy survives model persistence");
  console.log("QA_MODEL_TIMING",JSON.stringify({start:persisted.start,equipment:(persisted.equipment||persisted.autoclaves||[]).map(e=>({id:e.id,capacity:e.capacity,timing_profile:e.timing_profile,performance:e.performance,performance_unit:e.performance_unit})),operations:persisted.technical_processes?.[0]?.operations?.map(o=>({id:o.id,name:o.name,duration_min:o.duration_min}))}));
  if(process.env.QA_FIXTURE_DIR){
    assert.equal(persisted.orders.length,1);
