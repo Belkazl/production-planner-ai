@@ -18,8 +18,8 @@ jobs:
         with: {node-version: '22'}
       - name: Verify privately tested exact source and regression suite
         run: |
-          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = b7f8c8f4ac9562a93b98955bc7eaf229a0438be1
-          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 9c2b333cd6959a37f6e39148aca9b9358ab2c099
+          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = ba3d9e5b62e4d774417d55f9d2f28c660e56ea12
+          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = c90d11976f958938e6d81fdc3fcc098faec557d6
           python3 ops/ovh/operation-split-20261129/test_operation_segments_native.py
           node --check ops/ovh/operation-split-qa-20261128/live.mjs
           node --check ops/ovh/operation-split-20261129/live_early_fit.mjs
@@ -53,14 +53,14 @@ jobs:
           bridge="$HOME/liftorbit-migration/sources/ovh-app/current/python-ga-upstream.mjs"
           cd "$HOME/liftorbit-migration/sources/current/ga/ga_workers"
           target=full_runtime_adapter.py
-          previous="$HOME/liftorbit-migration/patch-backups/native-segments-46383522402-1"
+          previous="$HOME/liftorbit-migration/patch-backups/native-segments-46419945717-1"
           cmp -s "$target" "$previous/candidate.py"
           cmp -s "$bridge" "$previous/verified-bridge-candidate.mjs"
           cp -p "$target" "$b/original.py"
           python3 - "$b" <<'PY'
           import ast, sys, pathlib, json
           b=pathlib.Path(sys.argv[1])
-          previous=b.parent/'native-segments-46383522402-1'
+          previous=b.parent/'native-segments-46419945717-1'
           assert pathlib.Path('full_runtime_adapter.py').read_bytes()==(previous/'candidate.py').read_bytes()
           source=(previous/'original.py').read_text()
           anchor='    install_packaging_early_fit(ga, normalized, pins)\n'
@@ -106,7 +106,7 @@ jobs:
           trap - ERR
           echo NATIVE_SEGMENT_DEPLOYED_SMOKE_PASS
           REMOTE
-          if node ops/ovh/operation-split-qa-20261128/live.mjs && QA_OPERATION_KIND=sorting node ops/ovh/operation-split-qa-20261128/live.mjs && QA_OPERATION_KIND=finishing node ops/ovh/operation-split-qa-20261128/live.mjs && node ops/ovh/operation-split-20261129/live_early_fit.mjs && QA_OPERATION_KIND=sorting node ops/ovh/operation-split-20261129/live_early_fit.mjs && node ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs; then
+          if node ops/ovh/operation-split-qa-20261128/live.mjs && QA_OPERATION_KIND=sorting node ops/ovh/operation-split-qa-20261128/live.mjs && QA_OPERATION_KIND=finishing node ops/ovh/operation-split-qa-20261128/live.mjs && node ops/ovh/operation-split-20261129/live_early_fit.mjs && QA_OPERATION_KIND=sorting node ops/ovh/operation-split-20261129/live_early_fit.mjs && QA_SETUP_RULE=1 node ops/ovh/operation-split-20261129/live_early_fit.mjs && node ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs; then
             echo NATIVE_SEGMENT_RELEASE_ACCEPTED
           else
             "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
