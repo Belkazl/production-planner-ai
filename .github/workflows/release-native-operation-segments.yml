@@ -18,8 +18,8 @@ jobs:
         with: {node-version: '22'}
       - name: Verify privately tested exact source and regression suite
         run: |
-          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = 3fd20f28436d1923c4f6fdbfcd952548990ff1f0
-          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 0d1728cbfaadd6bbe39f9f75cee9d486123eb35d
+          test "$(git hash-object ops/ovh/operation-split-20261129/operation_segments_native.py)" = b7f8c8f4ac9562a93b98955bc7eaf229a0438be1
+          test "$(git hash-object ops/ovh/operation-split-20261129/test_operation_segments_native.py)" = 9c2b333cd6959a37f6e39148aca9b9358ab2c099
           python3 ops/ovh/operation-split-20261129/test_operation_segments_native.py
           node --check ops/ovh/operation-split-qa-20261128/live.mjs
           node --check ops/ovh/operation-split-20261129/live_early_fit.mjs
@@ -53,19 +53,24 @@ jobs:
           bridge="$HOME/liftorbit-migration/sources/ovh-app/current/python-ga-upstream.mjs"
           cd "$HOME/liftorbit-migration/sources/current/ga/ga_workers"
           target=full_runtime_adapter.py
+          previous="$HOME/liftorbit-migration/patch-backups/native-segments-46383522402-1"
+          cmp -s "$target" "$previous/candidate.py"
+          cmp -s "$bridge" "$previous/verified-bridge-candidate.mjs"
           cp -p "$target" "$b/original.py"
           python3 - "$b" <<'PY'
           import ast, sys, pathlib, json
           b=pathlib.Path(sys.argv[1])
-          source=pathlib.Path('full_runtime_adapter.py').read_text()
+          previous=b.parent/'native-segments-46383522402-1'
+          assert pathlib.Path('full_runtime_adapter.py').read_bytes()==(previous/'candidate.py').read_bytes()
+          source=(previous/'original.py').read_text()
           anchor='    install_packaging_early_fit(ga, normalized, pins)\n'
           assert source.count(anchor)==1 and 'install_native_operation_segments' not in source
           # The established deployment copies the adapter as a single module.
           # Keep the packing helper in a separate namespace within that artifact.
           helper=(b/'segments.py').read_text()
           prepared=json.loads((b/'prepared.json').read_text())
-          hook=('    if not pins and any(e.get("kind") == "packaging" for e in normalized.get("equipment", [])):\n'
-                '        _packing_helper["install_native_operation_segments"](ga, None, pins, prepared=_packing_contract, packaging_only=True)\n')
+          hook=('    if not pins and any(_packing_helper["_policy"](op) for tp in normalized.get("technical_processes", []) for op in tp.get("operations", [])):\n'
+                '        _packing_helper["install_native_operation_segments"](ga, None, pins, prepared=_packing_contract)\n')
           candidate=(source.replace(anchor,anchor+hook)
                      +'\n_packing_contract = '+repr(prepared)+'\n'
                      +'\n_packing_helper = {"__name__": "operation_segments_native"}\n'
@@ -101,7 +106,7 @@ jobs:
           trap - ERR
           echo NATIVE_SEGMENT_DEPLOYED_SMOKE_PASS
           REMOTE
-          if node ops/ovh/operation-split-qa-20261128/live.mjs && node ops/ovh/operation-split-20261129/live_early_fit.mjs && node ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs; then
+          if node ops/ovh/operation-split-qa-20261128/live.mjs && QA_OPERATION_KIND=sorting node ops/ovh/operation-split-qa-20261128/live.mjs && QA_OPERATION_KIND=finishing node ops/ovh/operation-split-qa-20261128/live.mjs && node ops/ovh/operation-split-20261129/live_early_fit.mjs && QA_OPERATION_KIND=sorting node ops/ovh/operation-split-20261129/live_early_fit.mjs && node ops/ovh/operation-split-20261129/live_multibatch_early_fit.mjs; then
             echo NATIVE_SEGMENT_RELEASE_ACCEPTED
           else
             "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
