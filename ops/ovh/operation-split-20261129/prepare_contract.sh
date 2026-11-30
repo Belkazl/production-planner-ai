@@ -156,14 +156,21 @@ def verify():
     model['equipment']=equipment
     model['autoclaves']=deepcopy(equipment)
     model['employees']=[{'id':'EMP_'+rid,'name':'QA '+kind+' operator','role':'operator','shift':'day'} for rid,op,kind,duration,staff in stages if staff]
-    model['orders']=[{'id':'QA-'+str(i+1),'quantity':q,'area':q,'unit':'m2','technical_process_id':'P','process_hours':1,'parameters':{'format':f}} for i,(q,f) in enumerate([(400,'600x600'),(200,'800x800'),(400,'300x300')])]
+    model['orders']=[{'id':'QA-'+str(i+1),'quantity':q,'area':q,'unit':'m2','technical_process_id':'P','process_hours':1,'parameters':{'color':f}} for i,(q,f) in enumerate([(400,'600x600'),(200,'800x800'),(400,'300x300')])]
     model['technical_processes']=[{'id':'P','name':'QA seven-stage ceramic flow','operations':[{'id':op,'name':kind,'sequence':i+1,'duration_min':duration,'resource_requirements':[requirement('equipment',rid)]+([requirement('employee','EMP_'+rid)] if staff else [])} for i,(rid,op,kind,duration,staff) in enumerate(stages)]}]
-    model['setup_rules']=[{'id':'QA_PACK_FORMAT','equipment_ref':'PACK','setup_parameter':'format','from_state':'*','to_state':'*','duration_min':15,'employee_count':0},{'id':'QA_PRESS_FORMAT','equipment_ref':'PRESS','setup_parameter':'format','from_state':'*','to_state':'*','duration_min':5,'employee_count':0}]
+    model['setup_rules']=[{'id':'QA_COLOR_SETUP','equipment_ref':'*','setup_parameter':'color','from_state':'*','to_state':'*','duration_min':10,'employee_count':0}]
     result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+    steps.append('complex_fixture_solved')
     assert result['valid']
-    rows=result['operations']
     is_setup=lambda r:r.get('is_setup') is True or r.get('phase')=='setup' or r.get('type')=='setup'
-    setups=[r for r in rows+(result.get('setup_operations') or []) if is_setup(r)]
+    native_rows=result['operations']
+    generic_rows=result.get('generic_operations') or []
+    detached=result.get('setup_operations') or []
+    # Public scheduling results may place setups in the generic array.
+    rows=generic_rows if sum(is_setup(r) for r in generic_rows)>sum(is_setup(r) for r in native_rows) else native_rows
+    setups=[r for r in rows+detached if is_setup(r)]
+    steps.append('real_setup_counts_'+str(len(native_rows))+'_'+str(len(generic_rows))+'_'+str(len(detached))+'_'+str(len(setups)))
+
     assert setups,'test must contain real changeover reservations'
     production=[r for r in rows if not is_setup(r)]
     packs=sorted([r for r in production if r['operation_id']=='OP_PACK'],key=lambda r:r['start_min'])
