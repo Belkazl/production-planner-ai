@@ -1,6 +1,7 @@
 // Replay only the two isolated fixture plans. All source and evaluation stay on OVH.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ts=require('./typescript.js');
+const {patchSource,ppValidOperationSegments}=require('./patch_segment_bridge.cjs');
 const app=path.join(process.env.HOME,'liftorbit-migration/sources/ovh-app/current');
 const files=['python-ga-upstream.mjs','python-ga-upstream-build.ts','tenant-model-runtime.js','tenant-model-build.ts','index.ts','baselines/2026-10-10/aps-setup-bridge/index.ts'];
 const defs=new Map(), names=new Set(), tests=new Set(), issues=new Set();
@@ -127,7 +128,7 @@ let traceInstalled=false;
 require('node:module').registerHooks({load(url,context,next){
  const r=next(url,context);if(url!==bridgeURL)return r;
  traceInstalled=true;
- return {...r,source:instrument(typeof r.source==='string'?r.source:Buffer.from(r.source).toString('utf8'))};
+ return {...r,source:instrument(patchSource(typeof r.source==='string'?r.source:Buffer.from(r.source).toString('utf8')))};
 }});
 async function main(){
  const {createPythonGAUpstream}=await import(require('node:url').pathToFileURL(path.join(app,'python-ga-upstream.mjs')).href);
@@ -136,6 +137,28 @@ async function main(){
   const outcomes=[];
   for(const t of ['1115','1615']){
    const model=JSON.parse(fs.readFileSync(t+'.json')),plan=JSON.parse(fs.readFileSync(t+'-plan.json'));
+   const assert=require('node:assert/strict');
+   const isSetup=r=>r.is_setup===true||r.phase==='setup';
+   const validate=(p,m=model)=>ppValidOperationSegments(p.operations,m,p,isSetup);
+   assert.equal(validate(plan),true,'valid native segments must pass the new guard');
+   const negative=[
+     ['duplicate_segment',p=>p.operations.push(structuredClone(p.operations.find(r=>r.segment_index===1)))],
+     ['lost_quantity',p=>p.operations.find(r=>r.segment_index===1).operation_quantity-=1],
+     ['missing_segment',p=>p.operations.splice(p.operations.findIndex(r=>r.segment_index===1),1)],
+     ['overlap',p=>{const parts=p.operations.filter(r=>r.segment_index);parts[1].start_min=parts[0].start_min;parts[1].end_min=parts[1].start_min+parts[1].duration_min;}],
+     ['wrong_batch_total',p=>p.operations.filter(r=>r.segment_index).forEach(r=>r.batch_quantity+=1)],
+     ['wrong_order',p=>p.operations.find(r=>r.segment_index===1).order='foreign-order'],
+     ['wrong_resource',p=>p.operations.find(r=>r.segment_index===1).equipment_ids=['foreign-machine']],
+     ['setup_fragment',p=>p.operations.find(r=>r.segment_index===1).is_setup=true],
+   ];
+   for(const [name,mutate] of negative){
+      const bad=structuredClone(plan);mutate(bad);assert.equal(validate(bad),false,name);
+   }
+   const disabled=structuredClone(model);
+   disabled.technical_processes[0].operations.find(o=>o.id==='PACK_OP').allow_split=false;
+   assert.equal(validate(plan,disabled),false,'explicitly forbidden split');
+   console.log('SEGMENT_IDENTITY_GUARD_PASS',t,negative.length+1);
+
    const seen=[];
    const checkPlan=(candidate,model)=>{const value=evaluate(symbol,model,candidate);seen.push(value);return value;};
    if(checkPlan(plan,model)!==true)break;
