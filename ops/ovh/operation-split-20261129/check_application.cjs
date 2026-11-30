@@ -94,10 +94,12 @@ function instrument(source){
  walk(tree); for(const [a,b,patch] of edits.reverse())source=source.slice(0,a)+patch+source.slice(b);return source;
 }
 globalThis.__qaFailed=failedChecks;
-const bridgeURL=require('node:url').pathToFileURL(path.join(app,'python-ga-upstream.mjs')).href;
+const bridgeURL=require('node:url').pathToFileURL(fs.realpathSync(path.join(app,'python-ga-upstream.mjs'))).href;
+let traceInstalled=false;
 require('node:module').registerHooks({load(url,context,next){
  const r=next(url,context);if(url!==bridgeURL)return r;
- return {...r,source:instrument(String(r.source))};
+ traceInstalled=true;
+ return {...r,source:instrument(typeof r.source==='string'?r.source:Buffer.from(r.source).toString('utf8'))};
 }});
 async function main(){
  const {createPythonGAUpstream}=await import(require('node:url').pathToFileURL(path.join(app,'python-ga-upstream.mjs')).href);
@@ -125,7 +127,7 @@ async function main(){
    const res=await bridge.fetch(req('/api/plan-progress'));const data=await res.json();
    const d=data.diagnostic||{};
    const ok=data.success===true&&data.result?.valid===true&&data.result.operations?.length===3;
-   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,failedChecks:[...failedChecks]}));
+   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,traceInstalled,failedChecks:[...failedChecks]}));
    outcomes.push(ok);
   }
   if(outcomes.length===2&&outcomes.every(Boolean))complete=true;
