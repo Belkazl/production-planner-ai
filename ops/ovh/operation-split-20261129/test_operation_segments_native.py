@@ -81,13 +81,19 @@ def fixture(first=30,packing=50,offset=105,qty=200,unit="m2",split=True):
 
 
 class NativeSegmentsTests(unittest.TestCase):
-    def test_non_packaging_flag_cannot_split_operation(self):
-        model=fixture()
-        op=model["technical_processes"][0]["operations"][1]
-        op.update(id="PRINT",name="Print",allow_split=True)
-        result=self.solve(model)
-        self.assertEqual(len(result["operations"]),2)
-        self.assertFalse(any("segment_index" in row for row in result["operations"]))
+    def test_unconfigured_printing_stays_indivisible(self):
+        for flag in (None,False):
+            ga={}
+            exec(compile(NATIVE,str(self.path),"exec"),ga)
+            model=fixture()
+            op=model["technical_processes"][0]["operations"][1]
+            op.update(id="PRINT",name="Print")
+            if flag is None:op.pop("allow_split")
+            else:op["allow_split"]=flag
+            self.assertTrue(install_native_operation_segments(ga,self.path))
+            result=ga["_pp_schedule_sequence"](model,["A"])
+            self.assertEqual(len(result["operations"]),2)
+            self.assertFalse(any("segment_index" in row for row in result["operations"]))
 
     def setUp(self):
         self.temp=TemporaryDirectory()
