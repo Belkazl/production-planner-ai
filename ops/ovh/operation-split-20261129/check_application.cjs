@@ -71,17 +71,35 @@ function evaluate(name,model,plan,bindings={}){
  }
  return null;
 }
-let complete=false;
-for(const symbol of names){
- const results=['1115','1615'].map(t=>{
-   const model=JSON.parse(fs.readFileSync(t+'.json')), plan=JSON.parse(fs.readFileSync(t+'-plan.json'));
-   const checkPlan=(candidate,currentModel)=>evaluate(symbol,currentModel,candidate);
-   const raw=checkPlan(plan,model);
-   if(raw===null)return null;
-   const owned=evaluate('owned',model,plan,{checkPlan});
-   console.log('SYNTHETIC_RESULT_CONTRACT',JSON.stringify({raw,owned,checks:[...tests]}));
-   return raw===true&&owned===true;
- });
- if(results.every(x=>x===true))complete=true;
+async function main(){
+ const {createPythonGAUpstream}=await import(require('node:url').pathToFileURL(path.join(app,'python-ga-upstream.mjs')).href);
+ let complete=false;
+ for(const symbol of names){
+  const outcomes=[];
+  for(const t of ['1115','1615']){
+   const model=JSON.parse(fs.readFileSync(t+'.json')),plan=JSON.parse(fs.readFileSync(t+'-plan.json'));
+   const checkPlan=(candidate,model)=>evaluate(symbol,model,candidate);
+   if(checkPlan(plan,model)!==true)break;
+   let saved=null;
+   const bridge=createPythonGAUpstream({enabled:true,origin:'http://ga-worker-qa.railway.internal:8080',token:'synthetic-test-token-only-00000000',upstreamUrl:()=>'/unused',
+     sessionKey:async()=>'synthetic-project',verifyLogin:async()=>true,readAccountModel:async()=>model,hashModel:JSON.stringify,
+     checkPlan,stateStore:{load:async()=>saved,save:async(_,v)=>{saved=structuredClone(v)}},
+     fetchImpl:async(url,options)=>{
+       if(new URL(url).pathname==='/internal/jobs'&&options.method==='POST')return Response.json({job_id:'a'.repeat(32)},{status:202});
+       if(new URL(url).pathname==='/internal/jobs/'+'a'.repeat(32))return Response.json({status:'completed',progress:100,result:plan,best_preview:plan});
+       throw Error('unexpected_test_transport');
+     }});
+   const req=(route,method='GET')=>new Request('https://app.liftorbit.app'+route,{method,headers:{cookie:'test_session=synthetic','x-liftorbit-qa-trace':'1'}});
+   const start=await bridge.fetch(req('/api/plan','POST'),{body:JSON.stringify({__pp_async_start:true,generations:3,population:6})});
+   if(start.status!==202){console.log('SYNTHETIC_BRIDGE_START',start.status);break;}
+   const res=await bridge.fetch(req('/api/plan-progress'));const data=await res.json();
+   const d=data.diagnostic||{};
+   const ok=data.success===true&&data.result?.valid===true&&data.result.operations?.length===3;
+   console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent}));
+   outcomes.push(ok);
+  }
+  if(outcomes.length===2&&outcomes.every(Boolean))complete=true;
+ }
+ if(!complete)process.exitCode=1;
 }
-if(!complete){console.log('SYNTHETIC_CONTRACT_STATUS', names.size?'binding_located':'binding_unresolved',[...issues].join(','));process.exitCode=1;}
+main().catch(e=>{console.log('SYNTHETIC_BRIDGE_REPLAY_FAILED', ['Error','TypeError','SyntaxError','ReferenceError'].includes(e.name)?e.name:'test_environment');process.exitCode=1;});
