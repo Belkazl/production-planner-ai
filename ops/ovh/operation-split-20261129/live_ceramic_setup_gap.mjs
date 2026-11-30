@@ -32,8 +32,8 @@ async function verifyMultibatch() {
  ];
  const equipment=stages.map(([id,op,name,kind,duration])=>({id,__ppid:id,name:"QA "+name,kind,capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:duration}}));
  const employees=stages.filter(s=>s[5]).map(([id,op,name])=>({id:"E_"+id,name:"QA "+name+" operator",role:"operator",shift:"day"}));
- const orders=[400,200,400].map((quantity,i)=>({id:"QA-"+(i+1),quantity,area:quantity,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{format:["600x600","800x800","300x300"][i]}}));
- const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees,shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders,technical_processes:[{id:"P",name:"QA ceramic seven-stage flow",operations:stages.map(([id,op,name,kind,duration,staff],i)=>({id:op,name,sequence:i+1,duration_min:duration,resource_requirements:[requirement("equipment",id),...(staff?[requirement("employee","E_"+id)]:[])]}))}],materials:[],constraints:[],setup_rules:[{id:"QA_PACK_FORMAT",equipment_ref:"PACK",setup_parameter:"format",from_state:"*",to_state:"*",duration_min:15,employee_count:0},{id:"QA_PRESS_FORMAT",equipment_ref:"PRESS",setup_parameter:"format",from_state:"*",to_state:"*",duration_min:5,employee_count:0}]};
+ const orders=[400,200,400].map((quantity,i)=>({id:"QA-"+(i+1),quantity,area:quantity,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:String(i)}}));
+ const model={scheduler_mode:"resource",quantity_unit:"m2",start:day+"T"+startTime+":00",equipment,autoclaves:structuredClone(equipment),employees,shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},orders,technical_processes:[{id:"P",name:"QA ceramic seven-stage flow",operations:stages.map(([id,op,name,kind,duration,staff],i)=>({id:op,name,sequence:i+1,duration_min:duration,resource_requirements:[requirement("equipment",id),...(staff?[requirement("employee","E_"+id)]:[])]}))}],materials:[],constraints:[],setup_rules:[{id:"QA_COLOR_SETUP",equipment_ref:"*",setup_parameter:"color",from_state:"*",to_state:"*",duration_min:10,employee_count:0}]};
  assert.equal((await request("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"Isolated multi-batch early fit QA",model,revision:1,lastPlan:null}]),"prodplan.project.active.v2":id}})).status,200);
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===3,id,{timeout:40000});
@@ -50,6 +50,9 @@ async function verifyMultibatch() {
  const persisted=state.data?.model;
  assert.ok(persisted&&persisted.orders?.length===3&&persisted.orders.reduce((s,o)=>s+Number(o.quantity),0)===1000,"exact synthetic quantity persisted");
  console.log("QA_MODEL_TIMING",JSON.stringify({start:persisted.start,equipment:(persisted.equipment||persisted.autoclaves||[]).map(e=>({id:e.id,capacity:e.capacity,timing_profile:e.timing_profile,performance:e.performance,performance_unit:e.performance_unit})),operations:persisted.technical_processes?.[0]?.operations?.map(o=>({id:o.id,name:o.name,duration_min:o.duration_min}))}));
+ assert.equal(persisted.setup_rules?.[0]?.id,"QA_COLOR_SETUP","known changeover schema persisted");
+ assert.equal(new Set(persisted.orders.map(o=>o.parameters?.color)).size,3,"distinct changeover states persisted");
+ console.log("QA_SETUP_INPUT_CONFIRMED",JSON.stringify({ruleCount:persisted.setup_rules.length,stateCount:new Set(persisted.orders.map(o=>o.parameters?.color)).size}));
  const opt=page.locator("#opt");await opt.waitFor({state:"visible"});
  const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:30000});
  await opt.click();assert.ok((await posted).status()<400,"optimizer request accepted");
@@ -80,6 +83,7 @@ async function verifyMultibatch() {
  const shared=(a,b)=>["equipment_ids","employee_ids"].some(k=>(a[k]||[]).some(id=>(b[k]||[]).includes(id)));
  const reservations=[...rows,...(final.setup_operations||[])];
  const setups=reservations.filter(r=>r.is_setup===true||r.phase==="setup"||r.type==="setup");
+ console.log("QA_SETUP_OUTPUT",JSON.stringify({setupRows:setups.length,reported:final.setup_operation_count??null,detached:final.setup_operations?.length??0,production:rows.filter(r=>!r.is_setup).length}));
  assert.ok(setups.length>0,"Fixture must produce real changeovers");
  const windows=[];
  for(let dayIndex=0;dayIndex<=Math.ceil(final.duration_minutes/1440)+1;dayIndex++){
