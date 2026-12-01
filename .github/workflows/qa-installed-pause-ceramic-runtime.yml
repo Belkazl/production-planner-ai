@@ -1,4 +1,4 @@
-name: Diagnose installed pause runtime on synthetic ceramic line
+name: Cold-start ceramic regression with all production constraints
 on:
   push:
     branches: [qa/operation-level-split-20261128]
@@ -10,7 +10,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -87,52 +87,48 @@ jobs:
               sys.path.insert(0,str(root/'sources/current/ga'))
               from ga_workers import compile_legacy_ga, full_runtime_adapter as adapter, constraints
               compile_legacy_ga.build()
-              verify=constraints._verify
-              def observed_verify(*args,**kwargs):
-                  try:
-                      return verify(*args,**kwargs)
-                  except Exception as exc:
-                      mark('independent:'+safe(exc))
-                      raise
-              constraints._verify=observed_verify
-              adapter._verify=observed_verify
-              install=adapter.install_packaging_early_fit
-              def observed_install(ga,model,pins):
-                  result=install(ga,model,pins)
-                  validate=ga.get('_pp_validate_generic')
-                  if callable(validate):
-                      def observed_validate(*args,**kwargs):
-                          result=validate(*args,**kwargs)
-                          if isinstance(result,(list,tuple)):
-                              for err in result:mark('native:'+safe(err))
-                          return result
-                      ga['_pp_validate_generic']=observed_validate
-                  return result
-              adapter.install_packaging_early_fit=observed_install
               model=json.loads(Path('fixture.json').read_text())
               assert len(model['orders'])==12 and sum(float(o['quantity']) for o in model['orders'])==28800
-              for label,count,setups in [('two-setup',2,True),('full-setup',12,True),('full-no-setup',12,False)]:
-                  marks.clear()
+              mode=sys.argv[1]
+              cases={'cold-2':[(2,False)],'cold-12':[(12,False)],'cold-12-async':[(12,True)],'cold-30':[(30,False)],'warm-2-12':[(2,False),(12,False)]}[mode]
+              passed=True
+              for count,async_start in cases:
                   fixture=copy.deepcopy(model)
-                  fixture['orders']=fixture['orders'][:count]
-                  if not setups:fixture['setup_rules']=[]
+                  orders=fixture['orders']
+                  if count>len(orders):
+                      for i in range(len(orders),count):
+                          order=copy.deepcopy(orders[i%12])
+                          order['id']='QA-'+str(i+1)
+                          order['parameters']['color']=str(i%4)
+                          orders.append(order)
+                  fixture['orders']=orders[:count]
+                  opts={'generations':2,'population':4,'seed':1729,'objective':'duration'}
+                  if async_start:opts['__pp_async_start']=True
                   try:
-                      result=adapter.run({'model':fixture,'options':{'generations':2,'population':4,'seed':1729,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
-                      print(json.dumps({'scenario':label,'valid':result.get('valid'),'operations':len(result.get('operations',[])),'marks':marks}),flush=True)
+                      result=adapter.run({'model':fixture,'options':opts},lambda event:json.dumps(event,allow_nan=False))
+                      rows=[r for r in result.get('operations',[]) if not r.get('is_setup') and r.get('phase')!='setup' and r.get('type')!='setup']
+                      pauses=[r for r in rows if isinstance(r.get('work_intervals'),list) and len(r['work_intervals'])>1]
+                      unique={(str(r.get('order')),str(r.get('batch_id')),str(r.get('operation_id'))) for r in rows}
+                      ok=result.get('valid') is True and len(rows)==count*84 and len(unique)==len(rows)
+                      print(json.dumps({'scenario':mode,'orders':count,'valid':result.get('valid'),'operations':len(rows),'unique_operations':len(unique),'paused_operations':len(pauses),'pass':ok}),flush=True)
+                      passed=passed and ok
                   except Exception as exc:
-                      print(json.dumps({'scenario':label,'failure':failure(exc),'marks':marks}),flush=True)
+                      passed=False
+                      print(json.dumps({'scenario':mode,'orders':count,'failure':failure(exc),'pass':False}),flush=True)
+              if not passed:sys.exit(1)
           try:
               run()
           except Exception as exc:
               print(json.dumps({'probe_failure':failure(exc),'marks':marks}),flush=True)
               sys.exit(1)
           PY
-          for variant in installed baseline; do
+          overall=0
+          for variant in cold-2 cold-12 cold-12-async warm-2-12 cold-30; do
             echo "CERAMIC_RUNTIME_VARIANT=$variant"
             args=(-b "$stage/tmp:/tmp")
-            if test "$variant" = baseline; then args+=(-b "$baseline:$worker"); fi
             rc=0
-            timeout 230 "$stage/usr/bin/proot" "${args[@]}" python3 -B probe.py > "$variant-private.log" 2>&1 || rc=$?
+            timeout 240 "$stage/usr/bin/proot" "${args[@]}" python3 -B probe.py "$variant" > "$variant-private.log" 2>&1 || rc=$?
+            if test "$rc" != 0; then overall=1; fi
             python3 - "$variant-private.log" <<'PY'
           import json,sys
           for line in open(sys.argv[1]):
@@ -144,4 +140,5 @@ jobs:
             echo "CERAMIC_RUNTIME_EXIT=$rc"
             find tmp -mindepth 1 -maxdepth 1 ! -name private-ceramic-qa -exec rm -rf -- {} +
           done
+          exit "$overall"
           REMOTE
