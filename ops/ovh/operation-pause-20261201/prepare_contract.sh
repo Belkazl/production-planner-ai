@@ -44,6 +44,12 @@ def verify():
     assert isinstance(adapter._packing_helper,dict), 'expected installed release helper'
     from copy import deepcopy
     helper=runpy.run_path('pauses.py')
+    import inspect
+    # Same exact source transformation is applied in the release build.
+    checkpoint=inspect.getsource(adapter._pp_shift_safe_checkpoint)
+    adapter._packing_helper['retime_paused_checkpoint_row']=helper['retime_paused_checkpoint_row']
+    exec(compile(helper['patch_shift_checkpoint_source'](checkpoint),'<pause-aware-checkpoint>','exec'),adapter.__dict__)
+    steps.append('pause_aware_checkpoint_installed')
     original=adapter.install_packaging_early_fit
     def install(ga,model,pins):
         original(ga,model,pins)
@@ -52,16 +58,6 @@ def verify():
         if ok:Path('prepared.json').write_text(json.dumps(contract))
         steps.append('installed' if ok else 'contract_mismatch')
         assert ok
-        # The prior fixture identified the exact legacy checkpoint routine.
-        # Inspect only the single scheduler function responsible for moving
-        # operation times, not application configuration or other source files.
-        import inspect,re
-        fn=adapter._pp_shift_safe_checkpoint
-        source=inspect.getsource(fn)
-        if not any(x.startswith('CHECKPOINT_CONTRACT_') for x in steps):
-            assert len(source)<18000
-            assert not re.search(r'(password|secret|token|api.key|database_url|authorization|cookie|private.key|email)',source,re.I)
-            steps.append('CHECKPOINT_CONTRACT_'+json.dumps(source))
         validate=ga['_pp_validate_generic']
         def validate_fixture(model,res):
             value=validate(model,res)

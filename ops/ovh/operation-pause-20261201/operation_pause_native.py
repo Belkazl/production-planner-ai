@@ -501,6 +501,116 @@ def allocate_operation_with_pauses(native,ctx,order,op,earliest,history=None):
         return whole()
 
 
+def retime_paused_checkpoint_row(row,ctx,earliest):
+    """Retiming preserves a single operation and recomputes calendar closures.
+
+    The caller has already enforced machine/resource order and batch
+    precedence. No production or setup row is added, removed, or reordered.
+    A pause never creates an extra material transaction.
+    """
+    if not isinstance(row.get("work_intervals"),list):
+        return None
+    start,end,work=map(_n,(row["start_min"],row["end_min"],row["work_duration_min"]))
+    if not _clock_close(row["work_intervals"][0]["start_min"],start) or not _clock_close(row["work_intervals"][-1]["end_min"],end):
+        return None
+    if not _clock_close(sum(_n(x["end_min"])-_n(x["start_min"]) for x in row["work_intervals"]),work):
+        return None
+    eids=row.get("employee_ids") or []
+    qids=row.get("equipment_ids") or []
+    if not eids or not qids or work<=EPS:
+        return None
+    # The checkpoint's own preceding-reservation boundary is authoritative.
+    # Do not use the pre-retiming ledger, which contains these same rows.
+    view=dict(ctx,emp_busy={},eq_busy={})
+    at=max(_n(earliest),start)
+    limit=_calendar_end(view,eids,qids)
+    windows=_available_windows(view,eids,qids,at,limit)
+    spans=[]
+    remaining=work
+    for a,b in windows:
+        take=min(remaining,b-a)
+        if take>EPS:
+            spans.append((a,a+take))
+            remaining-=take
+        if remaining<=EPS:
+            break
+    if remaining>EPS or not spans:
+        return None
+    a,b=spans[0][0],spans[-1][1]
+    if a>end+120*1440:
+        return None
+    moved=not _clock_close(a,start) or not _clock_close(b,end)
+    # This operation has a working-time envelope, not independent load/setup
+    # stages. Do not invent subphase timestamps if those stages are present.
+    if moved and any(row.get(k) is not None for k in ("setup_start_min","setup_end_min","load_start_min","load_end_min")):
+        return None
+    if moved:
+        for key,old,new in (("process_start_min",start,a),("process_end_min",end,b),("finish_min",end,b)):
+            if row.get(key) is not None:
+                if not _clock_close(row[key],old):
+                    return None
+                row[key]=new
+    row.update(start_min=a,end_min=b,duration_min=b-a)
+    if len(spans)>1:
+        row.update(work_intervals=[{"start_min":x,"end_min":y} for x,y in spans],
+                   work_duration_min=work,pause_duration_min=b-a-work,calendar_duration_min=b-a)
+    else:
+        for key in ("work_intervals","work_duration_min","pause_duration_min","calendar_duration_min"):
+            row.pop(key,None)
+    return moved
+
+
+def patch_shift_checkpoint_source(source):
+    """Narrow change to the known shift-retiming path, not its safety checks."""
+    before="""            if staff:
+                intervals=windows.get(staff[0])
+                if not isinstance(intervals,list):
+                    return None
+                found=False
+                for lo,hi in intervals:
+                    candidate=max(at,float(lo))
+                    if (candidate+duration<=float(hi)+1e-7 and
+                        all(ga['_pp_in_window'](windows,emp,candidate,duration)
+                            for emp in staff)):
+                        at=candidate
+                        found=True
+                        break
+                if not found:
+                    return None
+            if not math.isfinite(at) or at>end+120*1440:
+                return None
+            delta=at-start
+            if delta>1e-7:
+                for key in ('start_min','end_min','finish_min','process_start_min',
+                            'process_end_min','setup_start_min','setup_end_min',
+                            'load_start_min','load_end_min'):
+                    if row.get(key) is not None:
+                        row[key]=round(float(row[key])+delta,6)
+                changed+=1
+"""
+    after="""            if row.get('work_intervals') is not None:
+                moved=_packing_helper['retime_paused_checkpoint_row'](row,retimed['ctx'],at)
+                if moved is None:
+                    return None
+                if moved:
+                    changed+=1
+            else:
+"""+''.join('    '+line if line.strip() else line for line in before.splitlines(keepends=True))
+    if source.count(before)!=1:
+        raise RuntimeError("verified shift checkpoint changed")
+    source=source.replace(before,after,1)
+    # Actual work, not the lunch/overnight pause, contributes to busy minutes.
+    before_idle="""        occupied_total=sum(float(r['end_min'])-float(r['start_min'])
+                           for r in timeline for _ in r.get('equipment_ids') or [])
+"""
+    after_idle="""        occupied_total=sum(float(r.get('work_duration_min',float(r['end_min'])-float(r['start_min'])))
+                           for r in timeline for _ in r.get('equipment_ids') or [])
+"""
+    if source.count(before_idle)!=1:
+        raise RuntimeError("verified checkpoint utilization changed")
+    return source.replace(before_idle,after_idle,1)
+
+
 def _validate_work_intervals(rows,model,ctx):
     errors=[]
     equipment=_machine_map(ctx) if isinstance(ctx,dict) and ctx.get("equipment") else {str(e["id"]):e for e in model.get("equipment",model.get("autoclaves",[]))}

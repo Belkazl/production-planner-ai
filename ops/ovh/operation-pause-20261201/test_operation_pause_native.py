@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from copy import deepcopy
-from operation_pause_native import allocate_operation_with_pauses,install_native_operation_pauses,_validate_work_intervals
+from operation_pause_native import allocate_operation_with_pauses,install_native_operation_pauses,_validate_work_intervals,retime_paused_checkpoint_row
 
 NATIVE = '''
 def _pp_schedule_operation(ctx, order, op, earliest):
@@ -209,6 +209,40 @@ class PauseTests(unittest.TestCase):
         a=allocate_operation_with_pauses(self.ga["_pp_schedule_operation"],ctx,model["orders"][0],model["technical_processes"][0]["operations"][1],210+1/3,history)
         self.assertEqual(a[:2],(300,330))
         self.assertIsNone(a[-1])
+
+    def test_checkpoint_retains_correct_fractional_pause(self):
+        model=fixture()
+        res=self.solve(model)
+        row=deepcopy(res["operations"][-1])
+        before=deepcopy(row)
+        self.assertFalse(retime_paused_checkpoint_row(row,res["ctx"],row["start_min"]))
+        self.assertEqual(row,before)
+
+    def test_checkpoint_recomputes_pause_when_predecessor_moves(self):
+        model=fixture()
+        res=self.solve(model)
+        row=deepcopy(res["operations"][-1])
+        self.assertTrue(retime_paused_checkpoint_row(row,res["ctx"],220))
+        self.assertEqual((row["start_min"],row["end_min"],row["duration_min"]),(220,310,90))
+        self.assertEqual(row["work_duration_min"],30)
+        self.assertEqual(row["pause_duration_min"],60)
+        self.assertEqual(row["work_intervals"],[{"start_min":220,"end_min":240},{"start_min":300,"end_min":310}])
+        self.assertEqual(row["quantity"],200)
+
+    def test_checkpoint_later_contiguous_window_removes_pause_only(self):
+        model=fixture()
+        res=self.solve(model)
+        row=deepcopy(res["operations"][-1])
+        self.assertTrue(retime_paused_checkpoint_row(row,res["ctx"],300))
+        self.assertEqual((row["start_min"],row["end_min"],row["duration_min"]),(300,330,30))
+        self.assertNotIn("work_intervals",row)
+        self.assertEqual(row["quantity"],200)
+
+    def test_checkpoint_rejects_insufficient_horizon(self):
+        model=fixture()
+        res=self.solve(model)
+        row=deepcopy(res["operations"][-1])
+        self.assertIsNone(retime_paused_checkpoint_row(row,res["ctx"],520))
 
     def test_validator_rejects_bad_work_time(self):
         model=fixture()
