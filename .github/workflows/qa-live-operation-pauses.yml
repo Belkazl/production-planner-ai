@@ -2,7 +2,7 @@ name: Verify deployed operation pauses on the ceramic line
 on:
   push:
     branches: [qa/operation-level-split-20261128]
-    paths: [.github/workflows/qa-live-operation-pauses.yml]
+    paths: [.github/workflows/qa-live-operation-pauses.yml, ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs]
 permissions: {contents: read}
 concurrency:
   group: liftorbit-production-etalon-repair
