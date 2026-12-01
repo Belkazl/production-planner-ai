@@ -103,8 +103,10 @@ def verify():
         allocate=ga['_pp_allocate_operation_with_pauses']
         def trace_fixture(ctx,order,op,earliest,rows=None):
             value=allocate(ctx,order,op,earliest,rows)
-            if len(steps)<80 and op.get('id') in ('PACK_OP','OP_PACK','OP_SORT','OP_FINISH'):
-                steps.append('PAUSE_ALLOC_'+str((op.get('id'),round(float(earliest),6),round(float(value[0]),6),round(float(value[1]),6),bool(value[-1]))).replace(' ',''))
+            if op.get('id')=='OP_PACK' and abs(earliest-(210+1/3))<1e-4:
+                sample=('FRACTIONAL_PACK_RESULT', round(value[0],6), round(value[1],6), bool(value[-1]))
+                if str(sample) not in steps:
+                    steps.append(str(sample))
             return value
         ga['_pp_allocate_operation_with_pauses']=trace_fixture
     adapter.install_packaging_early_fit=install
