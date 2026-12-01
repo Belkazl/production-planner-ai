@@ -59,7 +59,10 @@ def verify():
     strict_verify=constraints._verify
     def verify_synthetic(model,sim,pins,ga):
         try:
-            return strict_verify(model,sim,pins,ga)
+            result=strict_verify(model,sim,pins,ga)
+            if any(row.get('work_intervals') for row in sim.get('operations',[])) and 'INDEPENDENT_PAUSE_VALID' not in steps:
+                steps.append('INDEPENDENT_PAUSE_VALID')
+            return result
         except constraints.PinConstraintError as exc:
             code=str(exc)
             if code in ('schedule_staff_shift_invalid','schedule_resource_overlap','schedule_legacy_validation_failed','schedule_material_shortage','schedule_unknown_resource','schedule_bad_interval','schedule_no_operations','pin_moved','pin_resource_changed','pin_not_marked'):
@@ -69,6 +72,7 @@ def verify():
                 marker='INDEPENDENT_REJECTION_other'
                 if marker not in steps:steps.append(marker)
             raise
+    constraints._verify=verify_synthetic
     adapter._verify=verify_synthetic
     steps.append('pause_aware_independent_shift_verifier_installed')
     original=adapter.install_packaging_early_fit
@@ -195,7 +199,7 @@ except Exception as error:
         seen.add(id(cause))
         label=type(cause).__name__
         code=str(cause)
-        if re.fullmatch(r"(?:ga_|schedule_|pin_|invalid_operation_)[a-z0-9_]{1,90}",code):
+        if re.fullmatch(r"(?:joint_|ga_|schedule_|pin_|invalid_operation_)[a-z0-9_]{1,90}",code):
             label+=':'+code
         steps.append('ROOT_CAUSE_'+label)
         cause=cause.__cause__
