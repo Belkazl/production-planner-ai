@@ -1,0 +1,77 @@
+name: Verify installed operation pauses through actual ceramic planner UI
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-ceramic-pause-browser-20261201.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Run existing 12-order ceramic fixture via real planning button
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs')
+          s=p.read_text()
+          a=s.index(' const started=await request("/api/plan"')
+          b=s.index(' let final;',a)
+          s=s[:a]+''' await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+           await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===12,id,{timeout:45000});
+           await page.locator("#ppLanguageSelect").selectOption("en");
+           if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+           await page.locator(".side .item").filter({hasText:/^(Plan|План)$/}).click();
+           const dateField=page.locator("#ppPlanningStartDate"),timeField=page.locator("#ppPlanningStartTime");
+           if(await dateField.isVisible()){
+             await dateField.fill(day);await timeField.fill(startTime);
+             await page.locator("#ppPlanningStartApply").click();
+             await page.waitForFunction(()=>document.querySelector(".pp-planning-start-status")?.textContent.includes("Saved")&&!window.__ppPlanningStartSaving,null,{timeout:45000});
+           }
+           await page.route("**/api/plan",async route=>{
+             if(route.request().method()!=="POST")return route.continue();
+             const options=route.request().postDataJSON();
+             console.log("QA_UI_OPTIMIZER_OPTIONS",JSON.stringify({keys:Object.keys(options),objective:options.objective,asyncStart:options.__pp_async_start===true}));
+             return route.continue({postData:JSON.stringify({...options,generations:2,population:4,seed:1729})});
+           });
+           const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:45000});
+           await page.locator("#opt").click();
+           const started=await posted;
+           assert.ok(started.status()<400,"actual Optimize button accepted");
+           console.log("QA_UI_PLAN_START",started.status());
+          '''+s[b:]
+          needle='     throw Error("native optimizer failed: "+phase);'
+          assert s.count(needle)==1
+          s=s.replace(needle,'''     const d=p.data?.diagnostic||{};
+               console.log("QA_UI_FAILURE_FLAGS",JSON.stringify({phase,keys:Object.keys(p.data||{}),diagnosticKeys:Object.keys(d),terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,modelMatches:d.modelVersionMatches,hasResult:!!p.data?.result,hasPreview:!!p.data?.best_preview}));
+          '''+needle)
+          needle=' assert.ok(final,"valid native optimization completed");'
+          assert s.count(needle)==1
+          s=s.replace(needle,needle+'''
+           await page.waitForFunction(id=>{
+             const project=JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id);
+             return project?.lastPlan?.valid===true&&project.lastPlan.operations?.length>=1008;
+           },id,{timeout:90000});
+           console.log("QA_UI_VALID_PLAN_PERSISTED",JSON.stringify({valid:final.valid,operationCount:final.operations?.length,paused:final.operations?.filter(r=>r.work_intervals?.length>1).length}));
+           const actualRows=final.operations.filter(r=>!r.is_setup&&r.phase!=="setup"&&r.type!=="setup");
+           assert.equal(actualRows.length,1008,"exact logical production operation count");
+           const pauseRows=actualRows.filter(r=>r.work_intervals);
+           for(const r of pauseRows){
+             assert.ok(!("segment_index" in r)&&!("segment_count" in r),"one original logical operation");
+             assert.ok(Math.abs(r.duration_min-r.work_duration_min-r.pause_duration_min)<3e-6);
+             assert.ok(Math.abs(r.work_intervals.reduce((sum,w)=>sum+w.end_min-w.start_min,0)-r.work_duration_min)<3e-6);
+           }
+           console.log("QA_UI_PAUSE_INTEGRITY_PASS",pauseRows.length);
+          ''')
+          p.write_text(s)
+          PY
+          node --check ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
+          node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
