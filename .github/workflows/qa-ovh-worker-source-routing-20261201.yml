@@ -1,0 +1,99 @@
+name: Identify actual OVH GA build source and worker contract
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-ovh-worker-source-routing-20261201.yml]
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read only deployment topology and exact runtime source metadata
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,re,hashlib,subprocess
+          root=Path.home()/'liftorbit-migration'
+          def emit(**kw): print(json.dumps(kw,ensure_ascii=True),flush=True)
+          def safe_path(value):
+              s=str(value)
+              return s if re.fullmatch(r'[a-zA-Z0-9_./~ -]{1,250}',s) else '[nonliteral]'
+          def digest(p):
+              if p.is_file():return hashlib.sha256(p.read_bytes()).hexdigest()
+          for rel in ('production/current','sources/current','sources/ovh-app/current','sources/current/ga'):
+              p=root/rel
+              emit(path=rel,resolved=safe_path(p.resolve()),exists=p.exists())
+          cfg=root/'production/current/ga-worker.json'
+          data=json.loads(cfg.read_text())
+          allowed=('PP_PY_GA_ADAPTER','PP_PY_GA_MAX_PROCS','PP_PY_GA_TIMEOUT_S','PORT')
+          emit(worker_options={k:str(data[k]) for k in allowed if k in data and re.fullmatch(r'[a-zA-Z0-9_.:]+',str(data[k]))})
+          for rel in ('sources/current/ga','sources/ovh-app/current/ga_python_workers'):
+              d=root/rel
+              for name in ('full_runtime_adapter.py','manager.py','server.py','compile_legacy_ga.py','joint_minibatch.py','constraints.py'):
+                  p=d/'ga_workers'/name
+                  if not p.is_file():continue
+                  s=p.read_text(errors='replace')
+                  emit(source=rel+'/'+name,sha256=digest(p),pause_hook='install_native_operation_pauses' in s,strict_shift='schedule_staff_shift_invalid' in s)
+              for name in ('Dockerfile','Dockerfile.ga','Dockerfile.worker'):
+                  p=d/name
+                  if p.is_file():
+                      instructions=[]
+                      for line in p.read_text(errors='replace').splitlines():
+                          if re.match(r'^\s*(COPY|WORKDIR|FROM)\s',line) and not re.search(r'(?i)secret|token|password|credential|https?://',line):
+                              if len(line)<220:instructions.append(line.strip())
+                      emit(dockerfile=str(p.relative_to(root)),instructions=instructions)
+          for d in (root/'production/current',root/'production',root/'sources/current',root/'sources/current/ga'):
+              if not d.is_dir():continue
+              for p in d.iterdir():
+                  if not p.is_file() or not re.search(r'(?i)(compose.*\.ya?ml|docker-compose.*\.ya?ml|^Dockerfile(?:\..*)?)$',p.name):continue
+                  if p.stat().st_size>1000000:continue
+                  emit(manifest=str(p.relative_to(root)))
+                  # Only service name, build context, Dockerfile and relative source paths.
+                  # Never emit env blocks, credentials, command arguments or full manifest.
+                  text=p.read_text(errors='replace')
+                  try:
+                      import yaml
+                      doc=yaml.safe_load(text)
+                  except Exception:
+                      doc=None
+                  if isinstance(doc,dict):
+                      for service,entry in (doc.get('services') or {}).items():
+                          if service not in ('ga-worker','app'):continue
+                          if not isinstance(entry,dict):continue
+                          build=entry.get('build') or {}
+                          if isinstance(build,str):build={'context':build}
+                          if not isinstance(build,dict):continue
+                          emit(service=service,build={k:safe_path(build[k]) for k in ('context','dockerfile') if k in build})
+                  else:
+                      for line in text.splitlines():
+                          match=re.fullmatch(r'\s*(context|dockerfile):\s*([a-zA-Z0-9_./~ -]+)\s*',line)
+                          if match:emit(manifest_field=match.group(1),value=safe_path(match.group(2).strip()))
+          ops=Path('/usr/local/sbin/liftorbit-ops')
+          emit(ops_readable=ops.is_file() and bool(digest(ops)) if ops.is_file() and __import__('os').access(ops,__import__('os').R_OK) else False)
+          if ops.is_file() and __import__('os').access(ops,__import__('os').R_OK):
+              s=ops.read_text(errors='replace')
+              emit(update_contract={marker:marker in s for marker in ('sources/current/ga','ga_python_workers','sources/ovh-app','docker compose','ga-worker','production/current','--build','--force-recreate')})
+          PY
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1 && echo OVH_SMOKE_PASS
+          REMOTE
