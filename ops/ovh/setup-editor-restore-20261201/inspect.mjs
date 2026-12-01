@@ -77,6 +77,20 @@ try{
   return result.slice(0,12);
  });
  console.log("SETUP_QA_EDITOR_BINDINGS",JSON.stringify(meta));
+ console.log("SETUP_QA_SAVE_CONTRACT",JSON.stringify(await page.evaluate(()=>{
+ const out=[];
+ for(const script of document.scripts){
+  const t=script.textContent||"";
+  if(!/data-pp-save|data-save|\/api\/project\/model\/import/.test(t))continue;
+  const snippets=[];
+  for(const token of ["data-pp-save","[data-save]","/api/project/model/import","async function save","async function apply","function renderEquipment"]){
+   let at=-1;
+   for(let i=0;i<4;i++){at=t.indexOf(token,at+1);if(at<0)break;snippets.push({token,part:t.slice(Math.max(0,at-320),at+1000)});}
+  }
+  if(snippets.length)out.push({script:script.id||"inline",snippets});
+ }
+ return out.slice(0,12);
+ })));
  console.log("SETUP_QA_ERRORS",JSON.stringify(errors.slice(0,3)));
  await page.close();
 }finally{await browser.close()}
