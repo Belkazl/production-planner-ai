@@ -1,0 +1,139 @@
+name: Unified operation calendar native integration
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-unified-calendar-20261201.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Verify native and unified calendar unit contracts
+        working-directory: ops/ovh/operation-pause-20261201
+        run: python3 -m unittest -v test_operation_pause_native test_checkpoint_pause_repair test_unified_calendar
+      - name: Export only the disposable normalized ceramic fixture
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs')
+          s=p.read_text()
+          anchor=' const started=await request("/api/plan"'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,' await import("node:fs/promises").then(fs=>fs.writeFile(process.env.RUNNER_TEMP+"/ceramic-fixture.json",JSON.stringify(persisted),{mode:0o600})); await page.close(); return;\n'+anchor)
+          p.write_text(s)
+          PY
+          node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
+      - name: Validate the candidate in an isolated runtime, without deployment
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST")
+          (cd "$d" && apt-get -o Acquire::Retries=3 download proot libtalloc2 >/dev/null && mkdir sysroot && for deb in *.deb; do dpkg-deb -x "$deb" sysroot; done)
+          stage="liftorbit-migration/ceramic-private-qa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          tar -C "$d/sysroot" -cf - usr | "${sshcmd[@]}" "umask 077; mkdir '$stage' && cd '$stage' && tar -xf -"
+          "${sshcmd[@]}" "umask 077; cat > '$stage/fixture.json'" < "$RUNNER_TEMP/ceramic-fixture.json"
+          for file in operation_pause_native.py unified_calendar.py stage_unified_calendar.py; do
+            "${sshcmd[@]}" "umask 077; cat > '$stage/$file'" < "ops/ovh/operation-pause-20261201/$file"
+          done
+          "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          cd "$HOME/$1"
+          stage=$PWD
+          trap 'cd "$HOME"; rm -rf -- "$stage"' EXIT
+          export LD_LIBRARY_PATH="$stage/usr/lib/x86_64-linux-gnu"
+          root="$HOME/liftorbit-migration"
+          worker="$root/sources/current/ga/ga_workers/full_runtime_adapter.py"
+          baseline="$root/patch-backups/native-pauses-46648753177-1/original.py"
+          test -s "$baseline"
+          mkdir -m700 tmp
+          touch tmp/private-ceramic-qa
+          "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" /usr/bin/test -f /tmp/private-ceramic-qa >/dev/null 2>&1 || { echo QA_REMAP_UNAVAILABLE; exit 1; }
+          python3 -B stage_unified_calendar.py "$worker" unified_calendar.py candidate.py
+          cat > probe.py <<'PY'
+          import os, sys, json, copy, re
+          from pathlib import Path
+          root=Path.home()/'liftorbit-migration'
+          def run():
+              cfg=json.loads((root/'production/current/ga-worker.json').read_text())
+              os.environ.update({k:v for k,v in cfg.items() if isinstance(v,str) and k.startswith('PP_') and (k.endswith(('_B64','_CODE','_SHA256','_V1','_V2','_INSTALL')) or k=='PP_START_CMD_GOOD' or k.startswith('PP_RUNTIME_SRC_'))})
+              sys.path.insert(0,str(root/'sources/current/ga'))
+              from ga_workers import compile_legacy_ga, full_runtime_adapter as adapter
+              assert callable(adapter._pause_tools.get('operation_envelopes')), 'candidate not loaded'
+              verified_staff_work_intervals=adapter._pause_tools['verified_staff_work_intervals']
+              compile_legacy_ga.build()
+              model=json.loads(Path('fixture.json').read_text())
+              assert len(model['orders'])==12 and sum(float(o['quantity']) for o in model['orders'])==28800
+              count=int(sys.argv[1])
+              orders=model['orders']
+              if count>len(orders):
+                  for i in range(len(orders),count):
+                      order=copy.deepcopy(orders[i%12])
+                      order['id']='QA-'+str(i+1)
+                      order['parameters']['color']=str(i%4)
+                      orders.append(order)
+              model['orders']=orders[:count]
+              try:
+                  plan=adapter.run({'model':model,'options':{'generations':2,'population':4,'seed':1729,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+              except Exception as exc:
+                  code=str(exc.__cause__ or exc)
+                  print(json.dumps({'scenario':count,'pass':False,'error_class':type(exc).__name__,'cause_code':code if re.fullmatch(r'[a-z][a-z0-9_]{2,100}',code) else 'unclassified'}),flush=True)
+                  return False
+              rows=[r for r in plan.get('operations',[]) if not r.get('is_setup') and r.get('phase')!='setup' and r.get('type')!='setup']
+              unique={(str(r.get('order')),str(r.get('batch_id')),str(r.get('operation_id'))) for r in rows}
+              paused=[r for r in rows if r.get('work_intervals')]
+              for r in paused:verified_staff_work_intervals(r)
+              ok=plan.get('valid') is True and len(rows)==count*84 and len(unique)==len(rows) and len(paused)>0
+              for row in rows:
+                  if any(k in row for k in ('segment_index','segment_count')):
+                      ok=False
+                  if row.get('batch_quantity')!=200:
+                      ok=False
+              for r in paused:
+                  if r['operation_id'] not in ('OP_SORT','OP_PACK'):
+                      ok=False
+              print(json.dumps({'scenario':count,'valid':plan.get('valid'),'operations':len(rows),'unique_operations':len(unique),'paused_operations':len(paused),'pass':ok}),flush=True)
+              return ok
+          if __name__=='__main__':
+              sys.exit(0 if run() else 1)
+          PY
+          overall=0
+          for variant in 2 12 30; do
+            echo "CERAMIC_RUNTIME_VARIANT=$variant"
+            args=(-b "$stage/tmp:/tmp" -b "$stage/candidate.py:$worker")
+            rc=0
+            timeout 300 "$stage/usr/bin/proot" "${args[@]}" python3 -B probe.py "$variant" > "$variant-private.log" 2>&1 || rc=$?
+            if test "$rc" != 0; then overall=1; fi
+            python3 - "$variant-private.log" <<'PY'
+          import json,sys
+          for line in open(sys.argv[1]):
+              try: value=json.loads(line)
+              except (ValueError,TypeError):continue
+              if isinstance(value,dict) and ('scenario' in value or 'probe_failure' in value):
+                  print(json.dumps(value))
+          PY
+            echo "CERAMIC_RUNTIME_EXIT=$rc"
+            find tmp -mindepth 1 -maxdepth 1 ! -name private-ceramic-qa -exec rm -rf -- {} +
+          done
+          exit "$overall"
+          REMOTE
