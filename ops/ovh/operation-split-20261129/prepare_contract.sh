@@ -137,6 +137,38 @@ def verify():
         assert not any(r.get('is_setup') for r in result['operations'])
         steps.append(key+'_pass')
 
+    # Exact reproduced customer timing, without using any customer data:
+    # predecessor ready 11:30:20; packing takes 30 minutes. Test rate and
+    # fixed-duration working-time profiles through the actual native allocator.
+    for key,fixed in [('fractional-rate',False),('fractional-fixed',True)]:
+        model=json.loads(Path('setup-exact.json').read_text())
+        model['technical_processes'][0]['operations'][0]['duration_min']=210+1/3
+        model['technical_processes'][0]['operations'][1].update(id='OP_PACK',name='QA packing',allow_interrupt=True,duration_min=30)
+        for field in ('equipment','autoclaves'):
+            for eq in model[field]:
+                if eq['id']=='OVEN':
+                    eq['timing_profile']['duration_min']=210+1/3
+                if eq['id']=='PACK' and fixed:
+                    eq['timing_profile']={'timing_mode':'fixed','duration_min':30}
+                    eq.pop('performance',None)
+                    eq.pop('performance_unit',None)
+        Path(key+'.json').write_text(json.dumps(model))
+        result=adapter.run({'model':model,'options':{'generations':3,'population':6,'seed':1,'objective':'duration'}},lambda event:json.dumps(event,allow_nan=False))
+        json.dumps(result,allow_nan=False)
+        Path(key+'-plan.json').write_text(json.dumps(result))
+        rows=result['operations']
+        packs=sorted([r for r in rows if r['operation_id']=='OP_PACK'],key=lambda r:r['start_min'])
+        steps.append(key+'_intervals_'+str([(r['start_min'],r['end_min']) for r in rows]).replace(' ',''))
+        assert result['valid'] and len(packs)==2
+        assert abs(rows[0]['end_min']-(210+1/3))<1e-5
+        assert abs(packs[0]['start_min']-rows[0]['end_min'])<1e-5
+        assert packs[0]['end_min']<=240+1e-6 and packs[1]['start_min']>=300-1e-6
+        assert packs[1]['end_min']<=301.000001
+        assert abs(sum(r['operation_quantity'] for r in packs)-200)<1e-5
+        assert abs(sum(r['duration_min'] for r in packs)-30)<1e-5
+        assert len({r['batch_id'] for r in packs})==1
+        steps.append(key+'_pass')
+
     # Use multiple real format changes, seven operations and a 30-minute
     # fixed-cycle packing operation, rather than a one-order rate-only test.
     model=json.loads(Path('setup-exact.json').read_text())
@@ -173,7 +205,7 @@ def verify():
 
     production=[r for r in rows if not is_setup(r)]
     packs=sorted([r for r in production if r['operation_id']=='OP_PACK'],key=lambda r:r['start_min'])
-    assert len(packs)==5
+    assert len({r['batch_id'] for r in packs})==5
     first=packs[0]
     chain=[r for r in production if r['order']==first['order'] and r['batch_id']==first['batch_id'] and r['sequence']<first['sequence']]
     ready=max(r['end_min'] for r in chain)

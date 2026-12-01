@@ -143,6 +143,67 @@ class NativeSegmentsTests(unittest.TestCase):
         result=self.solve(model)
         self.assertEqual([(r["start_min"],r["end_min"],r.get("operation_quantity")) for r in result["operations"][1:]],[(30,45,60),(945,980,140)])
 
+    def test_fractional_lunch_gap_rate_and_fixed_work(self):
+        for fixed in (False,True):
+            model=fixture(first=30+1/3,packing=15)
+            ctx=model["ctx"]
+            machine=ctx["equipment"][1]
+            machine["kind"]="packaging"
+            if fixed:
+                machine["timing_profile"]={"timing_mode":"fixed","duration_min":15}
+            before=deepcopy(machine)
+            op=model["technical_processes"][0]["operations"][1]
+            op.pop("allow_split")
+            result=self.solve(model)
+            rows=result["operations"][1:]
+            self.assertEqual(len(rows),2)
+            self.assertAlmostEqual(rows[0]["start_min"],30+1/3)
+            self.assertAlmostEqual(rows[0]["end_min"],45)
+            self.assertAlmostEqual(rows[1]["start_min"],105)
+            self.assertAlmostEqual(rows[1]["end_min"],105+1/3)
+            self.assertAlmostEqual(sum(r["operation_quantity"] for r in rows),200)
+            self.assertAlmostEqual(sum(r["duration_min"] for r in rows),15)
+            self.assertEqual(machine,before)
+            # Reset native namespace between independent candidates.
+            self.ga={}
+            exec(compile(NATIVE,str(self.path),"exec"),self.ga)
+
+    def test_fixed_profile_and_minimum_minute(self):
+        model=fixture(first=30+1/3,packing=15)
+        ctx=model["ctx"]
+        ctx["equipment"][1].update(kind="packaging",timing_profile={"timing_mode":"fixed","duration_min":15})
+        op=model["technical_processes"][0]["operations"][1]
+        op["allow_interrupt"]=True
+        def native(ctx,order,op,earliest):
+            profile=next(x for x in ctx["equipment"] if x["id"]==op["equipment"])["timing_profile"]
+            timed=dict(op)
+            timed["duration_min"]=max(1.0,profile["duration_min"])
+            return self.ga["_pp_schedule_operation"](ctx,order,timed,earliest)
+        parts=allocate_operation_segments(native,ctx,model["orders"][0],op,30+1/3)
+        self.assertEqual(len(parts),2)
+        self.assertAlmostEqual(parts[0][0],30+1/3)
+        self.assertAlmostEqual(parts[0][1],44+1/3)
+        self.assertAlmostEqual(parts[1][0],105)
+        self.assertAlmostEqual(parts[1][1],106)
+        self.assertAlmostEqual(sum(p[5] for p in parts),200)
+        self.assertEqual(ctx["equipment"][1]["timing_profile"]["duration_min"],15)
+
+    def test_fixed_firing_stays_whole_without_explicit_interrupt_permission(self):
+        model=fixture()
+        model["ctx"]["equipment"][1].update(kind="firing",timing_profile={"timing_mode":"fixed","duration_min":50})
+        model["technical_processes"][0]["operations"][1].update(id="OP_FIRE",name="Firing",allow_split=True)
+        result=self.solve(model)
+        self.assertEqual(len(result["operations"]),2)
+        self.assertEqual(result["operations"][1]["start_min"],105)
+
+    def test_fixed_packing_explicit_denial_remains_whole(self):
+        model=fixture()
+        model["ctx"]["equipment"][1].update(kind="packaging",timing_profile={"timing_mode":"fixed","duration_min":50})
+        model["technical_processes"][0]["operations"][1]["allow_interrupt"]=False
+        result=self.solve(model)
+        self.assertEqual(len(result["operations"]),2)
+        self.assertEqual(result["operations"][1]["start_min"],105)
+
     def test_exact_fit_is_not_split(self):
         model=fixture(first=15,packing=30)
         result=self.solve(model)

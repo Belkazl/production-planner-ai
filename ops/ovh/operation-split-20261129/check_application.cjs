@@ -129,11 +129,7 @@ require('node:module').registerHooks({load(url,context,next){
  const r=next(url,context);if(url!==bridgeURL)return r;
  traceInstalled=true;
  const original=typeof r.source==='string'?r.source:Buffer.from(r.source).toString('utf8');
- // This release changes only the worker. Replay the exact deployed web
- // validator unchanged; the segment-aware guard was installed previously.
- const assert=require('node:assert/strict');
- assert.ok(original.includes(ppValidOperationSegments.toString()),'deployed segment guard differs from the verified release');
- const candidate=original;
+ const candidate=patchSource(original);
  fs.writeFileSync('verified-bridge-original.mjs',original,{mode:0o600});
  fs.writeFileSync('verified-bridge-candidate.mjs',candidate,{mode:0o600});
  return {...r,source:process.env.QA_BRIDGE_TRACE==="1"?instrument(candidate):candidate};
@@ -143,7 +139,7 @@ async function main(){
  let complete=false;
  for(const symbol of names){
   const outcomes=[];
-  for(const t of ['1115','1615','sorting-1115','sorting-1615','finishing-1115','finishing-1615','multi-gap','setup-exact','setup-split']){
+  for(const t of ['1115','1615','sorting-1115','sorting-1615','finishing-1115','finishing-1615','multi-gap','setup-exact','setup-split','fractional-rate','fractional-fixed']){
    const model=JSON.parse(fs.readFileSync(t+'.json')),plan=JSON.parse(fs.readFileSync(t+'-plan.json'));
    const assert=require('node:assert/strict');
    const isSetup=r=>r.is_setup===true||r.phase==='setup';
@@ -193,7 +189,7 @@ async function main(){
    console.log('SYNTHETIC_BRIDGE_RESULT',JSON.stringify({ok,status:res.status,mismatch:data.error==='account_plan_mismatch',modelMatches:d.modelVersionMatches,terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,delegateChecks:seen,traceInstalled,failedChecks:[...failedChecks].slice(-48)}));
    outcomes.push(ok);
   }
-  if(outcomes.length===9&&outcomes.every(Boolean))complete=true;
+  if(outcomes.length===11&&outcomes.every(Boolean))complete=true;
  }
  if(!complete)process.exitCode=1;
 }
