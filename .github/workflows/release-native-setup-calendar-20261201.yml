@@ -1,0 +1,179 @@
+name: Release native setup calendar after full regression
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/release-native-setup-calendar-20261201.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - name: Require the native 2, 12, 30 order regression, continuation and exact lock acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check_gate(){
+            local id="$1" sha="$2" path="$3" response state result
+            for i in $(seq 1 150); do
+              response=$(gh api "repos/Belkazl/production-planner-ai/actions/runs/$id")
+              test "$(jq -r .head_sha <<< "$response")" = "$sha"
+              test "$(jq -r .path <<< "$response")" = "$path"
+              state=$(jq -r .status <<< "$response")
+              result=$(jq -r .conclusion <<< "$response")
+              echo "REGRESSION=$id STATUS=$state RESULT=$result"
+              if test "$state" = completed; then
+                test "$result" = success || return 1
+                return 0
+              fi
+              sleep 10
+            done
+            return 1
+          }
+          check_gate 46690588914 36b5ee8486cbaf7df61ba8bfae6a9126b2249c14 .github/workflows/qa-native-setup-calendar-20261201.yml
+          check_gate 46692368541 4abce935f88a06cf6985207c7bb96bbf3afed78d .github/workflows/qa-native-setup-continue-locks-20261201.yml
+          echo NATIVE_SETUP_REGRESSIONS_ACCEPTED
+  deploy:
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    concurrency:
+      group: liftorbit-production-etalon-repair
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4abce935f88a06cf6985207c7bb96bbf3afed78d
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare the browser regression before changing production
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs')
+          s=p.read_text()
+          a=s.index(' const started=await request("/api/plan"')
+          b=s.index(' let final;',a)
+          s=s[:a]+''' await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+           await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===12,id,{timeout:45000});
+           await page.locator("#ppLanguageSelect").selectOption("en");
+           if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+           await page.locator(".side .item").filter({hasText:/^(Plan|План)$/}).click();
+           const dateField=page.locator("#ppPlanningStartDate"),timeField=page.locator("#ppPlanningStartTime");
+           if(await dateField.isVisible()){
+             await dateField.fill(day);await timeField.fill(startTime);
+             await page.locator("#ppPlanningStartApply").click();
+             await page.waitForFunction(()=>document.querySelector(".pp-planning-start-status")?.textContent.includes("Saved")&&!window.__ppPlanningStartSaving,null,{timeout:45000});
+           }
+           await page.route("**/api/plan",async route=>{
+             if(route.request().method()!=="POST")return route.continue();
+             const options=route.request().postDataJSON();
+             console.log("QA_UI_OPTIMIZER_OPTIONS",JSON.stringify({keys:Object.keys(options),objective:options.objective,asyncStart:options.__pp_async_start===true}));
+             return route.continue({postData:JSON.stringify({...options,generations:2,population:4,seed:1729})});
+           });
+           const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:45000});
+           await page.locator("#opt").click();
+           const started=await posted;
+           assert.ok(started.status()<400,"actual Optimize button accepted");
+           console.log("QA_UI_PLAN_START",started.status());
+          '''+s[b:]
+          needle='     throw Error("native optimizer failed: "+phase);'
+          assert s.count(needle)==1
+          s=s.replace(needle,'''     const d=p.data?.diagnostic||{};
+               console.log("QA_UI_FAILURE_FLAGS",JSON.stringify({phase,keys:Object.keys(p.data||{}),diagnosticKeys:Object.keys(d),terminalValid:d.terminalValid,terminalOwned:d.terminalOwned,terminalPresent:d.terminalPresent,modelMatches:d.modelVersionMatches,hasResult:!!p.data?.result,hasPreview:!!p.data?.best_preview}));
+          '''+needle)
+          needle=' assert.ok(final,"valid native optimization completed");'
+          assert s.count(needle)==1
+          s=s.replace(needle,needle+'''
+           await page.waitForFunction(id=>{
+             const project=JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id);
+             return project?.lastPlan?.valid===true&&project.lastPlan.operations?.length>=1008;
+           },id,{timeout:90000});
+           console.log("QA_UI_VALID_PLAN_PERSISTED",JSON.stringify({valid:final.valid,operationCount:final.operations?.length,paused:final.operations?.filter(r=>r.work_intervals?.length>1).length}));
+           const actualRows=final.operations.filter(r=>!r.is_setup&&r.phase!=="setup"&&r.type!=="setup");
+           assert.equal(actualRows.length,1008,"exact logical production operation count");
+           const pauseRows=actualRows.filter(r=>r.work_intervals);
+           assert.ok(pauseRows.length>0,"multi-batch model must contain actual paused work");
+           for(const r of pauseRows){
+             assert.ok(!("segment_index" in r)&&!("segment_count" in r),"one original logical operation");
+             assert.ok(Math.abs(r.duration_min-r.work_duration_min-r.pause_duration_min)<3e-6);
+             assert.ok(Math.abs(r.work_intervals.reduce((sum,w)=>sum+w.end_min-w.start_min,0)-r.work_duration_min)<3e-6);
+           }
+           console.log("QA_UI_PAUSE_INTEGRITY_PASS",pauseRows.length);
+          ''')
+          needle=' console.log("CERAMIC_REAL_SETUP_EARLY_FIT_PASS");'
+          assert s.count(needle)==1
+          s=s.replace(needle,needle+'''
+           await import("node:fs/promises").then(fs=>fs.writeFile(process.env.RUNNER_TEMP+"/native-setup-live.json",JSON.stringify({model:persisted,plan:final}),{mode:0o600}));
+          ''')
+          p.write_text(s)
+          PY
+          node --check ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
+      - name: Stage exact candidate and release with rollback on failed live tests
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          remote(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" "$@"; }
+          stage="liftorbit-migration/patch-backups/native-setup-calendar-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          remote "umask 077; mkdir '$stage'"
+          remote "cat > '$stage/unified_calendar.py'" < ops/ovh/operation-pause-20261201/unified_calendar.py
+          for f in placement.py native_setup_calendar.py stage_native_setup_calendar.py; do
+            remote "cat > '$stage/$f'" < "ops/ovh/native-setup-calendar-20261201/$f"
+          done
+          remote bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          cd "$HOME/$1"
+          worker="$HOME/liftorbit-migration/sources/current/ga/ga_workers/full_runtime_adapter.py"
+          test "$(sha256sum "$worker" | cut -d' ' -f1)" = ba97f6bdf5e42060f26c3349022331a58d75224d6e67b7d00b632758243cfd9c
+          cp -p "$worker" original.py
+          python3 -B stage_native_setup_calendar.py original.py unified_calendar.py placement.py native_setup_calendar.py candidate.py
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
+          cat > apply-files.sh <<'APPLY'
+          set -euo pipefail
+          b=$PWD
+          worker="$HOME/liftorbit-migration/sources/current/ga/ga_workers/full_runtime_adapter.py"
+          writefile(){ local tmp; tmp=$(mktemp "$(dirname "$2")/.liftorbit-calendar-XXXXXX"); cp --preserve=mode "$2" "$tmp"; cat "$1" > "$tmp"; mv -f "$tmp" "$2"; }
+          if test "$1" = install; then
+            cmp "$worker" original.py
+            touch install-started
+            writefile candidate.py "$worker"
+          else
+            test -f install-started || exit 0
+            writefile original.py "$worker"
+          fi
+          sudo -n /usr/local/sbin/liftorbit-ops update >"$b/$1-update.log" 2>&1
+          for i in $(seq 1 48); do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+          APPLY
+          REMOTE
+          if remote "cd '$stage' && bash apply-files.sh install" &&
+             node ops/ovh/operation-pause-release-20261201/live.mjs &&
+             node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs &&
+             PYTHONPATH=ops/ovh/native-setup-calendar-20261201 python3 -c 'import json,os; from audit_ceramic import audit; d=json.load(open(os.environ["RUNNER_TEMP"]+"/native-setup-live.json")); r=audit(d["model"],d["plan"]); print("LIVE_NATIVE_SETUP_AUDIT",json.dumps(r)); assert r["ok"]'; then
+            echo NATIVE_SETUP_CALENDAR_RELEASE_ACCEPTED
+          else
+            remote "cd '$stage' && bash apply-files.sh rollback"
+            echo NATIVE_SETUP_CALENDAR_RELEASE_ROLLED_BACK
+            exit 1
+          fi
