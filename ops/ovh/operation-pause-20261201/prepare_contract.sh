@@ -102,6 +102,29 @@ def verify():
         ga['_pp_validate_generic']=validate_fixture
         allocate=ga['_pp_allocate_operation_with_pauses']
         def trace_fixture(ctx,order,op,earliest,rows=None):
+            fractional=(op.get('id')=='OP_PACK' and abs(earliest-(210+1/3))<1e-4)
+            if fractional and 'fractional_allocator_checked' not in steps:
+                # Replay a disposable copy using the exact same native allocator.
+                candidate=helper['allocate_operation_with_pauses']
+                native=ga['_pp_schedule_operation']
+                samples=[]
+                def observe(context,order,op,ready):
+                    try:
+                        result=native(context,order,op,ready)
+                    except RuntimeError:
+                        samples.append(('no_slot',round(ready,6)))
+                        raise
+                    samples.append(('slot',round(ready,6),round(result[0],6),round(result[1],6)))
+                    return result
+                result=candidate(observe,deepcopy(ctx),order,op,earliest,rows)
+                steps.append('fractional_allocator_checked')
+                steps.append(str(samples[:6]))
+                ids,machines=result[2:4]
+                free=helper['_available_windows'](ctx,ids,machines,earliest,result[1])
+                steps.append('fractional_window_count_'+str(len(free)))
+                if free:
+                    steps.append('fractional_first_window_'+str(tuple(round(v,6) for v in free[0])))
+                    steps.append('fractional_setup_permits_'+str(helper['_setup_window_safe'](ctx,op,order,ids,machines,earliest,300+1/3,rows,[])))
             value=allocate(ctx,order,op,earliest,rows)
             if op.get('id')=='OP_PACK' and abs(earliest-(210+1/3))<1e-4:
                 sample=('FRACTIONAL_PACK_RESULT', round(value[0],6), round(value[1],6), bool(value[-1]))
