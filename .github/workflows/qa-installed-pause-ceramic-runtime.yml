@@ -1,4 +1,4 @@
-name: Record first rejected scheduling constraint without changing validators
+name: Identify actual rejected work interval and candidate diagnostics
 on:
   push:
     branches: [qa/operation-level-split-20261128]
@@ -91,12 +91,46 @@ jobs:
               assert len(model['orders'])==12 and sum(float(o['quantity']) for o in model['orders'])==28800
               mode=sys.argv[1]
               events=collections.Counter()
+              bad_rows=[]
+              candidate_events=collections.Counter()
+              def inspect_rejection(frame):
+                  loc=frame.f_locals
+                  row=loc.get('r')
+                  if not isinstance(row,dict):return
+                  rid=loc.get('rid')
+                  sim=loc.get('sim') or {}
+                  ctx=sim.get('ctx') or {}
+                  windows=(ctx.get('emp_windows') or {}).get(rid,[])
+                  start=row.get('start_min')
+                  end=row.get('end_min')
+                  if not isinstance(start,(int,float)) or not isinstance(end,(int,float)):return
+                  nearby=[[a,b] for a,b in windows if b>=start-1440 and a<=end+1440][:12]
+                  detail={'operation':row.get('operation_id'),'start':start,'end':end,'duration':row.get('duration_min'),'staff':rid,'work':row.get('work_intervals'),'work_duration':row.get('work_duration_min'),'pause_duration':row.get('pause_duration_min'),'phase':row.get('phase'),'setup':row.get('is_setup'),'windows':nearby}
+                  if len(bad_rows)<8 and detail not in bad_rows:bad_rows.append(detail)
+              def summarize_candidate(name,value):
+                  if value is None:
+                      candidate_events[(name,'none')]+=1
+                  elif isinstance(value,dict):
+                      for k in ('error','reason','status','valid','feasible','ok'):
+                          v=value.get(k)
+                          if isinstance(v,bool) or (isinstance(v,str) and re.fullmatch(r'[a-zA-Z0-9_]{2,100}',v)):
+                              candidate_events[(name,k+':'+str(v))]+=1
+                      for k in ('errors','violations','reasons'):
+                          for v in value.get(k) or []:
+                              if isinstance(v,str) and re.fullmatch(r'[a-zA-Z0-9_ :.()/-]{2,120}',v):
+                                  candidate_events[(name,k+':'+v)]+=1
+                  elif isinstance(value,(tuple,list)):
+                      for v in value[:5]:
+                          if isinstance(v,str) and re.fullmatch(r'[a-zA-Z0-9_ :.()/-]{2,120}',v):
+                              candidate_events[(name,v)]+=1
+                          elif isinstance(v,dict):
+                              summarize_candidate(name,v)
               def record(frame,event,arg):
                   filename=frame.f_code.co_filename
                   name=frame.f_code.co_name
                   watched=filename.endswith(('/constraints.py','/joint_minibatch.py','/full_runtime_adapter.py')) or filename in ('<operation-pause-native>','<native-operation-segments>','<pause-aware-independent-shifts>')
                   if event=='call':
-                      if not watched or not re.search(r'(?i)valid|verif|calendar|require|checkpoint|candidate|repair|optimiz|evaluate|shift|score|accept|install_native',name):
+                      if not watched or (not filename.endswith('/joint_minibatch.py') and not re.search(r'(?i)valid|verif|calendar|require|checkpoint|candidate|repair|optimiz|evaluate|shift|score|accept|install_native',name)):
                           return None
                       frame.f_trace_lines=False
                       return record
@@ -105,8 +139,12 @@ jobs:
                       code=str(exc)
                       if re.fullmatch(r'[a-z][a-z0-9_]{3,100}',code):
                           events[(Path(filename).name,name,frame.f_lineno,typ.__name__,code)]+=1
+                          if name=='_verify' and code=='schedule_staff_shift_invalid':
+                              inspect_rejection(frame)
                   if event=='return' and isinstance(arg,bool):
                       events[(Path(filename).name,name,frame.f_lineno,'return',str(arg))]+=1
+                  if event=='return' and filename.endswith('/joint_minibatch.py') and re.search(r'(?i)valid|verif|calendar|candidate|repair|optimiz|evaluate|shift|score|accept|decode|simulate|feasib|check',name):
+                      summarize_candidate(name,arg)
                   return record
               cases={'cold-2':[(2,False)],'cold-12':[(12,False)],'cold-12-async':[(12,True)],'cold-30':[(30,False)],'warm-2-12':[(2,False),(12,False)]}[mode]
               passed=True
@@ -123,7 +161,7 @@ jobs:
                   opts={'generations':2,'population':4,'seed':1729,'objective':'duration'}
                   if async_start:opts['__pp_async_start']=True
                   try:
-                      events.clear()
+                      events.clear();bad_rows.clear();candidate_events.clear()
                       sys.settrace(record)
                       result=adapter.run({'model':fixture,'options':opts},lambda event:json.dumps(event,allow_nan=False))
                       rows=[r for r in result.get('operations',[]) if not r.get('is_setup') and r.get('phase')!='setup' and r.get('type')!='setup']
@@ -137,6 +175,7 @@ jobs:
                       print(json.dumps({'scenario':mode,'orders':count,'failure':failure(exc),'pass':False}),flush=True)
                   finally:
                       sys.settrace(None)
+                      print(json.dumps({'scenario':mode,'orders':count,'invalid_staff_intervals':bad_rows,'candidate_events':[{'function':k[0],'code':k[1],'count':v} for k,v in candidate_events.most_common(45)]}),flush=True)
                       print(json.dumps({'scenario':mode,'orders':count,'constraint_events':[{'file':k[0],'function':k[1],'line':k[2],'kind':k[3],'code':k[4],'count':v} for k,v in events.most_common(45)]}),flush=True)
               if not passed:sys.exit(1)
           try:
@@ -146,7 +185,7 @@ jobs:
               sys.exit(1)
           PY
           overall=0
-          for variant in cold-2 cold-12; do
+          for variant in cold-2; do
             echo "CERAMIC_RUNTIME_VARIANT=$variant"
             args=(-b "$stage/tmp:/tmp")
             rc=0
