@@ -110,7 +110,11 @@ jobs:
               cfg=json.loads((root/'production/current/ga-worker.json').read_text())
               # Use the exact operator-configured noncredential PP settings.
               import re
-              os.environ.update({k:v for k,v in cfg.items() if isinstance(v,str) and k.startswith('PP_') and not re.search(r'token|secret|password|credential|database|key$',k,re.I)})
+              full={k:v for k,v in cfg.items() if isinstance(v,str) and k.startswith('PP_') and not re.search(r'token|secret|password|credential|database|key$',k,re.I)}
+              minimal={k:v for k,v in cfg.items() if isinstance(v,str) and k.startswith('PP_') and (k.endswith(('_B64','_CODE','_SHA256','_V1','_V2','_INSTALL')) or k=='PP_START_CMD_GOOD' or k.startswith('PP_RUNTIME_SRC_'))}
+              mode=sys.argv[2]
+              os.environ.update(full if mode=='full' else minimal)
+              print(json.dumps({'qa_mode':mode,'extra_setting_names':sorted(set(full)-set(minimal))}),flush=True)
               from ga_workers import compile_legacy_ga,manager
               import qa_probe
               compile_legacy_ga.build()
@@ -119,7 +123,7 @@ jobs:
               options={'generations':2,'population':4,'seed':1729,'objective':'duration','__pp_async_start':True}
               payload={'model':model,'options':options}
               print(json.dumps({'python':sys.version.split()[0],'source':source,'manager_args':list(inspect.signature(manager.ProcessJobManager).parameters)}),flush=True)
-              for adapter in ('ga_workers.full_runtime_adapter:run','qa_probe:run'):
+              for adapter in ('qa_probe:run',):
                   m=manager.ProcessJobManager(capacity=1,timeout_s=int(cfg.get('PP_PY_GA_TIMEOUT_S','0')),adapter=adapter)
                   try:
                       submitted=m.submit('qa-ceramic-isolated',payload)
@@ -145,14 +149,17 @@ jobs:
           root="$HOME/liftorbit-migration"
           source="$root/sources/current/ga"
           if test -r /opt/liftorbit/sources/ga/ga_workers/full_runtime_adapter.py; then source=/opt/liftorbit/sources/ga; fi
-          rc=0
-          timeout 420 "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" python3 -B driver.py "$source" >worker-private.log 2>&1 || rc=$?
-          python3 - <<'PY'
-          import json
-          for line in open('worker-private.log'):
+          for mode in full minimal; do
+            rc=0
+            timeout 200 "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" python3 -B driver.py "$source" "$mode" >"$mode-private.log" 2>&1 || rc=$?
+            python3 - "$mode-private.log" <<'PY'
+          import json,sys
+          for line in open(sys.argv[1]):
               try:v=json.loads(line)
               except (ValueError,TypeError):continue
-              if isinstance(v,dict) and any(k in v for k in ('driver_failure','adapter','manager_args')):print(json.dumps(v))
+              if isinstance(v,dict) and any(k in v for k in ('driver_failure','adapter','manager_args','qa_mode')):print(json.dumps(v))
           PY
-          echo "CERAMIC_WORKER_PARITY_EXIT=$rc"
+            echo "CERAMIC_WORKER_PARITY_EXIT=$mode:$rc"
+            find tmp -mindepth 1 -maxdepth 1 ! -name private-ceramic-worker -exec rm -rf -- {} +
+          done
           REMOTE
