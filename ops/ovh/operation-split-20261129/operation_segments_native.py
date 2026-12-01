@@ -75,7 +75,8 @@ def _policy(op):
         return op["allow_split"] is True
     # Existing processes without a split flag keep a conservative migration
     # default for quantity-based packing and quality sorting only. All other
-    # operations may opt in explicitly; fixed cycles remain indivisible.
+    # operations may opt in explicitly; physical cycles remain indivisible
+    # unless their technology explicitly permits interruption.
     return str(op.get("id","")).upper() in {"OP_PACK","PACK_OP","OP_SORT","SORT_OP"} or str(op.get("name","")).strip().casefold() in {"packaging","packing","упаковка","qa packing","sorting","sorting and quality control","quality control","сортировка и контроль","сортировка","контроль качества","qa sorting"}
 
 
@@ -83,6 +84,66 @@ def _rate_machine(eq):
     p=eq.get("timing_profile") or {}
     mode=str(p.get("timing_mode",p.get("mode",""))).lower()
     return mode in {"rate","throughput","per_unit","unit_rate","units_per_hour","min_per_unit"}
+
+    
+def _fixed_work_machine(op,eq):
+    """Fixed *work duration* is not necessarily an indivisible machine cycle."""
+    p=eq.get("timing_profile") or {}
+    mode=str(p.get("timing_mode",p.get("mode",""))).lower()
+    if mode not in {"fixed","fixed_time","fixed_duration",""}:
+        return False
+    if op.get("allow_interrupt") is True:
+        return True
+    # The migration default applies only to actual sorting/packing stations,
+    # never to a kiln, dryer, or unrelated fixed-cycle machine.
+    return _policy(op) and str(eq.get("kind") or "").strip().casefold() in {"sorting","packaging"} and (
+        str(op.get("id","")).upper() in {"OP_PACK","PACK_OP","OP_SORT","SORT_OP"}
+        or str(op.get("name","")).strip().casefold() in {"packaging","packing","упаковка","qa packing","sorting","sorting and quality control","quality control","сортировка и контроль","сортировка","контроль качества","qa sorting"})
+
+
+def _part_equipment_view(ctx,op,qids,duration):
+    """Override fixed work duration in the disposable allocation view only.
+
+    The native allocator still chooses compatible equipment, employee windows,
+    resource availability and materials. The original model and its full
+    duration are never changed. Any alternative allocation or non-proportional
+    native timing is rejected by the caller.
+    """
+    targets={str(rid) for rid in qids if _fixed_work_machine(op,_machine_map(ctx)[str(rid)])}
+    if not targets:
+        return {}
+    def adjust(eq):
+        if not isinstance(eq,dict) or str(eq.get("id")) not in targets:
+            return eq
+        clone=dict(eq)
+        profile=dict(clone.get("timing_profile") or {})
+        if profile:
+            profile["duration_min"]=duration
+            for key in ("fixed_duration_min","fixed_min","cycle_min","cycle_duration_min"):
+                if key in profile:
+                    profile[key]=duration
+            clone["timing_profile"]=profile
+        if "duration_min" in clone:
+            clone["duration_min"]=duration
+        return clone
+    def adjusted(container):
+        if isinstance(container,list):
+            return [adjust(eq) for eq in container]
+        if isinstance(container,dict):
+            return {key:adjust(eq) for key,eq in container.items()}
+        return container
+    saved={}
+    for key in ("equipment","autoclaves"):
+        if key in ctx:
+            saved[key]=ctx[key]
+            ctx[key]=adjusted(ctx[key])
+    if isinstance(ctx.get("model"),dict):
+        saved["model"]=ctx["model"]
+        ctx["model"]=dict(ctx["model"])
+        for key in ("equipment","autoclaves"):
+            if key in ctx["model"]:
+                ctx["model"][key]=adjusted(ctx["model"][key])
+    return saved
 
 
 def _setup_parameter(order,key):
@@ -422,8 +483,12 @@ def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=Fals
             tmp=_copy_context(trial)
             try:
                 full=_close(amount,total)
-                alloc=native(tmp,order if full else _scaled_order(order,amount),
-                             op if full else _part_op(op,amount/total),begin)
+                saved={} if full else _part_equipment_view(tmp,op,qids,per_unit*amount)
+                try:
+                    alloc=native(tmp,order if full else _scaled_order(order,amount),
+                                 op if full else _part_op(op,amount/total),begin)
+                finally:
+                    tmp.update(saved)
                 a,b,staff,machines,_=alloc
                 if a<begin-EPS or b>end+EPS or b<=a or not _close(b-a,per_unit*amount):
                     return None
@@ -434,9 +499,11 @@ def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=Fals
                 return alloc,tmp
             except RuntimeError:
                 return None
-        # Fixed-cycle equipment stays indivisible, even if its operation flag
-        # is enabled. Ordinary early whole placement is still permitted.
-        can_interrupt=all(_rate_machine(equipment[str(rid)]) for rid in qids)
+        # Calculation mode describes duration, not whether the work can stop.
+        # Fixed work durations are scaled only for an interruptible operation;
+        # unapproved physical cycles are always left whole.
+        can_interrupt=all(_rate_machine(equipment[str(rid)]) or
+                          _fixed_work_machine(op,equipment[str(rid)]) for rid in qids)
         for a,b in windows:
             if b-a+EPS>=duration:
                 candidate=attempt(total,a,b)
@@ -445,25 +512,40 @@ def allocate_operation_segments(native,ctx,order,op,earliest,packaging_only=Fals
                     if (baseline is None or alloc[0]<baseline[0]-EPS) and _same_consumption(_consumption([alloc]),expected_materials):
                         _commit(ctx,tmp)
                         return [(*alloc,None)]
-                break
         if not can_interrupt:
             return fallback()
-        for a,b in windows:
-            if remaining<=EPS:
+        # First use exact fractional minutes. Some native timing profiles
+        # impose a one-minute minimum; if the residual seconds cannot be
+        # allocated, retry leaving a full minute for the last segment.
+        for minimum_minutes in (0.0,1.0):
+            if minimum_minutes>0 and duration<2*minimum_minutes:
                 break
-            q=min(remaining,(b-a)/per_unit)
+            trial=_copy_context(ctx)
+            remaining=total
+            parts=[]
+            minimum=minimum_minutes/per_unit
             if discrete:
-                q=float(math.floor(q+EPS))
-            if q<=EPS:
-                continue
-            accepted=attempt(q,a,b)
-            if accepted is None:
-                continue
-            alloc,trial=accepted
-            parts.append((*alloc,q))
-            remaining-=q
-            if len(parts)>64:
-                return fallback()
+                minimum=float(math.ceil(minimum-EPS))
+            for a,b in windows:
+                if remaining<=EPS:
+                    break
+                q=min(remaining,(b-a)/per_unit)
+                if discrete:
+                    q=float(math.floor(q+EPS))
+                if minimum>0 and EPS<remaining-q<minimum-EPS:
+                    q=remaining-minimum
+                if q<=EPS or q+EPS<minimum:
+                    continue
+                accepted=attempt(q,a,b)
+                if accepted is None:
+                    continue
+                alloc,trial=accepted
+                parts.append((*alloc,q))
+                remaining-=q
+                if len(parts)>64:
+                    return fallback()
+            if remaining<=EPS and len(parts)>=2 and _close(sum(p[5] for p in parts),total):
+                break
         if remaining>EPS or len(parts)<2 or not _close(sum(p[5] for p in parts),total):
             return fallback()
         if baseline is not None and (parts[0][0]>=baseline[0]-EPS or parts[-1][1]>baseline[1]+EPS):
