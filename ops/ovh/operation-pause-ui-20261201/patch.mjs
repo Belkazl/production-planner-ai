@@ -54,11 +54,17 @@ function transform(html,css,overlay,defaults,locale){
 export function patchPreview(html){return transform(html,css,overlay,defaultPause.toString(),localizePauseSettings.toString())}
 export function patchSource(source){
  assert(!source.includes("function ppOperationPauseUiPage("),"Pause UI already installed");
- const anchor="const assistantHtml=ppAssistantSdkPage(";
- assert.equal(source.split(anchor).length,2,"Existing SDK page chain");
+ // The later shell and sidebar releases wrap the same authenticated page
+ // expression. Accept only the reviewed chain entrypoints and a single match.
+ const known=["ppSidebarIconGapPage","ppHeaderSidebarSdkPage","ppAssistantSdkPage"];
+ const matches=known.map(name=>"const assistantHtml="+name+"(").filter(anchor=>source.includes(anchor));
+ assert.equal(matches.length,1,"Recognized authenticated SDK page chain");
+ const anchor=matches[0];
+ assert.equal(source.split(anchor).length,2,"Unique authenticated SDK page chain");
  const lines=source.split("\n"),i=lines.findIndex(l=>l.includes(anchor));
  assert(lines[i].trimEnd().endsWith(";"));
- lines[i]=lines[i].replace(anchor,"const assistantHtml=ppOperationPauseUiPage(ppAssistantSdkPage(").replace(/;\s*$/,");");
+ const wrap=anchor.replace("const assistantHtml=","const assistantHtml=ppOperationPauseUiPage(");
+ lines[i]=lines[i].replace(anchor,wrap).replace(/;\s*$/,");");
  return lines.join("\n")+"\nfunction ppOperationPauseUiPage(html){return ("+transform.toString()+")(html,"+[css,overlay,defaultPause.toString(),localizePauseSettings.toString()].map(JSON.stringify).join(",")+");}\n";
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
