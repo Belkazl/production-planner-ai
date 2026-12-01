@@ -1,0 +1,73 @@
+name: Operation pause setting and Gantt overlay release
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/release-operation-pause-ui-20261201.yml, 'ops/ovh/operation-pause-ui-20261201/**']
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Validate pause visualization and native editor transform
+        run: |
+          cd ops/ovh/operation-pause-ui-20261201
+          node --check patch.mjs
+          node --check pause_overlay.js
+          node --check browser_accept.mjs
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import vm from "node:vm";
+          import {readFileSync} from "node:fs";
+          import {patchPreview,patchSource} from "./patch.mjs";
+          const ctx=vm.createContext({});
+          vm.runInContext(readFileSync("pause_overlay.js","utf8"),ctx);
+          const row={start_min:230,end_min:320,work_duration_min:30,pause_duration_min:60,work_intervals:[{start_min:230,end_min:240},{start_min:300,end_min:320}]};
+          const gaps=ctx.ppOperationPauseIntervals(row);
+          assert.equal(gaps.length,1);assert.equal(gaps[0].start,240);assert.equal(gaps[0].end,300);
+          assert.ok(Math.abs(gaps[0].width-200/3)<1e-8);
+          assert.equal(ctx.ppOperationPauseIntervals({...row,pause_duration_min:59}).length,0);
+          assert.equal(ctx.ppOperationPauseIntervals({...row,phase:"setup"}).length,0);
+          const editor="function render(o){return '<div class=\"pp-op-body\"><div class=\"pp-op-title\">Resources</div></div>';}function collect(o){return {parallel_allowed:o.querySelector('[data-of=parallel_allowed]').checked,resource_requirements:[]}}";
+          const html='<html><head></head><body><script id="ppTechProcessJs">'+editor+'</script></body></html>';
+          const patched=patchPreview(html);
+          assert.equal(patchPreview(patched),patched);
+          const script=patched.match(/<script id="ppTechProcessJs">([\s\S]*?)<\/script>/)[1];
+          const scope=vm.createContext({});vm.runInContext(script,scope);
+          assert.match(scope.render({id:"OP_PACK"}),/data-of="allow_interrupt" checked/);
+          assert.doesNotMatch(scope.render({id:"OP_PACK",allow_interrupt:false}),/data-of="allow_interrupt" checked/);
+          assert.match(scope.render({id:"OTHER",allow_interrupt:true}),/data-of="allow_interrupt" checked/);
+          assert.equal(scope.collect({querySelector:s=>({checked:s.includes("allow_interrupt")})}).allow_interrupt,true);
+          const source='function renderPage(html){\nconst assistantHtml=ppAssistantSdkPage(html);\nreturn assistantHtml;\n}';
+          new vm.Script(patchSource(source));
+          console.log("OPERATION_PAUSE_UI_UNIT_PASS");
+          JS
+      - name: Test operation editor and real optimizer with preview UI
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --ignore-scripts --no-save playwright-core@1.58.2
+          node ops/ovh/operation-pause-ui-20261201/browser_accept.mjs
+  release:
+    needs: preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --prefix /tmp/liftorbit-operation-split-qa --ignore-scripts --no-save playwright-core@1.58.2
+      - name: Deploy reviewed UI and verify on production, rollback on failure
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/operation-pause-ui-20261201/release.sh
