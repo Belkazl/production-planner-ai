@@ -1,0 +1,20 @@
+name: Calendar origin regression - first operation
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-calendar-origin-20261201.yml, 'ops/ovh/calendar-origin-20261201/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Verify the first operation on the current live optimizer using disposable models
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --ignore-scripts --no-save playwright-core@1.58.2
+          node ops/ovh/calendar-origin-20261201/live.mjs
