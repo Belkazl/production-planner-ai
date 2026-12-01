@@ -1,0 +1,20 @@
+name: Check operation pause editor bindings
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-operation-pause-ui-contract-20261201.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Inspect synthetic production operation controls
+        run: |
+          npm install --prefix /tmp/liftorbit-equipment-sdk-toolbar-test --ignore-scripts --no-save playwright-core@1.58.2
+          node ops/ovh/operation-pause-ui-20261201/editor_contract.mjs
