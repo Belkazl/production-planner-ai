@@ -56,7 +56,20 @@ def verify():
     constraints._pp_verified_staff_work_intervals=helper['verified_staff_work_intervals']
     check=helper['patch_independent_shift_verification'](inspect.getsource(constraints._verify))
     exec(compile(check,'<pause-aware-independent-shifts>','exec'),constraints.__dict__)
-    adapter._verify=constraints._verify
+    strict_verify=constraints._verify
+    def verify_synthetic(model,sim,pins,ga):
+        try:
+            return strict_verify(model,sim,pins,ga)
+        except constraints.PinConstraintError as exc:
+            code=str(exc)
+            if code in ('schedule_staff_shift_invalid','schedule_resource_overlap','schedule_legacy_validation_failed','schedule_material_shortage','schedule_unknown_resource','schedule_bad_interval','schedule_no_operations','pin_moved','pin_resource_changed','pin_not_marked'):
+                marker='INDEPENDENT_REJECTION_'+code
+                if marker not in steps:steps.append(marker)
+            else:
+                marker='INDEPENDENT_REJECTION_other'
+                if marker not in steps:steps.append(marker)
+            raise
+    adapter._verify=verify_synthetic
     steps.append('pause_aware_independent_shift_verifier_installed')
     original=adapter.install_packaging_early_fit
     def install(ga,model,pins):
@@ -174,6 +187,19 @@ except Exception as error:
     if re.fullmatch(r"[a-zA-Z0-9_ :.(),;=\[\]/-]{1,400}",message):
         steps.append('ERROR_'+message.replace(' ','_'))
     steps.append('FRAMES_'+str([(Path(f.filename).name,f.lineno,f.name) for f in traceback.extract_tb(error.__traceback__)[-5:]]).replace(' ',''))
+    # Log only the exception class and whitelisted scheduler error codes
+    # for the synthetic test; never log source, traceback text or model data.
+    cause=error.__cause__
+    seen=set()
+    while cause is not None and id(cause) not in seen and len(seen)<5:
+        seen.add(id(cause))
+        label=type(cause).__name__
+        code=str(cause)
+        if re.fullmatch(r"(?:ga_|schedule_|pin_|invalid_operation_)[a-z0-9_]{1,90}",code):
+            label+=':'+code
+        steps.append('ROOT_CAUSE_'+label)
+        cause=cause.__cause__
+
     raise
 finally:
     Path('qa-status').write_text(' '.join(steps))
