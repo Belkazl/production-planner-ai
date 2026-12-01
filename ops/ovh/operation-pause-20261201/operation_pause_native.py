@@ -534,6 +534,35 @@ def verified_staff_work_intervals(row):
     return intervals
 
 
+def joint_calendar_check(original):
+    """Check staff calendars on work spans while preserving the original plan."""
+    def check(ga, model, plan):
+        if not isinstance(plan, dict):
+            return original(ga, model, plan)
+        projected = plan
+        for field in ("operations", "setup_operations"):
+            rows = plan.get(field) or []
+            if not any(isinstance(row, dict) and "work_intervals" in row for row in rows):
+                continue
+            if projected is plan:
+                projected = plan.copy()
+            calendar_rows = []
+            for row in rows:
+                if not isinstance(row, dict) or "work_intervals" not in row:
+                    calendar_rows.append(row)
+                    continue
+                try:
+                    spans = verified_staff_work_intervals(row)
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    return True
+                calendar_rows.extend(dict(row, start_min=a, end_min=b, duration_min=b-a)
+                                     for a, b in spans)
+            projected[field] = calendar_rows
+        return original(ga, model, projected)
+    check.operation_pause_calendar = True
+    return check
+
+
 def patch_independent_shift_verification(source):
     """Use actual work intervals only for the existing employee shift test.
 
@@ -907,6 +936,18 @@ def install_native_operation_pauses(ga,source_path,pins=None,strict=False,prepar
         if strict:
             raise
         return False
+    # The worker imports the joint search before installing its native allocators.
+    # Standalone schedulers have no joint calendar gate.
+    import sys
+    joint = sys.modules.get("ga_workers.joint_minibatch")
+    if joint is not None:
+        calendar = getattr(joint, "_shift_native_calendar_violation", None)
+        if not callable(calendar):
+            if strict:
+                raise RuntimeError("joint calendar predicate missing")
+            return False
+        if not getattr(calendar, "operation_pause_calendar", False):
+            joint._shift_native_calendar_violation = joint_calendar_check(calendar)
     ga["_pp_allocate_operation_with_pauses"]=lambda ctx,order,op,earliest,rows=None:allocate_operation_with_pauses(ga["_pp_schedule_operation"],ctx,order,op,earliest,history=rows)
     ga["_pp_validate_operation_work_intervals"]=lambda rows,model,ctx:_validate_work_intervals(rows,model,ctx if isinstance(ctx,dict) else ga["_pp_ctx"](model))
     ga[sequence_key]=seq_fn
