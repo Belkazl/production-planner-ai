@@ -1,0 +1,84 @@
+name: Inspect native setup scheduling contract
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-native-setup-contract-20261201.yml]
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Read-only review of active scheduling interfaces
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST")
+          (cd "$d" && apt-get -o Acquire::Retries=3 download proot libtalloc2 >/dev/null && mkdir sysroot && for deb in *.deb; do dpkg-deb -x "$deb" sysroot; done)
+          stage="liftorbit-migration/native-setup-contract-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          tar -C "$d/sysroot" -cf - usr | "${sshcmd[@]}" "umask 077; mkdir '$stage' && cd '$stage' && tar -xf -"
+          "${sshcmd[@]}" bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          cd "$HOME/$1"
+          stage=$PWD
+          trap 'cd "$HOME"; rm -rf -- "$stage"' EXIT
+          export LD_LIBRARY_PATH="$stage/usr/lib/x86_64-linux-gnu"
+          mkdir -m700 tmp
+          touch tmp/private-qa
+          "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" /usr/bin/test -f /tmp/private-qa
+          cat > audit.py <<'PY'
+          import ast,json,os,sys
+          from pathlib import Path
+          root=Path.home()/'liftorbit-migration'
+          cfg=json.loads((root/'production/current/ga-worker.json').read_text())
+          os.environ.update({k:v for k,v in cfg.items() if isinstance(v,str) and k.startswith('PP_') and (k.endswith(('_B64','_CODE','_SHA256','_V1','_V2','_INSTALL')) or k=='PP_START_CMD_GOOD' or k.startswith('PP_RUNTIME_SRC_'))})
+          sys.path.insert(0,str(root/'sources/current/ga'))
+          from ga_workers import compile_legacy_ga,full_runtime_adapter
+          compile_legacy_ga.build()
+          module=ast.parse(full_runtime_adapter.SOURCE.read_text())
+          names={'_pp_setup_generic_apply','_pp_schedule_sequence','_pp_schedule_operation','_pp_ctx','_pp_setup_generic_schedule','_pp_setup_generic_best'}
+          calls_of_interest={'_pp_setup_generic_apply','_pp_schedule_sequence','_pp_schedule_sequence_unbatched','_pp_schedule_operation','_pp_ctx','_pp_in_window','_pp_validate_generic'}
+          timing={'start_min','end_min','duration_min','work_duration_min','work_intervals','pause_duration_min','calendar_duration_min','setup_operations','emp_windows','eq_windows','emp_busy','eq_busy'}
+          def call_name(node):
+              if isinstance(node,ast.Name):return node.id
+              if isinstance(node,ast.Attribute):return node.attr
+              return None
+          def fields(node):
+              return sorted({x.value for x in ast.walk(node) if isinstance(x,ast.Constant) and isinstance(x.value,str) and x.value in timing})
+          report=[]
+          for node in ast.walk(module):
+              if not isinstance(node,ast.FunctionDef):continue
+              calls=sorted({call_name(x.func) for x in ast.walk(node) if isinstance(x,ast.Call) and call_name(x.func) in calls_of_interest})
+              if node.name not in names and '_pp_setup_generic_apply' not in calls and not (node.name.startswith('_pp_setup') and fields(node)):
+                  continue
+              report.append({'function':node.name,'line':node.lineno,'parameters':[a.arg for a in node.args.args],'calls':calls,'calendar_fields':fields(node)})
+          print('NATIVE_SETUP_INTERFACE',json.dumps(report[:40]),flush=True)
+          app=root/'sources/ovh-app/current'
+          for rel in ('index.ts','worker-manager.ts','ga-workers-enable.ts','baselines/2026-10-10/aps-setup-bridge/index.ts','python-ga-upstream.mjs'):
+              p=app/rel
+              if not p.is_file():continue
+              text=p.read_text()
+              print('APP_SETUP_CALL_COUNTS',json.dumps({'file':rel,'secondary_calls':text.count('await searchWithSetup(')+text.count('await ppWorkerSearch('),'python_bridge_calls':text.count('ppPythonGAUpstream.fetch('),'setup_search_kind':text.count('kind:"setup_search"')}),flush=True)
+          PY
+          result=0
+          timeout 160 "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" python3 -B audit.py > private-audit.log 2>&1 || result=$?
+          grep -E '^(NATIVE_SETUP_INTERFACE|APP_SETUP_CALL_COUNTS) ' private-audit.log || true
+          echo "NATIVE_SETUP_AUDIT_EXIT=$result"
+          exit "$result"
+          REMOTE
