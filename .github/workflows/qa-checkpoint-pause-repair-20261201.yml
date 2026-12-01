@@ -1,0 +1,22 @@
+name: Unit regression for checkpoint pause repair
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths:
+      - .github/workflows/qa-checkpoint-pause-repair-20261201.yml
+      - ops/ovh/operation-pause-20261201/checkpoint_pause_repair.py
+      - ops/ovh/operation-pause-20261201/test_checkpoint_pause_repair.py
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run existing pause tests and exact rejected-row regression
+        working-directory: ops/ovh/operation-pause-20261201
+        run: |
+          python3 -m unittest -v test_operation_pause_native test_checkpoint_pause_repair
