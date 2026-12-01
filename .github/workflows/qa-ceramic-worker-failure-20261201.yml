@@ -1,0 +1,123 @@
+name: Trace synthetic ceramic failure inside deployed worker
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-ceramic-worker-failure-20261201.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Reproduce with a disposable model and record its own job ID
+        id: reproduce
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs')
+          s=p.read_text()
+          anchor=' assert.equal(started.data?.started,true,"optimizer started");'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,anchor+'''
+           const job=String(started.data?.job_id||"");
+           assert.match(job,/^[a-zA-Z0-9_-]{8,100}$/);
+           await import("node:fs/promises").then(fs=>fs.writeFile(process.env.RUNNER_TEMP+"/synthetic-job-id",job,{mode:0o600}));
+          ''')
+          p.write_text(s)
+          PY
+          date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/qa-start"
+          rc=0
+          node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs > "$RUNNER_TEMP/qa-private.log" 2>&1 || rc=$?
+          test -s "$RUNNER_TEMP/synthetic-job-id"
+          echo "QA_BROWSER_EXIT=$rc"
+          grep -E '^SYNTHETIC_OPTIMIZER_(PHASE|FAILURE) |^CERAMIC_REAL_SETUP_EARLY_FIT_PASS$' "$RUNNER_TEMP/qa-private.log" || true
+      - name: Inspect correlated worker failure without touching running projects
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          sshcmd=(ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST")
+          job=$(cat "$RUNNER_TEMP/synthetic-job-id")
+          since=$(cat "$RUNNER_TEMP/qa-start")
+          [[ "$job" =~ ^[a-zA-Z0-9_-]{8,100}$ && "$since" =~ ^[0-9T:Z-]+$ ]]
+          "${sshcmd[@]}" bash -s -- "$job" "$since" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          root="$HOME/liftorbit-migration"
+          python3 - "$1" "$2" <<'PY'
+          import json,subprocess,re,sys,hashlib
+          from pathlib import Path
+          job,since=sys.argv[1:3]
+          root=Path.home()/'liftorbit-migration'
+          def call(*args,timeout=25):
+              try:
+                  return subprocess.run(args,capture_output=True,text=True,timeout=timeout)
+              except (OSError,subprocess.TimeoutExpired):return None
+          def out(**data):print(json.dumps(data),flush=True)
+          config=root/'production/current/ga-worker.json'
+          obj=json.loads(config.read_text())
+          # Only explicitly safe resource settings; no tokens, URLs or source payloads.
+          safe_keys=('PP_PY_GA_TIMEOUT_S','PP_GA_MAX_WORKERS','PP_GA_WORKERS','PP_GA_JOB_LIMIT','PP_GA_MAX_JOBS','PP_GA_MAX_CONCURRENT_JOBS')
+          out(host_config={k:obj[k] for k in safe_keys if k in obj and re.fullmatch(r'[0-9]+',str(obj[k]))})
+          sources=[root/'sources/current/ga/ga_workers/full_runtime_adapter.py',root/'sources/ovh-app/current/ga_python_workers/ga_workers/full_runtime_adapter.py']
+          for path in sources:
+              if path.is_file():
+                  raw=path.read_bytes()
+                  out(source=str(path.relative_to(root)),sha256=hashlib.sha256(raw).hexdigest(),pause_hook=b'install_native_operation_pauses' in raw)
+          ps=call('docker','ps','--format','{{.ID}} {{.Names}}')
+          if ps is None or ps.returncode:
+              out(docker_read_available=False)
+              sys.exit(0)
+          out(docker_read_available=True)
+          for line in ps.stdout.splitlines():
+              parts=line.split(maxsplit=1)
+              if len(parts)!=2:continue
+              cid,name=parts
+              if not re.search(r'(ga|worker|liftorbit|planner)',name,re.I):continue
+              if not re.fullmatch(r'[a-zA-Z0-9_.-]{1,120}',name):continue
+              inspect=call('docker','inspect','--format','{{.State.OOMKilled}} {{.RestartCount}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}',cid)
+              if inspect and inspect.returncode==0 and re.fullmatch(r'(?:true|false) \d+ \d+ \d+\s*',inspect.stdout):
+                  out(container=name,state=inspect.stdout.strip())
+              # Do not publish raw production logs. Only emit bounded markers
+              # from log entries explicitly associated with the disposable job.
+              logs=call('docker','logs','--since',since,'--tail','4000',cid)
+              if logs is None or logs.returncode:
+                  out(container=name,logs_available=False)
+                  continue
+              matches=[l for l in (logs.stdout+'\n'+logs.stderr).splitlines() if job in l]
+              codes=set()
+              for l in matches:
+                  codes.update(re.findall(r'\b(?:ga_|schedule_|joint_|pin_|invalid_operation_)[a-z0-9_]{2,100}\b',l))
+                  codes.update(re.findall(r'\b(?:MemoryError|TimeoutError|FullGAError|RuntimeError|ValueError|TypeError|KeyError|SIGKILL|SIGTERM|OOMKilled|KilledProcess|AssertionError|ImportError)\b',l))
+              out(container=name,correlated_log_lines=len(matches),error_codes=sorted(codes)[:30])
+              if not re.search(r'ga|worker',name,re.I):continue
+              # Compare only the public patch marker and content hash of known
+              # runtime module locations. No source or environment dump.
+              for path in ('/app/ga_workers/full_runtime_adapter.py','/app/ga_python_workers/ga_workers/full_runtime_adapter.py','/srv/ga/ga_workers/full_runtime_adapter.py'):
+                  digest=call('docker','exec',cid,'sha256sum',path)
+                  if digest and digest.returncode==0 and re.match(r'^[a-f0-9]{64}\s',digest.stdout):
+                      out(container=name,runtime_path=path,sha256=digest.stdout.split()[0])
+          PY
+          REMOTE
