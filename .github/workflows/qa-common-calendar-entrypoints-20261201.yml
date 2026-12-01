@@ -2,7 +2,7 @@ name: Common calendar origin and staffed setup regression
 on:
   push:
     branches: [qa/operation-level-split-20261128]
-    paths: [.github/workflows/qa-common-calendar-entrypoints-20261201.yml]
+    paths: [.github/workflows/qa-common-calendar-entrypoints-20261201.yml, 'ops/ovh/calendar-origin-20261201/check_common_calendar.py', 'ops/ovh/calendar-origin-20261201/stage_calendar_entrypoints.py']
 permissions: {contents: read}
 concurrency:
   group: liftorbit-production-etalon-repair
