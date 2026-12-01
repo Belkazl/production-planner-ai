@@ -58,7 +58,7 @@ try{
    setupNodes:[...s.querySelectorAll('[id*=setup i],[class*=setup i],[data-setup]')].map(e=>({tag:e.tagName,id:e.id,cls:e.className,visible:!!e.getClientRects().length,display:getComputedStyle(e).display,text:e.innerText?.slice(0,160)})).slice(0,30)
  }))));
  await snapshot("SETUP_QA_EQUIPMENT");
- for(const label of [/^(Production|Производство)$/, /^(Settings|Настройки|Constraints|Ограничения)$/]){
+ for(const label of [/^(Production|Производство)$/]){
   const item=nav(label);if(await item.count()===1){await item.click();await page.waitForTimeout(600);await snapshot("SETUP_QA_OTHER_VIEW")}
  }
  const meta=await page.evaluate(()=>{
