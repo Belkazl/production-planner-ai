@@ -501,6 +501,61 @@ def allocate_operation_with_pauses(native,ctx,order,op,earliest,history=None):
         return whole()
 
 
+def verified_staff_work_intervals(row):
+    """Only valid, complete pause metadata can replace the contiguous shift test.
+
+    Resource overlap remains checked on the complete calendar reservation.
+    The original independent validator still verifies ownership, locks, stock,
+    native precedence, and operation identity.
+    """
+    fields={"work_intervals","work_duration_min","pause_duration_min","calendar_duration_min"}
+    start,end=map(_n,(row["start_min"],row["end_min"]))
+    if not fields.intersection(row):
+        return [(start,end)]
+    if not fields.issubset(row) or row.get("is_setup") or row.get("phase")=="setup" or row.get("type")=="setup":
+        raise ValueError("invalid pause metadata")
+    if row.get("manual_locked") or "segment_index" in row or "segment_count" in row:
+        raise ValueError("invalid paused operation identity")
+    spans=row["work_intervals"]
+    if not isinstance(spans,list) or not 2<=len(spans)<=4096:
+        raise ValueError("invalid working intervals")
+    intervals=[]
+    for span in spans:
+        a,b=map(_n,(span["start_min"],span["end_min"]))
+        if b<=a or (intervals and a<=intervals[-1][1]+EPS):
+            raise ValueError("invalid working interval ordering")
+        intervals.append((a,b))
+    w,p,d=map(_n,(row["work_duration_min"],row["pause_duration_min"],row["calendar_duration_min"]))
+    if not (w>0 and p>0 and _clock_close(d,end-start) and _clock_close(row["duration_min"],d)
+            and _clock_close(w+p,d) and _clock_close(intervals[0][0],start)
+            and _clock_close(intervals[-1][1],end)
+            and _clock_close(sum(b-a for a,b in intervals),w)):
+        raise ValueError("invalid working interval accounting")
+    return intervals
+
+
+def patch_independent_shift_verification(source):
+    """Use actual work intervals only for the existing employee shift test.
+
+    All other independent checks and the exact operation count are unchanged.
+    Require the known repository guard to occur exactly once.
+    """
+    old="""                    if not ga['_pp_in_window'](sim['ctx']['emp_windows'], rid, start, end-start):
+                        raise PinConstraintError('schedule_staff_shift_invalid')
+"""
+    new="""                    try:
+                        work_intervals=_pp_verified_staff_work_intervals(r)
+                    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+                        raise PinConstraintError('schedule_staff_shift_invalid') from None
+                    if not all(ga['_pp_in_window'](sim['ctx']['emp_windows'],rid,a,b-a)
+                               for a,b in work_intervals):
+                        raise PinConstraintError('schedule_staff_shift_invalid')
+"""
+    if source.count(old)!=1:
+        raise RuntimeError("independent shift validator anchor changed")
+    return source.replace(old,new,1)
+
+
 def retime_paused_checkpoint_row(row,ctx,earliest):
     """Retiming preserves a single operation and recomputes calendar closures.
 

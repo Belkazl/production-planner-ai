@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from copy import deepcopy
-from operation_pause_native import allocate_operation_with_pauses,install_native_operation_pauses,_validate_work_intervals,retime_paused_checkpoint_row
+from operation_pause_native import allocate_operation_with_pauses,install_native_operation_pauses,_validate_work_intervals,retime_paused_checkpoint_row,verified_staff_work_intervals,patch_independent_shift_verification
 
 NATIVE = '''
 def _pp_schedule_operation(ctx, order, op, earliest):
@@ -243,6 +243,30 @@ class PauseTests(unittest.TestCase):
         res=self.solve(model)
         row=deepcopy(res["operations"][-1])
         self.assertIsNone(retime_paused_checkpoint_row(row,res["ctx"],520))
+
+    def test_independent_shift_check_uses_work_not_envelope(self):
+        model=fixture()
+        res=self.solve(model)
+        row=res["operations"][-1]
+        intervals=verified_staff_work_intervals(row)
+        windows=model["ctx"]["emp_windows"]["E2"]
+        self.assertFalse(any(row["start_min"]>=a and row["end_min"]<=b for a,b in windows))
+        self.assertTrue(all(any(s>=a-1e-6 and e<=b+1e-6 for a,b in windows) for s,e in intervals))
+        self.assertEqual(len(intervals),2)
+        self.assertAlmostEqual(sum(e-s for s,e in intervals),30)
+        for key in ("work_duration_min","pause_duration_min","calendar_duration_min","duration_min"):
+            bad=deepcopy(row);bad[key]+=1
+            with self.assertRaises(ValueError):verified_staff_work_intervals(bad)
+        bad=deepcopy(row);bad["is_setup"]=True
+        with self.assertRaises(ValueError):verified_staff_work_intervals(bad)
+        bad=deepcopy(row);bad["work_intervals"][1]["start_min"]-=1
+        with self.assertRaises(ValueError):verified_staff_work_intervals(bad)
+        ordinary={"start_min":300,"end_min":330,"duration_min":30}
+        self.assertEqual(verified_staff_work_intervals(ordinary),[(300,330)])
+
+    def test_independent_shift_patch_fails_closed_on_drift(self):
+        with self.assertRaises(RuntimeError):
+            patch_independent_shift_verification("def _verify(): pass")
 
     def test_validator_rejects_bad_work_time(self):
         model=fixture()
