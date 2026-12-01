@@ -60,7 +60,12 @@ def normalize_context_calendar(ctx, model, weekly_calendar=None):
         return ctx
     if not model.get('employees') or not model.get('shifts'):
         return ctx
-    origin = datetime.fromisoformat(model['start'])
+    if not isinstance(model.get('start'),str):
+        return ctx
+    try:
+        origin = datetime.fromisoformat(model['start'])
+    except ValueError:
+        return ctx
     offset = origin.hour*60 + origin.minute + origin.second/60 + origin.microsecond/60000000
     if offset == 0 and not model.get('shift_calendars'):
         return ctx
@@ -101,8 +106,11 @@ def install_primary_calendar(ga,pins):
     from ga_workers import joint_minibatch as joint
     weekly=getattr(joint,'_wc_native_windows',None)
     @wraps(original)
-    def create_context(active,*args,**kwargs):
-        ctx=original(active,*args,**kwargs)
+    def create_context(*args,**kwargs):
+        ctx=original(*args,**kwargs)
+        active=args[0] if args else kwargs.get('model')
+        if not isinstance(active,dict) or not isinstance(ctx,dict):
+            return ctx
         return normalize_context_calendar(ctx,active,weekly)
     create_context._unified_operation_calendar=True
     ga['_pp_ctx']=create_context
