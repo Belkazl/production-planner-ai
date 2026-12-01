@@ -142,6 +142,7 @@ jobs:
                   from qa_probe import failure
                   print(json.dumps({'driver_failure':failure(exc)}),flush=True)
           PY
+          root="$HOME/liftorbit-migration"
           source="$root/sources/current/ga"
           if test -r /opt/liftorbit/sources/ga/ga_workers/full_runtime_adapter.py; then source=/opt/liftorbit/sources/ga; fi
           rc=0
