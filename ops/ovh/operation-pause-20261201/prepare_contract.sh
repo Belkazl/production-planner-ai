@@ -52,6 +52,56 @@ def verify():
         if ok:Path('prepared.json').write_text(json.dumps(contract))
         steps.append('installed' if ok else 'contract_mismatch')
         assert ok
+        # On the isolated test model only, trace the first timestamp change
+        # between the native row append and its validation. This reports the
+        # responsible function, not its source, variables or private data.
+        import sys
+        watched={}
+        seen_moves=set()
+        def trace_rows(frame,event,arg):
+            if event not in ('line','return'):
+                return trace_rows
+            if len(seen_moves)>=4:
+                return None
+            if frame.f_globals is not ga:
+                return trace_rows
+            for key in ('row','r','op','operation','rows','operations','res','result','plan'):
+                obj=frame.f_locals.get(key)
+                if isinstance(obj,dict):
+                    candidates=[obj]
+                    if isinstance(obj.get('operations'),list):
+                        candidates+=obj['operations'][:20]
+                elif isinstance(obj,list):
+                    candidates=obj[:20]
+                else:
+                    continue
+                for candidate in candidates:
+                    if not isinstance(candidate,dict) or not candidate.get('work_intervals'):
+                        continue
+                    signature=(candidate.get('start_min'),candidate.get('end_min'))
+                    if signature[0] is None or signature[1] is None:
+                        continue
+                    previous=watched.get(id(candidate))
+                    if previous is not None and previous[:2]!=signature and previous[2] is candidate:
+                        move=(frame.f_code.co_name,frame.f_lineno,previous[:2],signature)
+                        if move not in seen_moves:
+                            seen_moves.add(move)
+                            steps.append('MOVE_SITE_'+str(move).replace(' ',''))
+                    if len(watched)<100 or id(candidate) in watched:
+                        watched[id(candidate)]=(*signature,candidate)
+            return trace_rows
+        seq_key='_pp_schedule_sequence_unbatched' if callable(ga.get('_pp_schedule_sequence_unbatched')) else '_pp_schedule_sequence'
+        seq=ga[seq_key]
+        def traced_sequence(*args,**kwargs):
+            result=seq(*args,**kwargs)
+            if not any(x.startswith('NATIVE_PAUSE_ROW_') for x in steps):
+                for row in result.get('operations',[]):
+                    if row.get('work_intervals'):
+                        steps.append('NATIVE_PAUSE_ROW_'+str((row['start_min'],row['end_min'])).replace(' ',''))
+                        break
+            return result
+        ga[seq_key]=traced_sequence
+        sys.settrace(trace_rows)
         validate=ga['_pp_validate_generic']
         def validate_fixture(model,res):
             value=validate(model,res)
@@ -162,6 +212,7 @@ except Exception as error:
     steps.append('FRAMES_'+str([(Path(f.filename).name,f.lineno,f.name) for f in traceback.extract_tb(error.__traceback__)[-5:]]).replace(' ',''))
     raise
 finally:
+    sys.settrace(None)
     Path('qa-status').write_text(' '.join(steps))
 PY
 # Check that /tmp is private before allowing the worker compiler to start.
