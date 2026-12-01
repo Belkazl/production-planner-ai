@@ -50,6 +50,29 @@ def verify():
     adapter._packing_helper['retime_paused_checkpoint_row']=helper['retime_paused_checkpoint_row']
     exec(compile(helper['patch_shift_checkpoint_source'](checkpoint),'<pause-aware-checkpoint>','exec'),adapter.__dict__)
     steps.append('pause_aware_checkpoint_installed')
+    # Diagnose the specific optimizer failure on synthetic input. Limit
+    # tracing to scheduler exceptions and rejected candidate returns.
+    import re
+    failures=set()
+    def trace_failure(frame,event,arg):
+        if len(failures)>=16:return None
+        name=frame.f_code.co_name
+        if not (name.startswith('_pp_') or name in ('run','_live_scheduler_preview','ga_optimize','optimize','evaluate','_candidate')):
+            return trace_failure
+        if event=='exception':
+            typ,err,tb=arg
+            if typ not in (RuntimeError,ValueError,TypeError,KeyError,AttributeError,AssertionError,NameError):return trace_failure
+            msg=str(err)
+            safe=msg if re.fullmatch(r"[a-zA-Z0-9_ :.(),;=\[\]/-]{1,140}",msg) else typ.__name__
+            item=(name,frame.f_lineno,typ.__name__,safe)
+        elif event=='return' and arg is None and name in ('_live_scheduler_preview','_pp_shift_safe_checkpoint'):
+            item=(name,frame.f_lineno,'rejected')
+        else:return trace_failure
+        if item not in failures:
+            failures.add(item)
+            steps.append('RUNTIME_REJECT_'+str(item).replace(' ','_'))
+        return trace_failure
+    sys.settrace(trace_failure)
     original=adapter.install_packaging_early_fit
     def install(ga,model,pins):
         original(ga,model,pins)
