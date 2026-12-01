@@ -539,8 +539,10 @@ def _validate_work_intervals(rows,model,ctx):
                 previous=e
             if not (_clock_close(spans[0]["start_min"],a) and _clock_close(spans[-1]["end_min"],b) and _clock_close(work,w)):
                 raise ValueError("work interval duration mismatch")
-    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
-        errors.append("invalid_operation_work_intervals")
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as error:
+        reasons={"invalid paused operation identity","operation cannot pause","invalid work intervals","invalid duration accounting","overlapping or unordered work","employee outside working hours","equipment outside working hours","work interval duration mismatch"}
+        detail=str(error) if isinstance(error,ValueError) and str(error) in reasons else type(error).__name__
+        errors.append("invalid_operation_work_intervals: "+detail)
     return errors
 
 
