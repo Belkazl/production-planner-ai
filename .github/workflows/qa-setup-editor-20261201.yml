@@ -2,7 +2,7 @@ name: Locate existing setup rules editor
 on:
   push:
     branches: [qa/operation-level-split-20261128]
-    paths: [.github/workflows/qa-setup-editor-20261201.yml]
+    paths: [.github/workflows/qa-setup-editor-20261201.yml, 'ops/ovh/setup-editor-restore-20261201/inspect.mjs']
 permissions:
   contents: read
 jobs:
