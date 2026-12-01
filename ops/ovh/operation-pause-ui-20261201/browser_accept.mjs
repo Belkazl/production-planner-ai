@@ -164,7 +164,11 @@ async function verifyWindow(scenario) {
    if(expectedPause){
     assert.equal(bar.segment.length,1);const g=bar.segment[0];
     near(g.start,p.work_intervals[0].end_min);near(g.end,p.work_intervals[1].start_min);
-    near(g.width,100*expectedPause/(p.end_min-p.start_min));near(g.left,100*(g.start-p.start_min)/(p.end_min-p.start_min));
+    // Chromium serializes CSS percentages to six significant digits.
+    // Keep minute-level schedule comparisons above at the original 3e-6 tolerance.
+    const nearCssPercent=(actual,expected)=>assert.ok(Number.isFinite(actual)&&Math.abs(actual-expected)<0.0001,`CSS percentage expected ${expected}, got ${actual}`);
+    nearCssPercent(g.width,100*expectedPause/(p.end_min-p.start_min));
+    nearCssPercent(g.left,100*(g.start-p.start_min)/(p.end_min-p.start_min));
     assert.equal(g.background,"rgb(156, 163, 175)");assert.equal(g.pointer,"none");assert.match(bar.title,/Break/);
    }else assert.equal(bar.segment.length,0);
   }
