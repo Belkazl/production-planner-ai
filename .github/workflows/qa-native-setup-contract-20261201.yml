@@ -69,6 +69,31 @@ jobs:
                   continue
               report.append({'function':node.name,'line':node.lineno,'parameters':[a.arg for a in node.args.args],'calls':calls,'calendar_fields':fields(node)})
           print('NATIVE_SETUP_INTERFACE',json.dumps(report[:40]),flush=True)
+          function=next(x for x in module.body if isinstance(x,ast.FunctionDef) and x.name=='_pp_setup_generic_apply')
+          def describe(node,depth=0):
+              if depth>3:return {'type':type(node).__name__}
+              if isinstance(node,ast.Name):return node.id
+              if isinstance(node,ast.Constant):
+                  if isinstance(node.value,(int,float,bool)) or node.value is None:return node.value
+                  if node.value in timing or node.value in ('operations','batches','equipment','employees','employee_ids','equipment_ids','order','batch_id','sequence','technical_process_id','operation_id','materials','ctx','valid','fitness','machine_idle_minutes','operator_wait_minutes','duration_minutes','setup_rules','is_setup','phase','type','batch','setup'):return node.value
+                  return '<literal>'
+              if isinstance(node,ast.Subscript):return {'subscript':[describe(node.value,depth+1),describe(node.slice,depth+1)]}
+              if isinstance(node,ast.Attribute):return {'attribute':[describe(node.value,depth+1),node.attr]}
+              if isinstance(node,ast.Call):return {'call':describe(node.func,depth+1),'args':[describe(a,depth+1) for a in node.args[:6]],'keywords':[k.arg for k in node.keywords]}
+              if isinstance(node,ast.BinOp):return {'operator':type(node.op).__name__,'args':[describe(node.left,depth+1),describe(node.right,depth+1)]}
+              if isinstance(node,(ast.Tuple,ast.List)):return [describe(x,depth+1) for x in node.elts[:8]]
+              if isinstance(node,ast.Dict):return {'fields':[describe(k,depth+1) for k in node.keys[:24] if k is not None]}
+              return {'type':type(node).__name__}
+          shape=[]
+          for node in sorted(ast.walk(function),key=lambda n:getattr(n,'lineno',0)):
+              if isinstance(node,ast.Assign):
+                  shape.append({'line':node.lineno,'targets':[describe(t) for t in node.targets],'value':describe(node.value)})
+              elif isinstance(node,ast.For):
+                  shape.append({'line':node.lineno,'for':describe(node.target),'iter':describe(node.iter)})
+              elif isinstance(node,ast.Expr) and isinstance(node.value,ast.Call):
+                  shape.append({'line':node.lineno,'statement':describe(node.value)})
+              elif isinstance(node,ast.Return):shape.append({'line':node.lineno,'return':describe(node.value)})
+          print('NATIVE_SETUP_STRUCTURE',json.dumps(shape[:100]),flush=True)
           app=root/'sources/ovh-app/current'
           for rel in ('index.ts','worker-manager.ts','ga-workers-enable.ts','baselines/2026-10-10/aps-setup-bridge/index.ts','python-ga-upstream.mjs'):
               p=app/rel
@@ -78,7 +103,7 @@ jobs:
           PY
           result=0
           timeout 160 "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" python3 -B audit.py > private-audit.log 2>&1 || result=$?
-          grep -E '^(NATIVE_SETUP_INTERFACE|APP_SETUP_CALL_COUNTS) ' private-audit.log || true
+          grep -E '^(NATIVE_SETUP_INTERFACE|NATIVE_SETUP_STRUCTURE|APP_SETUP_CALL_COUNTS) ' private-audit.log || true
           echo "NATIVE_SETUP_AUDIT_EXIT=$result"
           exit "$result"
           REMOTE
