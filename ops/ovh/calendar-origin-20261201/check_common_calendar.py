@@ -12,9 +12,34 @@ def close(a,b):
 
 def check(model,plan,staffed=False):
     errors=set()
-    rows=plan.get("operations") or []
-    work=[r for r in rows if not setup(r)]
-    transitions=[r for r in rows if setup(r)]
+    primary=plan.get("operations") or []
+    work=[r for r in primary if not setup(r)]
+    # The native result can publish setups separately, while the HTTP
+    # bridge also includes the same rows in its combined operations.
+    # Inspect all representations; identical copies are not extra setups.
+    by_identity={}
+    setup_sources={}
+    for source in ("operations","setup_operations","generic_operations"):
+        selected=[r for r in plan.get(source) or [] if setup(r)]
+        setup_sources[source]=len(selected)
+        seen=set()
+        for row in selected:
+            identity=(str(row.get("order")),str(row.get("batch_id")),
+                      str(row.get("operation_id")),
+                      tuple(sorted(map(str,row.get("equipment_ids",[])))),
+                      round(float(row["start_min"]),6),round(float(row["end_min"]),6))
+            if identity in seen:
+                errors.add("duplicate_setup")
+            seen.add(identity)
+            if identity in by_identity:
+                previous=by_identity[identity]
+                for field in ("duration_min","employee_ids","from_state","to_state","setup_parameter"):
+                    if previous.get(field)!=row.get(field):
+                        errors.add("inconsistent_setup_representations")
+            else:
+                by_identity[identity]=row
+    transitions=list(by_identity.values())
+    rows=work+transitions
     if not plan.get("valid"):errors.add("invalid_plan")
     expected=sum(round(float(o["quantity"])/200)*7 for o in model["orders"])
     if len(work)!=expected or len({(str(r.get("order")),str(r.get("batch_id")),str(r.get("operation_id"))) for r in work})!=expected:
@@ -78,4 +103,4 @@ def check(model,plan,staffed=False):
     if len(transitions)!=required:errors.add("setup_count")
     if staffed and required!=1:errors.add("staffed_fixture")
     if model.get("setup_rules") and not required:errors.add("missing_fixture_transition")
-    return {"ok":not errors,"errors":sorted(errors),"firstOffset":first if math.isfinite(first) else None,"operations":len(work),"setups":len(transitions),"paused":paused}
+    return {"ok":not errors,"errors":sorted(errors),"firstOffset":first if math.isfinite(first) else None,"operations":len(work),"setups":len(transitions),"setup_sources":setup_sources,"paused":paused}
