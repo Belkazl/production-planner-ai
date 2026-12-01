@@ -61,6 +61,12 @@ def verify():
                 import re
                 safe=[str(x)[:220] for x in value if isinstance(x,str) and re.fullmatch(r"[a-zA-Z0-9_ :.()/-]{1,220}",str(x))]
                 steps.append('VALIDATOR_'+str(safe).replace(' ','_'))
+                if not any(x.startswith('PAUSE_REPLAY_') for x in steps):
+                    for row in res.get('operations',[]):
+                        if row.get('work_intervals'):
+                            fields={k:row.get(k) for k in ('operation_id','start_min','end_min','duration_min','work_duration_min','pause_duration_min','calendar_duration_min','work_intervals')}
+                            steps.append('PAUSE_REPLAY_'+json.dumps(fields,separators=(',',':')))
+                            break
             return value
         ga['_pp_validate_generic']=validate_fixture
         allocate=ga['_pp_allocate_operation_with_pauses']
