@@ -41,8 +41,10 @@ def setup_calendar_slot(ctx,model,ready,work,eids,qids,interruptible=False):
             if any(machine.get(k) for k in ("calendar","work_schedule","schedule","shift")) and rid not in (ctx.get("eq_windows") or {}):
                 raise ValueError("missing equipment working calendar")
         if not eids and not any(rid in (ctx.get("eq_windows") or {}) for rid in qids):
-            return [(ready,ready+work)]
-        limit=_calendar_end(ctx,eids,qids)
+            reserved=[_n(b) for rid in qids for a,b in ctx["eq_busy"].get(rid,[])]
+            limit=max([ready]+reserved)+work
+        else:
+            limit=_calendar_end(ctx,eids,qids)
         intervals=next(operation_envelopes(ctx,eids,qids,ready,limit,work,limit,interruptible),None)
         if not intervals or abs(sum(b-a for a,b in intervals)-work)>CLOCK_EPS:
             raise ValueError("no available native calendar slot")
