@@ -1,0 +1,60 @@
+name: Restore equipment setup editor
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths:
+      - .github/workflows/release-setup-editor-restore-20261201.yml
+      - ops/ovh/setup-editor-restore-20261201/editor.js
+      - ops/ovh/setup-editor-restore-20261201/patch.mjs
+      - ops/ovh/setup-editor-restore-20261201/browser_accept.mjs
+      - ops/ovh/setup-editor-restore-20261201/release.sh
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Validate source and native editor insertion
+        run: |
+          cd ops/ovh/setup-editor-restore-20261201
+          node --check editor.js
+          node --check patch.mjs
+          node --check browser_accept.mjs
+          bash -n release.sh
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import vm from "node:vm";
+          import {patchPreview,patchSource} from "./patch.mjs";
+          const source='function renderPage(html){\nconst assistantHtml=ppOperationPauseUiPage(html);\nreturn assistantHtml;\n}';
+          new vm.Script(patchSource(source));
+          console.log("SETUP_EDITOR_SOURCE_PASS");
+          JS
+      - name: Test restored editor on disposable account and compute real setups
+        run: |
+          npm install --prefix /tmp/liftorbit-equipment-sdk-toolbar-test --ignore-scripts --no-save playwright-core@1.58.2
+          node ops/ovh/setup-editor-restore-20261201/browser_accept.mjs
+  release:
+    needs: preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --prefix /tmp/liftorbit-equipment-sdk-toolbar-test --ignore-scripts --no-save playwright-core@1.58.2
+      - name: Install restored editor and verify with rollback
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/setup-editor-restore-20261201/release.sh
