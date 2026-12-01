@@ -1,4 +1,4 @@
-name: Cold-start ceramic regression with all production constraints
+name: Record first rejected scheduling constraint without changing validators
 on:
   push:
     branches: [qa/operation-level-split-20261128]
@@ -64,7 +64,7 @@ jobs:
           touch tmp/private-ceramic-qa
           "$stage/usr/bin/proot" -b "$stage/tmp:/tmp" /usr/bin/test -f /tmp/private-ceramic-qa >/dev/null 2>&1 || { echo QA_REMAP_UNAVAILABLE; exit 1; }
           cat > probe.py <<'PY'
-          import os, sys, json, re, traceback, copy
+          import os, sys, json, re, traceback, copy, collections
           from pathlib import Path
           root=Path.home()/'liftorbit-migration'
           marks=[]
@@ -90,6 +90,24 @@ jobs:
               model=json.loads(Path('fixture.json').read_text())
               assert len(model['orders'])==12 and sum(float(o['quantity']) for o in model['orders'])==28800
               mode=sys.argv[1]
+              events=collections.Counter()
+              def record(frame,event,arg):
+                  filename=frame.f_code.co_filename
+                  name=frame.f_code.co_name
+                  watched=filename.endswith(('/constraints.py','/joint_minibatch.py','/full_runtime_adapter.py')) or filename in ('<operation-pause-native>','<native-operation-segments>','<pause-aware-independent-shifts>')
+                  if event=='call':
+                      if not watched or not re.search(r'(?i)valid|verif|calendar|require|checkpoint|candidate|repair|optimiz|evaluate|shift|score|accept|install_native',name):
+                          return None
+                      frame.f_trace_lines=False
+                      return record
+                  if event=='exception':
+                      typ,exc,_=arg
+                      code=str(exc)
+                      if re.fullmatch(r'[a-z][a-z0-9_]{3,100}',code):
+                          events[(Path(filename).name,name,frame.f_lineno,typ.__name__,code)]+=1
+                  if event=='return' and isinstance(arg,bool):
+                      events[(Path(filename).name,name,frame.f_lineno,'return',str(arg))]+=1
+                  return record
               cases={'cold-2':[(2,False)],'cold-12':[(12,False)],'cold-12-async':[(12,True)],'cold-30':[(30,False)],'warm-2-12':[(2,False),(12,False)]}[mode]
               passed=True
               for count,async_start in cases:
@@ -105,6 +123,8 @@ jobs:
                   opts={'generations':2,'population':4,'seed':1729,'objective':'duration'}
                   if async_start:opts['__pp_async_start']=True
                   try:
+                      events.clear()
+                      sys.settrace(record)
                       result=adapter.run({'model':fixture,'options':opts},lambda event:json.dumps(event,allow_nan=False))
                       rows=[r for r in result.get('operations',[]) if not r.get('is_setup') and r.get('phase')!='setup' and r.get('type')!='setup']
                       pauses=[r for r in rows if isinstance(r.get('work_intervals'),list) and len(r['work_intervals'])>1]
@@ -115,6 +135,9 @@ jobs:
                   except Exception as exc:
                       passed=False
                       print(json.dumps({'scenario':mode,'orders':count,'failure':failure(exc),'pass':False}),flush=True)
+                  finally:
+                      sys.settrace(None)
+                      print(json.dumps({'scenario':mode,'orders':count,'constraint_events':[{'file':k[0],'function':k[1],'line':k[2],'kind':k[3],'code':k[4],'count':v} for k,v in events.most_common(45)]}),flush=True)
               if not passed:sys.exit(1)
           try:
               run()
@@ -123,7 +146,7 @@ jobs:
               sys.exit(1)
           PY
           overall=0
-          for variant in cold-2 cold-12 cold-12-async warm-2-12 cold-30; do
+          for variant in cold-2 cold-12; do
             echo "CERAMIC_RUNTIME_VARIANT=$variant"
             args=(-b "$stage/tmp:/tmp")
             rc=0
