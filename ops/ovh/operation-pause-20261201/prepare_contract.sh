@@ -52,62 +52,16 @@ def verify():
         if ok:Path('prepared.json').write_text(json.dumps(contract))
         steps.append('installed' if ok else 'contract_mismatch')
         assert ok
-        # On the isolated test model only, trace the first timestamp change
-        # between the native row append and its validation. This reports the
-        # responsible function, not its source, variables or private data.
-        import sys
-        seen_moves=set()
-        def trace_rows(frame,event,arg):
-            if event not in ('line','return'):
-                return trace_rows
-            if len(seen_moves)>=4:
-                return None
-            name=frame.f_code.co_name
-            if not (name.startswith('_pp_') or frame.f_code.co_filename.endswith('full_runtime_adapter.py')):
-                return trace_rows
-            # A downstream pass can copy rows. Detect the mismatch from the
-            # row's own declared intervals, rather than object identity.
-            objs=list(frame.f_locals.values())[:40]
-            if event=='return':objs.append(arg)
-            for obj in objs:
-                if isinstance(obj,dict):
-                    candidates=[obj]
-                    if isinstance(obj.get('operations'),list):
-                        candidates+=obj['operations'][:20]
-                    if isinstance(obj.get('generic_operations'),list):
-                        candidates+=obj['generic_operations'][:20]
-                elif isinstance(obj,(list,tuple)):
-                    candidates=obj[:20]
-                else:
-                    continue
-                for candidate in candidates:
-                    if not isinstance(candidate,dict) or not candidate.get('work_intervals'):
-                        continue
-                    a,b=candidate.get('start_min'),candidate.get('end_min')
-                    if a is None or b is None:continue
-                    start=candidate['work_intervals'][0]['start_min']
-                    end=candidate['work_intervals'][-1]['end_min']
-                    if abs(a-start)>1e-5 or abs(b-end)>1e-5:
-                        move=(name,frame.f_lineno)
-                        if move not in seen_moves:
-                            seen_moves.add(move)
-                            steps.append('MOVE_SITE_'+str((name,frame.f_lineno,a,b,start,end)).replace(' ',''))
-                            if len(seen_moves)==1:
-                                import traceback
-                                steps.append('MOVE_STACK_'+str([(Path(f.filename).name,f.name,f.lineno) for f in traceback.extract_stack(frame)[-7:]]).replace(' ',''))
-            return trace_rows
-        seq_key='_pp_schedule_sequence_unbatched' if callable(ga.get('_pp_schedule_sequence_unbatched')) else '_pp_schedule_sequence'
-        seq=ga[seq_key]
-        def traced_sequence(*args,**kwargs):
-            result=seq(*args,**kwargs)
-            if not any(x.startswith('NATIVE_PAUSE_ROW_') for x in steps):
-                for row in result.get('operations',[]):
-                    if row.get('work_intervals'):
-                        steps.append('NATIVE_PAUSE_ROW_'+str((row['start_min'],row['end_min'])).replace(' ',''))
-                        break
-            return result
-        ga[seq_key]=traced_sequence
-        sys.settrace(trace_rows)
+        # The prior fixture identified the exact legacy checkpoint routine.
+        # Inspect only the single scheduler function responsible for moving
+        # operation times, not application configuration or other source files.
+        import inspect,re
+        fn=adapter._pp_shift_safe_checkpoint
+        source=inspect.getsource(fn)
+        if not any(x.startswith('CHECKPOINT_CONTRACT_') for x in steps):
+            assert len(source)<18000
+            assert not re.search(r'(password|secret|token|api.key|database_url|authorization|cookie|private.key|email)',source,re.I)
+            steps.append('CHECKPOINT_CONTRACT_'+json.dumps(source))
         validate=ga['_pp_validate_generic']
         def validate_fixture(model,res):
             value=validate(model,res)
