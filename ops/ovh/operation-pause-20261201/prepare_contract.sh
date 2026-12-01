@@ -56,39 +56,45 @@ def verify():
         # between the native row append and its validation. This reports the
         # responsible function, not its source, variables or private data.
         import sys
-        watched={}
         seen_moves=set()
         def trace_rows(frame,event,arg):
             if event not in ('line','return'):
                 return trace_rows
             if len(seen_moves)>=4:
                 return None
-            if frame.f_globals is not ga:
+            name=frame.f_code.co_name
+            if not (name.startswith('_pp_') or frame.f_code.co_filename.endswith('full_runtime_adapter.py')):
                 return trace_rows
-            for key in ('row','r','op','operation','rows','operations','res','result','plan'):
-                obj=frame.f_locals.get(key)
+            # A downstream pass can copy rows. Detect the mismatch from the
+            # row's own declared intervals, rather than object identity.
+            objs=list(frame.f_locals.values())[:40]
+            if event=='return':objs.append(arg)
+            for obj in objs:
                 if isinstance(obj,dict):
                     candidates=[obj]
                     if isinstance(obj.get('operations'),list):
                         candidates+=obj['operations'][:20]
-                elif isinstance(obj,list):
+                    if isinstance(obj.get('generic_operations'),list):
+                        candidates+=obj['generic_operations'][:20]
+                elif isinstance(obj,(list,tuple)):
                     candidates=obj[:20]
                 else:
                     continue
                 for candidate in candidates:
                     if not isinstance(candidate,dict) or not candidate.get('work_intervals'):
                         continue
-                    signature=(candidate.get('start_min'),candidate.get('end_min'))
-                    if signature[0] is None or signature[1] is None:
-                        continue
-                    previous=watched.get(id(candidate))
-                    if previous is not None and previous[:2]!=signature and previous[2] is candidate:
-                        move=(frame.f_code.co_name,frame.f_lineno,previous[:2],signature)
+                    a,b=candidate.get('start_min'),candidate.get('end_min')
+                    if a is None or b is None:continue
+                    start=candidate['work_intervals'][0]['start_min']
+                    end=candidate['work_intervals'][-1]['end_min']
+                    if abs(a-start)>1e-5 or abs(b-end)>1e-5:
+                        move=(name,frame.f_lineno)
                         if move not in seen_moves:
                             seen_moves.add(move)
-                            steps.append('MOVE_SITE_'+str(move).replace(' ',''))
-                    if len(watched)<100 or id(candidate) in watched:
-                        watched[id(candidate)]=(*signature,candidate)
+                            steps.append('MOVE_SITE_'+str((name,frame.f_lineno,a,b,start,end)).replace(' ',''))
+                            if len(seen_moves)==1:
+                                import traceback
+                                steps.append('MOVE_STACK_'+str([(Path(f.filename).name,f.name,f.lineno) for f in traceback.extract_stack(frame)[-7:]]).replace(' ',''))
             return trace_rows
         seq_key='_pp_schedule_sequence_unbatched' if callable(ga.get('_pp_schedule_sequence_unbatched')) else '_pp_schedule_sequence'
         seq=ga[seq_key]
