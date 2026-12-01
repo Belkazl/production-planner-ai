@@ -130,6 +130,13 @@ try{
  assert.ok(plan?.valid,"setup rule changes are accepted by the optimizer");
  const all=[...(plan.operations||[]),...(plan.setup_operations||[]),...(plan.generic_operations||[])];
  const setups=all.filter(r=>r.is_setup===true||r.phase==="setup"||r.type==="setup");
+
+ console.log("SETUP_EDITOR_ACTUAL_TRANSITIONS",JSON.stringify({
+  start:modelFinal.start,
+  rules:modelFinal.setup_rules.map(r=>({id:r.id,equipment_ref:r.equipment_ref,parameter:r.setup_parameter,from:r.from_state,to:r.to_state,duration:r.duration_min,employee:r.employee_ref,count:r.employee_count})),
+  operations:modelFinal.technical_processes.map(p=>p.operations.map(o=>({id:o.id,parameter:o.setup_parameter,allow_interrupt:o.allow_interrupt,duration:o.duration_min}))),
+  rows:[["operations",plan.operations||[]],["setup_operations",plan.setup_operations||[]],["generic_operations",plan.generic_operations||[]]].map(([source,rows])=>({source,rows:rows.map(r=>Object.fromEntries(["order","batch_id","operation_id","phase","type","is_setup","setup_rule_id","setup_parameter","from_state","to_state","duration_min","start_min","end_min","employee_ids","equipment_ids"].filter(k=>r[k]!==undefined).map(k=>[k,r[k]])))}))
+ }));
  assert.ok(setups.length>0,"actual setup rows exist");
  assert.ok(setups.every(r=>[15,20].some(d=>Math.abs(Number(r.duration_min)-d)<1e-5)),"setup duration comes from saved rule");
  assert.ok(setups.every(r=>r.employee_ids?.includes("E1")),"setup uses selected employee");
