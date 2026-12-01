@@ -52,6 +52,24 @@ def verify():
         if ok:Path('prepared.json').write_text(json.dumps(contract))
         steps.append('installed' if ok else 'contract_mismatch')
         assert ok
+        validate=ga['_pp_validate_generic']
+        def validate_fixture(model,res):
+            value=validate(model,res)
+            if value and len(steps)<80:
+                # The only model loaded by this test is a disposable synthetic
+                # fixture. Emit bounded validation diagnostics, no source/data dumps.
+                import re
+                safe=[str(x)[:220] for x in value if isinstance(x,str) and re.fullmatch(r"[a-zA-Z0-9_ :.()/-]{1,220}",str(x))]
+                steps.append('VALIDATOR_'+str(safe).replace(' ','_'))
+            return value
+        ga['_pp_validate_generic']=validate_fixture
+        allocate=ga['_pp_allocate_operation_with_pauses']
+        def trace_fixture(ctx,order,op,earliest,rows=None):
+            value=allocate(ctx,order,op,earliest,rows)
+            if len(steps)<80 and op.get('id') in ('PACK_OP','OP_PACK','OP_SORT','OP_FINISH'):
+                steps.append('PAUSE_ALLOC_'+str((op.get('id'),round(float(earliest),6),round(float(value[0]),6),round(float(value[1]),6),bool(value[-1]))).replace(' ',''))
+            return value
+        ga['_pp_allocate_operation_with_pauses']=trace_fixture
     adapter.install_packaging_early_fit=install
     def already_installed(ga,*args,**kwargs):
         assert callable(ga.get('_pp_allocate_operation_with_pauses'))
@@ -131,6 +149,11 @@ try:
     verify()
 except Exception as error:
     steps.append(type(error).__name__ if type(error).__name__ in {'OSError','ImportError','FileNotFoundError','PermissionError','ValueError','KeyError','TypeError','FullGAError','AssertionError','ModuleNotFoundError','NameError','RuntimeError','AttributeError'} else 'failed')
+    import re,traceback
+    message=str(error)
+    if re.fullmatch(r"[a-zA-Z0-9_ :.(),;=\[\]/-]{1,400}",message):
+        steps.append('ERROR_'+message.replace(' ','_'))
+    steps.append('FRAMES_'+str([(Path(f.filename).name,f.lineno,f.name) for f in traceback.extract_tb(error.__traceback__)[-5:]]).replace(' ',''))
     raise
 finally:
     Path('qa-status').write_text(' '.join(steps))
