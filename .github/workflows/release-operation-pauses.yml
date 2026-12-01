@@ -1,0 +1,128 @@
+name: Release verified whole-operation calendar pauses
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/release-operation-pauses.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Prepare isolated fixtures
+        run: |
+          python3 ops/ovh/operation-pause-20261201/test_operation_pause_native.py
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          mkdir -m700 "$RUNNER_TEMP/pack-fixtures"
+          QA_FIXTURE_DIR="$RUNNER_TEMP/pack-fixtures" node ops/ovh/operation-split-qa-20261128/live.mjs
+      - name: Verify the native worker and install the accepted candidate
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          ssh_call(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$@"; }
+          stage="liftorbit-migration/patch-backups/native-pauses-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          remote(){ ssh_call "$USER@$HOST" "$@"; }
+          remote "umask 077; mkdir '$stage'"
+          bash ops/ovh/operation-pause-20261201/prepare_contract.sh prepare
+          for f in ops/ovh/operation-pause-20261201/operation_pause_native.py ops/ovh/operation-pause-release-20261201/patch_gantt.mjs "$(command -v node)"; do
+            remote "cat > '$stage/$(basename "$f")'" < "$f"
+          done
+          remote bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          b="$HOME/$1"
+          cd "$b"
+          worker="$HOME/liftorbit-migration/sources/current/ga/ga_workers/full_runtime_adapter.py"
+          app="$HOME/liftorbit-migration/sources/ovh-app/current"
+          bridge="$app/python-ga-upstream.mjs"
+          gantt="$app/gantt-details.js"
+          cmp "$bridge" verified-bridge-original.mjs
+          cp -p "$worker" original.py
+          cp -p "$gantt" original.js
+          chmod 700 node
+          ./node patch_gantt.mjs original.js candidate.js
+          ./node --check candidate.js
+          python3 - <<'PY'
+          import ast, json, pathlib, runpy
+          p=pathlib.Path
+          source=p("original.py").read_text()
+          helper=p("operation_pause_native.py").read_text()
+          tools=runpy.run_path("operation_pause_native.py")
+          assert source.count('_packing_helper["install_native_operation_segments"](ga, None, pins, prepared=_packing_contract)')==1
+          module=ast.parse(source)
+          checkpoint,=[x for x in module.body if isinstance(x,ast.FunctionDef) and x.name=="_pp_shift_safe_checkpoint"]
+          lines=source.splitlines(keepends=True)
+          i,j=checkpoint.lineno-1,checkpoint.end_lineno
+          lines[i:j]=[tools["patch_shift_checkpoint_source"]("".join(lines[i:j]))]
+          addition="""
+          import inspect as _pause_inspect
+          from . import constraints as _pause_constraints
+          _pause_constraints._pp_verified_staff_work_intervals = _pause_tools['verified_staff_work_intervals']
+          _pause_check = _pause_tools['patch_independent_shift_verification'](_pause_inspect.getsource(_pause_constraints._verify))
+          exec(compile(_pause_check, '<pause-aware-independent-shifts>', 'exec'), _pause_constraints.__dict__)
+          _verify = _pause_constraints._verify
+          _packing_helper['retime_paused_checkpoint_row'] = _pause_tools['retime_paused_checkpoint_row']
+          _packing_helper['_policy'] = _pause_tools['_policy']
+          _packing_helper['install_native_operation_segments'] = _pause_tools['install_native_operation_pauses']
+          """
+          candidate=("".join(lines)+"\n_pause_tools={'__name__':'operation_pause_native'}\n"
+                     +"exec(compile("+repr(helper)+", '<operation-pause-native>', 'exec'),_pause_tools)\n"
+                     +"_packing_contract="+repr(json.loads(p('prepared.json').read_text()))+"\n"+addition)
+          compile(candidate,'full_runtime_adapter.py','exec')
+          p('candidate.py').write_text(candidate)
+          PY
+          cat > apply-files.sh <<'APPLY'
+          set -euo pipefail
+          b=$PWD
+          worker="$HOME/liftorbit-migration/sources/current/ga/ga_workers/full_runtime_adapter.py"
+          app="$HOME/liftorbit-migration/sources/ovh-app/current"
+          writefile(){ local tmp; tmp=$(mktemp "$(dirname "$2")/.liftorbit-pause-XXXXXX"); cp --preserve=mode "$2" "$tmp"; cat "$1" > "$tmp"; mv -f "$tmp" "$2"; }
+          if test "$1" = install; then
+            cmp "$worker" original.py
+            cmp "$app/python-ga-upstream.mjs" verified-bridge-original.mjs
+            cmp "$app/gantt-details.js" original.js
+            touch install-started
+            writefile candidate.py "$worker"
+            writefile verified-bridge-candidate.mjs "$app/python-ga-upstream.mjs"
+            writefile candidate.js "$app/gantt-details.js"
+          else
+            test -f install-started || exit 0
+            writefile original.py "$worker"
+            writefile verified-bridge-original.mjs "$app/python-ga-upstream.mjs"
+            writefile original.js "$app/gantt-details.js"
+          fi
+          sudo -n /usr/local/sbin/liftorbit-ops update >"$b/$1-update.log" 2>&1
+          for i in $(seq 1 48); do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+          APPLY
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
+          REMOTE
+          if remote "cd '$stage' && bash apply-files.sh install" && node ops/ovh/operation-pause-release-20261201/live.mjs; then
+            echo ONE_OPERATION_PAUSE_RELEASE_ACCEPTED
+          else
+            remote "cd '$stage' && bash apply-files.sh rollback"
+            echo ONE_OPERATION_PAUSE_RELEASE_ROLLED_BACK
+            exit 1
+          fi
