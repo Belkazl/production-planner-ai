@@ -53,6 +53,28 @@ def verify():
         if ok: Path('prepared.json').write_text(json.dumps(contract))
         steps.append('installed' if ok else 'contract_mismatch')
         assert ok
+        if model.get('orders') and model['orders'][0].get('id')=='FRACTION-QA':
+            # Synthetic fixture only. Report native allocation decisions,
+            # without copying private runtime source or account data.
+            base_alloc=ga['_pp_schedule_operation']
+            base_segments=ga['_pp_allocate_operation_segments']
+            def trace_native(ctx,order,op,earliest):
+                try:
+                    out=base_alloc(ctx,order,op,earliest)
+                    if op.get('id')=='OP_PACK' and len(steps)<160:
+                        steps.append('ALLOC_'+str((round(float(order.get('quantity',0)),9),round(float(earliest),9),round(float(op.get('duration_min',0)),9),round(float(out[0]),9),round(float(out[1]),9))).replace(' ',''))
+                    return out
+                except RuntimeError:
+                    if op.get('id')=='OP_PACK' and len(steps)<160:
+                        steps.append('ALLOC_native_rejected')
+                    raise
+            ga['_pp_schedule_operation']=trace_native
+            def trace_segments(ctx,order,op,earliest,rows=None):
+                out=base_segments(ctx,order,op,earliest,rows)
+                if op.get('id')=='OP_PACK' and len(steps)<160:
+                    steps.append('SEGMENTS_'+str((round(float(earliest),9),len(out),[(round(float(r[0]),9),round(float(r[1]),9)) for r in out])).replace(' ',''))
+                return out
+            ga['_pp_allocate_operation_segments']=trace_segments
     adapter.install_packaging_early_fit=install
     def already_installed(ga,*args,**kwargs):
         assert callable(ga.get('_pp_allocate_operation_segments'))
@@ -142,6 +164,7 @@ def verify():
     # fixed-duration working-time profiles through the actual native allocator.
     for key,fixed in [('fractional-rate',False),('fractional-fixed',True)]:
         model=json.loads(Path('setup-exact.json').read_text())
+        model['orders'][0]['id']='FRACTION-QA'
         model['technical_processes'][0]['operations'][0]['duration_min']=210+1/3
         model['technical_processes'][0]['operations'][1].update(id='OP_PACK',name='QA packing',allow_interrupt=True,duration_min=30)
         for field in ('equipment','autoclaves'):
