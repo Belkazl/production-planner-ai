@@ -59,8 +59,10 @@ def _machine_map(ctx):
 def _policy(op):
     if "allow_interrupt" in op:
         return op["allow_interrupt"] is True
-    if "allow_split" in op:
-        return op["allow_split"] is True
+    if op.get("allow_split") is True:
+        return True
+    # Product partitioning is independent of working-time pauses.
+    # The explicit allow_interrupt flag is the authoritative opt-out.
     # Existing processes without a split flag keep a conservative migration
     # default for quantity-based packing and quality sorting only. All other
     # operations may opt in explicitly; timing calculation mode alone never

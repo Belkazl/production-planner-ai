@@ -1,0 +1,34 @@
+name: Verify one-operation calendar pauses before release
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-operation-pauses.yml, 'ops/ovh/operation-pause-20261201/**']
+permissions: {contents: read}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Unit and syntax checks
+        run: |
+          python3 ops/ovh/operation-pause-20261201/test_operation_pause_native.py
+          node --check ops/ovh/operation-pause-20261201/patch_pause_bridge.cjs
+          node --check ops/ovh/operation-pause-20261201/check_application.cjs
+          bash -n ops/ovh/operation-pause-20261201/prepare_contract.sh
+      - name: Obtain isolated normalized synthetic models
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          mkdir -m700 "$RUNNER_TEMP/pack-fixtures"
+          QA_FIXTURE_DIR="$RUNNER_TEMP/pack-fixtures" node ops/ovh/operation-split-qa-20261128/live.mjs
+      - name: Test full native runtime and existing web validator privately on OVH
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/operation-pause-20261201/prepare_contract.sh

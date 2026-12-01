@@ -134,6 +134,11 @@ class PauseTests(unittest.TestCase):
         self.assertEqual(result["operations"][-1]["start_min"],300)
         self.assertNotIn("work_intervals",result["operations"][-1])
 
+    def test_legacy_no_product_split_does_not_forbid_pauses(self):
+        model=fixture()
+        model["technical_processes"][0]["operations"][1]["allow_split"]=False
+        self.assert_fractional(self.solve(model))
+
     def test_explicit_no_pause(self):
         model=fixture(permission=False)
         row=self.solve(model)["operations"][-1]
