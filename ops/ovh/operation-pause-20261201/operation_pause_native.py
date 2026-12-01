@@ -468,7 +468,11 @@ def allocate_operation_with_pauses(native,ctx,order,op,earliest,history=None):
             if not _setup_window_safe(ctx,op,order,eids,qids,start,end,history,[]):
                 continue
             trial=_copy_context(ctx)
-            _set_virtual_window(trial,eids,qids,start,start+duration+CLOCK_EPS)
+            # The native availability index uses whole-minute buckets. Cover
+            # both boundary buckets in this disposable timing probe. The
+            # actual calendar spans and exact native timestamps are checked
+            # independently before any reservation is committed.
+            _set_virtual_window(trial,eids,qids,math.floor(start),math.ceil(start+duration)+CLOCK_EPS)
             try:
                 # The native allocator sees the full ORIGINAL quantity,
                 # operation duration and material requirements exactly once.
