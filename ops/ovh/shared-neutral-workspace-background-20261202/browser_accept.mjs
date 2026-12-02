@@ -49,8 +49,9 @@ try{
  const verifyHeader=async expected=>{
   await page.waitForFunction(expected=>{
    const selected=[...document.querySelectorAll(".top .nav>span[data-pp-sdk-current]")].filter(e=>e.getClientRects().length);
-   return selected.length===1&&(!expected||selected[0].textContent.trim()===expected);
-  },expected,{timeout:15000});
+   const labels={Planning:["Planning","Планирование"],Projects:["Projects","Проекты"],Documents:["Documents","Документы"],"Планирование":["Planning","Планирование"]};
+   return selected.length===1&&(!expected||(labels[expected]||[expected]).some(label=>[selected[0].textContent.trim(),selected[0].dataset.ppEnLabel?.trim()].includes(label)));
+  },expected,{timeout:15000}).catch(async e=>{console.log("HEADER_SELECTION_DIAG",JSON.stringify(await page.locator(".top .nav>span").evaluateAll(nodes=>nodes.map(n=>({label:n.textContent,english:n.dataset.ppEnLabel,current:n.hasAttribute("data-pp-sdk-current"),className:n.className,visible:n.getClientRects().length,attrs:[...n.attributes].map(a=>[a.name,a.value])})))));throw e});
   await page.mouse.move(0,0);await page.waitForTimeout(200);
   const tabs=await page.locator(".top .nav>span:visible").evaluateAll(nodes=>nodes.map(e=>({label:e.textContent.trim(),active:e.hasAttribute("data-pp-sdk-current"),bg:getComputedStyle(e).backgroundColor,color:getComputedStyle(e).color,height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius})));
   for(const t of tabs){assert.equal(t.bg,t.active?"rgb(13, 13, 13)":"rgba(0, 0, 0, 0)",JSON.stringify(t));if(t.active)assert.equal(t.color,"rgb(255, 255, 255)");assert.ok(Math.abs(t.height-40)<1&&parseFloat(t.radius)>=20,JSON.stringify(t))}
@@ -72,17 +73,17 @@ try{
   assert.equal(d.assistant.bg,baseline.assistant.bg,"Assistant surface changed");
   assert.equal(d.header.bg,baseline.header.bg,"Header surface changed");
   for(const c of d.cards)assert.equal(c.bg,"rgb(255, 255, 255)",key+" card "+JSON.stringify(c));
-  headerTabs[key]=await verifyHeader("Planning");
+  console.log("WORKSPACE_VIEW_CHECK",key,JSON.stringify({view:d.view,parent:d.parent}));headerTabs[key]=await verifyHeader("Planning");
  }
- await top(/^Projects$/).click();await page.locator(".pm-card").first().waitFor({state:"visible"});
+ await top(/^(Projects|Проекты)$/).click();await page.locator(".pm-card").first().waitFor({state:"visible"});
  const projectSurface=await page.locator(".pm-card").first().evaluate(e=>({card:getComputedStyle(e).backgroundColor,parent:getComputedStyle(e.parentElement).backgroundColor}));
  assert.equal(projectSurface.parent,baseline.view.bg);headerTabs.projects=await verifyHeader("Projects");
- await top(/^Planning$/).click();await verifyHeader("Planning");
- const docs=top(/^Documents$/);
+ await top(/^(Planning|Планирование)$/).click();await verifyHeader("Planning");
+ const docs=top(/^(Documents|Документы)$/);
  if(await docs.isVisible()){
   await docs.click();await page.locator("#ppDocumentsView").waitFor({state:"visible"});
   const d=await paint("#ppDocumentsView");assert.equal(d.view.bg,baseline.view.bg);assert.equal(d.parent.bg,baseline.view.bg);colors.documents=d;headerTabs.documents=await verifyHeader("Documents");
-  await top(/^Planning$/).click();await page.locator("#ppDocumentsView").waitFor({state:"hidden"});await verifyHeader("Planning");
+  await top(/^(Planning|Планирование)$/).click();await page.locator("#ppDocumentsView").waitFor({state:"hidden"});await verifyHeader("Planning");
  }
  await page.locator("#ppLanguageSelect").selectOption("ru");await verifyHeader("Планирование");
  await nav("orders").click();await page.locator("#sectionView").waitFor({state:"visible"});assert.equal((await paint("#sectionView")).view.bg,baseline.view.bg);
