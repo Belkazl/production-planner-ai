@@ -110,7 +110,7 @@ try{
   await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
  });
  await page.reload({waitUntil:"domcontentloaded",timeout:90000});
- await page.waitForFunction(()=>window.__PP_FRESH_OPTIMIZER_DEBUG__ &&
+ await page.waitForFunction(()=>window.__PP_FRESH_RESET_TRANSPORT_V1__ &&
   document.getElementById("ppOptimizerStartOver") &&
   window.__PP_OPTIMIZER_DEPTH__?.installed===true&&typeof model==="object"&&model?.orders?.length===6&&!!localStorage.getItem("prodplan.project.active.v2"),null,{timeout:45000});
  await page.waitForFunction(()=>window.__PP_STOP_DEBUG__?.().reconnecting===false,
@@ -167,7 +167,7 @@ try{
  const unavailable=async route=>{denied++;await route.fulfill({status:denied===2?200:502,contentType:"application/json",body:""})};
  await page.route("**/api/optimizer-reset",unavailable);
  await button.click({timeout:20000});
- await page.waitForFunction(()=>window.__PP_FRESH_OPTIMIZER_DEBUG__().resetting===false&&/temporarily unavailable|временно недоступен/i.test(document.getElementById("validator").textContent),null,{timeout:20000});
+ await page.waitForFunction(()=>window.__PP_FRESH_RESET_TRANSPORT_V1__?.().resetting===false&&/temporarily unavailable|временно недоступен/i.test(document.getElementById("validator").textContent),null,{timeout:20000});
  const retained=await page.evaluate(()=>({
   active:localStorage.getItem("prodplan.project.active.v2"),
   data:localStorage.getItem("prodplan.projects.v2"),
