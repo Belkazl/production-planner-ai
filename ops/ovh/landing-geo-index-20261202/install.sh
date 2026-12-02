@@ -53,7 +53,7 @@ cp -p "$active" "$backup/Caddyfile"
 cp -p "$template" "$backup/Caddyfile.production"
 printf '%s\n' "$old_image" > "$backup/old-image"
 # Fetch the immutable patch already accepted by the isolated test.
-patchref=6e970a012c8f7fb1600d7bf45610e7c54a1d1754
+patchref=d52e101a20fe8fcb21af28d0dba088b835831672
 curl -fsSL --max-time 30 "https://raw.githubusercontent.com/Belkazl/production-planner-ai/$patchref/ops/ovh/landing-geo-index-20261202/patch.py" -o "$backup/patch.py"
 { curl -fsS --max-time 20 https://www.cloudflare.com/ips-v4; echo; curl -fsS --max-time 20 https://www.cloudflare.com/ips-v6; echo; } > "$backup/cloudflare-ranges"
 python3 "$backup/patch.py" landing "$source" "$backup/server.next.ts"
