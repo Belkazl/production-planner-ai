@@ -17,6 +17,7 @@ assert(s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"));
   const p=await b.newPage();
   const ids=["dur","cycles","waitKpi","idleKpi"],deltas=["durDelta","cyclesDelta","waitDelta","idleDelta"];
   await p.route("https://unit.liftorbit.test/**",r=>r.fulfill({contentType:"text/html",body:'<!doctype html><button id="opt">Optimize</button><button id="ppOptimizerStartOver">Start</button><div id="ppGanttToolV2"></div>'+[...ids,...deltas].map(x=>'<div id="'+x+'">OLD</div>').join("")}));
+  p.on("pageerror",e=>console.log("FRESH_KPI_QA_PAGE_ERROR",String(e)));
   await p.goto("https://unit.liftorbit.test");
   await p.evaluate(()=>{
    localStorage.setItem("prodplan.project.active.v2","P");
@@ -55,12 +56,25 @@ assert(s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"));
    await p.evaluate(({values,end})=>{
     const [duration_minutes,batch_count,operator_wait_minutes,machine_idle_minutes]=values;
     window.__qa.sse.send("preview",{job_id:"fresh-job",plan:{
-     partial:true,_pp_preview_limited:true,
+     valid:true,ok:true,partial:true,_pp_preview_limited:true,_pp_preview_rows:1,_pp_preview_per_row:10,_pp_preview_production_count:1,_pp_preview_setup_count:0,
      _pp_preview_kpis:{duration_minutes,batch_count,operator_wait_minutes,machine_idle_minutes},
      operations:[{order:"A",start_min:0,end_min:end,equipment_ids:["E"]}]
     }});
    },{values,end});
-   await p.waitForFunction(({values})=>["dur","cycles","waitKpi","idleKpi"].every((id,i)=>document.getElementById(id).textContent===String(values[i])),{values});
+   try{
+    await p.waitForFunction(({values})=>["dur","cycles","waitKpi","idleKpi"].every((id,i)=>document.getElementById(id).textContent===String(values[i])),{values},{timeout:8000});
+   }catch(e){
+    console.log("FRESH_KPI_PREVIEW_DIAGNOSTICS",JSON.stringify(await p.evaluate(()=>({
+     sse:window.__PP_SSE_PROGRESS_V1__?.state,updates:window.__qa.updates,gantt:window.__qa.gantt,
+     listeners:[...window.__qa.sse.listeners.keys()],
+     displayed:["dur","cycles","waitKpi","idleKpi"].map(id=>document.getElementById(id)?.textContent)
+    }))));
+    const start=stream.indexOf("function sameCandidate"),end=stream.indexOf("const virtualStatus",start);
+    console.log("FRESH_KPI_LIVE_PREVIEW_RENDER_PATH",stream.slice(start,end));
+    const cs=stream.indexOf('stream.addEventListener("preview"');
+    console.log("FRESH_KPI_LIVE_PREVIEW_EVENT_PATH",stream.slice(cs,cs+600));
+    throw e;
+   }
    for(const id of deltas){
     assert.equal(await p.locator("#"+id).isVisible(),false,"No comparison during a fresh calculation");
     assert.equal(await p.locator("#"+id).textContent(),"");
