@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: liftorbit-production-etalon-repair
+  group: ${{ github.event_name == 'pull_request' && format('liftorbit-fresh-reset-pr-{0}', github.ref) || 'liftorbit-production-etalon-repair' }}
   cancel-in-progress: false
 jobs:
   verify:
