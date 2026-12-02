@@ -50,7 +50,7 @@ try{
    const code=s[2],id=s[1].slice(0,150);
    if(/projectManagerJsV2|ppProjectsSdkJs/.test(id)){
     const lines=code.split("\n");
-    for(const [i,l] of lines.entries())if(/pm-name|pm-modal|pm-dialog|pm-status|Переименовать проект|Новое производство|Создайте отдельное производство|model ready|Модель готова|New project/i.test(l))console.log("PROJECT_SOURCE",id,i,l.slice(0,1800));
+    for(const [i,l] of lines.entries())if(/pm-name|pm-modal|pm-dialog|pm-status|modal\(|Переименовать проект|Удалить|Удаление|Новое производство|Создайте отдельное производство|model ready|Модель готова|New project/i.test(l))console.log("PROJECT_SOURCE",id,i,l.slice(0,1800));
    }
   }
   for(const m of html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi)){
@@ -67,6 +67,7 @@ try{
  const card=page.locator(".pm-card:visible").first();
  if(await card.count()){
   const rename=card.locator('button[data-action="rename"],button[data-action="name"]').first();
-  if(await rename.count()){await rename.click();await page.waitForTimeout(300);console.log("RENAME_DOM",JSON.stringify(await page.evaluate(()=>[...document.querySelectorAll('dialog,[role=dialog],[aria-modal=true],[class*="modal"],[class*="dialog"],[id*="Modal"],[id*="Dialog"]')].filter(e=>e.getClientRects().length).map(e=>e.outerHTML.slice(0,5000)).slice(0,8))))}
+  if(await rename.count()){await rename.click();await page.waitForTimeout(200);console.log("RENAME_DOM",await page.locator(".pm-modal:visible").innerText());await page.locator(".pm-modal [data-cancel]").click()}
+  await card.locator('[data-action="delete"]').click();await page.waitForTimeout(200);console.log("DELETE_DOM",JSON.stringify(await page.locator(".pm-modal:visible").evaluate(e=>e.outerHTML)));await page.locator(".pm-modal [data-cancel]").click();
  }
 }finally{await browser.close()}
