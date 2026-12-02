@@ -20,6 +20,7 @@ export function patchSource(source){
  let next=handler.slice(0,first)+'  const project=currentProject();\n  restartScope(project);\n  await requestFreshReset(project);\n  restartScope(project);\n'+handler.slice(last);
  assert.equal(next.split("window.__ppFreshRestartProject=currentProject();").length,2,"Project scope assignment drift");
  next=next.replace("window.__ppFreshRestartProject=currentProject();","window.__ppFreshRestartProject=project;");
+ next=next.replace("  window.__ppFreshReferencePlan=null;","  window.__ppFreshDisplayBaseline=null;\n  window.__ppFreshReferencePlan=null;");
  // The existing successful path, fresh Gantt clearing, first baseline and
  // optimizer click chain stay intact. A failed reset must never enter it.
  const catchText=/const text="Не удалось начать заново: "\+String\(err\?\.message\|\|err\);/;
