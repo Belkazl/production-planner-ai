@@ -7,7 +7,7 @@ command -v docker >/dev/null
 command -v python3 >/dev/null
 command -v systemctl >/dev/null
 test -f /opt/liftorbit/full.compose.yml
-collector_ref=ddaae50215143bd2016b2ffb6231f838e6091248
+collector_ref=5c0a041ced53e270cb74c40c075dc0038daf5cb4
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL --max-time 30 "https://raw.githubusercontent.com/Belkazl/production-planner-ai/$collector_ref/ops/ovh/registration-statistics-20261202/collect.py" -o "$tmp/collect.py"
