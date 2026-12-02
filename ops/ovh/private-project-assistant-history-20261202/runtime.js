@@ -15,7 +15,10 @@ function normalize(raw){
  }catch{return empty()}
 }
 let project="",store=empty(),ready=false,loading=false,rendering=false,epoch=0,dirty=false,saveError=false,sessionInvalid=false,queue=Promise.resolve(),currentLoad=null;
-const pending=new Map(),versions=new Map();
+const pending=new Map();
+const PROJECTS_KEY="prodplan.projects.v2";
+function ownRecords(){const rows=JSON.parse(localStorage.getItem(PROJECTS_KEY)||"[]");if(!Array.isArray(rows))throw Error("invalid_project_store");return rows}
+function historyFromStorage(storage,id){const rows=JSON.parse(storage?.[PROJECTS_KEY]||"[]");const p=rows.find(p=>String(p.id)===id);return p?.assistantChats?JSON.stringify(p.assistantChats):null}
 let historyMenu,newButton,status;
 const originalSync=assistantSyncProject,originalBubble=assistantBubble;
 const originalSend=sendChat;
@@ -49,7 +52,7 @@ function draw(){
 }
 function updateControls(){
  if(!newButton||!historyMenu)return;
- const busy=assistantState.busy||window.__ppGroqApplyingEdit||loading||!ready||!project;
+ const busy=assistantState.busy||window.__ppGroqApplyingEdit||loading||!ready||!project||sessionInvalid;
  newButton.disabled=!!busy;historyMenu.disabled=!!busy||!store.chats.length;
  newButton.textContent=tr("New chat","Новый чат");
  newButton.title=tr("Start a new chat; previous conversations are kept.","Начать новый диалог; предыдущие сохраняются.");
@@ -62,7 +65,7 @@ function updateControls(){
 }
 function invalidateSession(){
  if(sessionInvalid)return;
- sessionInvalid=true;epoch++;ready=false;loading=false;saveError=true;store=empty();
+ sessionInvalid=true;epoch++;ready=false;loading=false;saveError=true;store=empty();pending.clear();
  assistantState.sequence++;assistantState.history=[];draw()
 }
 async function checkSession(){
@@ -73,26 +76,48 @@ async function checkSession(){
   return r.ok
  }catch{return false}
 }
-async function request(method,id,data){
- const r=await fetch("/api/assistant-history?projectId="+encodeURIComponent(id),{method,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json","X-PP-Chat-Session":SESSION},...(method==="POST"?{body:JSON.stringify({projectId:id,history:data,expected:versions.get(id)})}:{}) ,signal:AbortSignal.timeout(20000)});
+async function request(method,id){
+ const r=await fetch("/api/assistant-history?projectId="+encodeURIComponent(id),{method,credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json","X-PP-Chat-Session":SESSION},signal:AbortSignal.timeout(20000)});
  if(!r.ok){if(r.status===401||r.status===403)invalidateSession();const e=Error("chat_history_"+r.status);e.status=r.status;throw e}
  const d=await r.json();if(!d.ok||typeof d.etag!=="string")throw Error("chat_history_rejected");return d;
 }
+async function confirmNativeSave(){
+ // The existing db-persistence shim drains all pending snapshot writes before
+ // GET. Never send a partial DB snapshot or write the database independently.
+ const r=await fetch("/api/db-storage",{credentials:"same-origin",cache:"no-store",headers:{"Accept":"application/json","X-PP-Chat-Session":SESSION},signal:AbortSignal.timeout(30000)});
+ if(!r.ok){if(r.status===401||r.status===403)invalidateSession();throw Error("chat_native_save_"+r.status)}
+ const d=await r.json();if(!d.storage||typeof d.storage!=="object")throw Error("chat_native_save_unconfirmed");return d.storage;
+}
 function persist(){
- if(!ready||!project)return;
- const id=project,at=epoch,snapshot=JSON.stringify(store);pending.set(id,snapshot);dirty=true;saveError=false;updateControls();
+ if(!ready||!project||sessionInvalid)return;
+ const id=project,at=epoch,snapshot=JSON.stringify(store);pending.set(id,snapshot);dirty=true;saveError=false;
+ try{
+  const rows=ownRecords(),p=rows.find(p=>String(p.id)===id);
+  if(!p||ownProject()!==id)throw Error("project_not_found");
+  // Only this property changes; revision, model, orders, plans and other
+  // projects remain exactly as held by the native planner.
+  p.assistantChats=JSON.parse(snapshot);
+  localStorage.setItem(PROJECTS_KEY,JSON.stringify(rows));
+ }catch(e){saveError=true;updateControls();console.warn("PP_CHAT_SAVE_FAILED",String(e));return}
+ updateControls();
  queue=queue.catch(()=>{}).then(async()=>{
+  if(sessionInvalid)return;
   try{
-   const result=await request("POST",id,snapshot);versions.set(id,result.etag);
-   if(pending.get(id)===snapshot)pending.delete(id);
-   if(project===id&&epoch===at&&JSON.stringify(store)===snapshot){dirty=false;saveError=false;updateControls()}
+   const saved=await confirmNativeSave();
+   const latest=pending.get(id);
+   if(latest&&historyFromStorage(saved,id)===latest)pending.delete(id);
+   else if(latest===snapshot)throw Error("chat_native_save_unconfirmed");
+   if(project===id&&epoch===at&&!pending.has(id)){dirty=false;saveError=false;updateControls()}
   }catch(e){if(project===id&&epoch===at){dirty=true;saveError=true;updateControls()}console.warn("PP_CHAT_SAVE_FAILED",String(e));throw e}
  });
- // Keep rejection observable without an unhandled promise; the next edit or
- // retry resends the complete conversation snapshot.
  queue.catch(()=>{});
 }
 function importLegacy(html){
+ if(Array.isArray(html)){
+  const ms=html.filter(m=>m&&["user","assistant","note"].includes(m.role)).map(m=>({role:m.role,content:String(m.text??m.content??""),at:String(m.at||"")})).filter(m=>m.content);
+  if(ms.length){const c=createChat();c.messages=ms;c.title=ms.find(m=>m.role==="user")?.content.slice(0,70)||tr("Previous conversation","Предыдущий диалог")}
+  return
+ }
  if(typeof html!=="string"||!html||html.length>2000000)return;
  const doc=new DOMParser().parseFromString(html,"text/html"),nodes=Array.from(doc.querySelectorAll(".bubble"));
  let seenUser=false;
@@ -106,12 +131,14 @@ async function load(id){
   await queue.catch(()=>{});
   if(epoch!==version||project!==id)return;
   if(!id){ready=true;loading=false;draw();return}
+  await confirmNativeSave();
+  if(epoch!==version||project!==id)return;
   let d;
   for(let n=0;n<3;n++){
    try{d=await request("GET",id);break}catch(e){if(![404,502,503,504].includes(e.status)||n===2)throw e;await new Promise(r=>setTimeout(r,350*(n+1)));if(epoch!==version||project!==id)return}
   }
   if(epoch!==version||project!==id||ownProject()!==id)return;
-  const unsaved=pending.get(id);if(!unsaved||!versions.has(id))versions.set(id,d.etag);store=normalize(unsaved||d.history);if(!unsaved&&!d.history&&d.legacy)importLegacy(d.legacy);
+  const unsaved=pending.get(id);store=normalize(unsaved||d.history);if(!unsaved&&!d.history&&d.legacy)importLegacy(d.legacy);
   ready=true;loading=false;draw();if(unsaved||!d.history&&store.chats.length)persist();
  }catch(e){if(epoch===version&&project===id){loading=false;ready=false;saveError=true;draw();console.warn("PP_CHAT_LOAD_FAILED",String(e))}}
 }
