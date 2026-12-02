@@ -64,6 +64,11 @@ const base="https://app.liftorbit.app";
 // The browser opens its single SSE connection BEFORE the account POST
 // has created a worker job. It must receive HTTP 200, not repeated 409s.
 const sse=await upstream.fetch(new Request(base+"/api/plan-events",{method:"GET"}));
+const idle=await upstream.fetch(new Request(base+"/api/plan-progress",{method:"GET"}));
+assert.equal(idle.status,200);
+const idleData=await idle.json();
+assert.equal(idleData.running,false,"a connected SSE stream is not itself a running optimizer");
+assert.equal(starts,0,"initial progress must not create a job");
 assert.equal(sse.status,200);
 assert.match(sse.headers.get("content-type"),/text\/event-stream/);
 const start=await upstream.fetch(new Request(base+"/api/plan",{
@@ -83,7 +88,24 @@ while(Date.now()<deadline){
   buffer=buffer.slice(index+2);
   const type=lines.find(x=>x.startsWith("event: "))?.slice(7);
   const data=lines.find(x=>x.startsWith("data: "))?.slice(6);
-  if(type&&data)seen.push({type,data:JSON.parse(data)});
+  if(type&&data){
+   const event=JSON.parse(data);
+   seen.push({type,data:event});
+   if(type==="candidate_metrics"&&event.sequence===1){
+    const status=await upstream.fetch(new Request(base+"/api/plan-progress",{method:"GET"}));
+    assert.equal(status.status,200);
+    const running=await status.json();
+    assert.equal(running.running,true);
+    assert.equal(running.job_id,jobId);
+    assert.equal(running.candidate_preview,null);
+    assert.equal(running.best_preview,null);
+    assert.equal(running.result,null);
+    assert.equal(running.candidate_metrics.job_id,jobId);
+    assert.deepEqual(Object.keys(running.candidate_metrics.metrics).sort(),[...fields].sort());
+    assert.equal(starts,1,"status requests do not create an extra optimizer");
+    console.log("CANDIDATE_METRICS_REST_RUNNING_PASS");
+   }
+  }
  }
 }
 console.log("SSE_EARLY_STREAM_AUDIT",JSON.stringify({events:seen.map(x=>({type:x.type,percent:x.data?.percent,reason:x.data?.reason,ops:x.data?.plan?.operations?.length})),readStatus,state,starts}));
