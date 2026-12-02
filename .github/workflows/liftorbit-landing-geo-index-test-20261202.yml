@@ -31,6 +31,7 @@ jobs:
       - name: Patch original landing release and validate edge config
         run: |
           set -euo pipefail
+          bash -n ops/ovh/landing-geo-index-20261202/install.sh
           script=ops/ovh/landing-geo-index-20261202/patch.py
           python3 "$script" landing landing-fixture/server.ts "$RUNNER_TEMP/server.ts"
           mv "$RUNNER_TEMP/server.ts" landing-fixture/server.ts
