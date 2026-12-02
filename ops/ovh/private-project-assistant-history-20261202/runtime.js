@@ -15,7 +15,8 @@ function normalize(raw){
  return {version:1,active:chats.some(c=>c.id===x.active)?x.active:null,chats}
  }catch{return empty()}
 }
-let project="",store=empty(),ready=false,loading=false,rendering=false,epoch=0,dirty=false,saveError=false,identity=null,queue=Promise.resolve(),currentLoad=null;
+let project="",store=empty(),ready=false,loading=false,rendering=false,epoch=0,dirty=false,saveError=false,queue=Promise.resolve(),currentLoad=null;
+const pending=new Map();
 let historyMenu,newButton,status;
 const originalSync=assistantSyncProject,originalBubble=assistantBubble;
 const originalSend=sendChat;
@@ -42,7 +43,7 @@ function draw(){
  try{root.replaceChildren();const c=active();
  if(c?.messages.length)for(const m of c.messages)root.append(makeBubble(m));
  else if(ready){const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=project?legacyWelcome():tr("Open a project to use the assistant.","Откройте проект, чтобы использовать AI-помощник.");root.append(e)}
- else{const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=tr("Loading conversation…","Загрузка диалога…");root.append(e)}
+ else{const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=saveError?tr("Could not load conversation. Click Retry.","Не удалось загрузить диалог. Повторите попытку."):tr("Loading conversation…","Загрузка диалога…");root.append(e)}
  root.scrollTop=root.scrollHeight;modelContext()
  }finally{rendering=false}
  updateControls();
@@ -58,19 +59,20 @@ function updateControls(){
  if(historyMenu.dataset.signature!==sig){historyMenu.replaceChildren();for(const c of options){const o=document.createElement("option");o.value=c.id;o.textContent=c.name;historyMenu.append(o)}historyMenu.dataset.signature=sig}
  historyMenu.value=store.active||"";
  historyMenu.title=tr("Chat history for this project","История диалогов этого проекта");
- if(status)status.textContent=saveError?tr("History not saved. Retry before leaving.","История не сохранена. Повторите попытку перед выходом."):dirty?tr("Saving…","Сохранение…"):"";
+ if(status)status.textContent=saveError?(ready?tr("History not saved. Retry before leaving.","История не сохранена. Повторите попытку перед выходом."):tr("Retry loading history","Повторить загрузку истории")):dirty?tr("Saving…","Сохранение…"):"";
 }
 async function request(method,id,data){
- const r=await fetch("/api/assistant-history",{method,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json","X-PP-Chat-Session":SESSION},...(method==="POST"?{body:JSON.stringify({projectId:id,history:data})}:{}) ,signal:AbortSignal.timeout(20000)});
+ const r=await fetch("/api/assistant-history?projectId="+encodeURIComponent(id),{method,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json","X-PP-Chat-Session":SESSION},...(method==="POST"?{body:JSON.stringify({projectId:id,history:data})}:{}) ,signal:AbortSignal.timeout(20000)});
  if(!r.ok)throw Error("chat_history_"+r.status);
  const d=await r.json();if(!d.ok)throw Error("chat_history_rejected");return d;
 }
 function persist(){
  if(!ready||!project)return;
- const id=project,at=epoch,snapshot=JSON.stringify(store);dirty=true;saveError=false;updateControls();
+ const id=project,at=epoch,snapshot=JSON.stringify(store);pending.set(id,snapshot);dirty=true;saveError=false;updateControls();
  queue=queue.catch(()=>{}).then(async()=>{
   try{
    await request("POST",id,snapshot);
+   if(pending.get(id)===snapshot)pending.delete(id);
    if(project===id&&epoch===at&&JSON.stringify(store)===snapshot){dirty=false;saveError=false;updateControls()}
   }catch(e){if(project===id&&epoch===at){dirty=true;saveError=true;updateControls()}console.warn("PP_CHAT_SAVE_FAILED",String(e));throw e}
  });
@@ -93,8 +95,8 @@ async function load(id){
   if(!id){ready=true;loading=false;draw();return}
   const d=await request("GET",id);
   if(epoch!==version||project!==id||ownProject()!==id)return;
-  store=normalize(d.history);if(!d.history&&d.legacy)importLegacy(d.legacy);
-  ready=true;loading=false;draw();if(!d.history&&store.chats.length)persist();
+  const unsaved=pending.get(id);store=normalize(unsaved||d.history);if(!unsaved&&!d.history&&d.legacy)importLegacy(d.legacy);
+  ready=true;loading=false;draw();if(unsaved||!d.history&&store.chats.length)persist();
  }catch(e){if(epoch===version&&project===id){loading=false;ready=false;saveError=true;draw();console.warn("PP_CHAT_LOAD_FAILED",String(e))}}
 }
 function sync(){
@@ -167,7 +169,7 @@ function mount(){
  }).observe(root,{childList:true});
  window.addEventListener("storage",()=>sync());
  setInterval(()=>{sync();updateControls()},500);
- window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+ window.addEventListener("beforeunload",e=>{if(pending.size){e.preventDefault();e.returnValue=""}});
  draw();sync()
 }
 window.__PP_PRIVATE_CHAT_V1__={version:1,ready:()=>ready,project:()=>project,flush:()=>queue,chat:()=>active()?.id||null};
