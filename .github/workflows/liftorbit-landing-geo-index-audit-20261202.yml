@@ -1,0 +1,53 @@
+name: LiftOrbit landing geo-index read-only preflight
+on:
+  push:
+    branches: [audit/landing-geo-index-20261202]
+    paths:
+      - .github/workflows/liftorbit-landing-geo-index-audit-20261202.yml
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Inspect landing source and deployment capability
+        env:
+          OVH_HOST: ${{ vars.OVH_HOST }}
+          OVH_USER: ${{ vars.OVH_USER }}
+          OVH_SSH_PRIVATE_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          OVH_SSH_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for p in / /robots.txt /sitemap.xml; do
+            echo "PUBLIC $p"
+            curl -sS -D - -o /dev/null --max-time 10 "https://liftorbit.app$p" | grep -Ei '^(HTTP/|cf-ray:|x-robots-tag:|content-type:)' || true
+          done
+          test "$OVH_HOST" = 51.255.163.121
+          test "$OVH_USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$OVH_SSH_PRIVATE_KEY" > "$d/key"
+          printf '%s\n' "$OVH_SSH_KNOWN_HOSTS" > "$d/known"
+          unset OVH_SSH_PRIVATE_KEY OVH_SSH_KNOWN_HOSTS
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=15 "$OVH_USER@$OVH_HOST" 'python3 -' <<'REMOTE'
+          import os, pathlib, subprocess
+          for root in ("/opt/liftorbit/sources","/home/liftorbit-ci/liftorbit-migration/sources","/home/ubuntu/liftorbit-staging"):
+              for current, dirs, files in os.walk(root):
+                  dirs[:]=[d for d in dirs if not d.startswith(".") and d not in ("node_modules","secrets","backups")]
+                  if "server.ts" in files:
+                      p=pathlib.Path(current)/"server.ts"
+                      try: s=p.read_text()
+                      except OSError: continue
+                      if "previewGate" in s:
+                          print("LANDING",p,"writable",os.access(p,os.W_OK),"parent",os.access(p.parent,os.W_OK),"country", "cf-ipcountry" in s.lower())
+          for path in ("/opt/liftorbit/edge/config/Caddyfile","/opt/liftorbit/full.compose.yml"):
+              p=pathlib.Path(path)
+              try: s=p.read_text()
+              except OSError: continue
+              print("CONFIG",p,"writable",os.access(p,os.W_OK),"country","cf-ipcountry" in s.lower(),"trusted_proxies","trusted_proxies" in s)
+          p=subprocess.run(["sudo","-n","-l"],capture_output=True,text=True)
+          print("SUDO",p.returncode,"ops","liftorbit-ops" in p.stdout,"edge","liftorbit-edge-ops" in p.stdout,"landing","landing" in p.stdout.lower())
+          REMOTE
