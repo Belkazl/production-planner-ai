@@ -71,7 +71,7 @@ try{
  await inspect("STANDARD");
  await objective.selectOption(originalObjective);await depth.selectOption(originalDepth);
  await page.locator("#ppLanguageSelect").selectOption("ru");
- await page.waitForFunction(()=>document.getElementById("ppOptimizerDepthLabel")?.textContent?.includes("Глубина"),null,{timeout:15000});
+ await page.waitForFunction(()=>document.getElementById("ppOptimizerDepthLabel")?.textContent?.trim()==="Тщательность оптимизации",null,{timeout:15000});
  await inspect("RU");
  await page.locator("#ppLanguageSelect").selectOption("en");
  await ready();
