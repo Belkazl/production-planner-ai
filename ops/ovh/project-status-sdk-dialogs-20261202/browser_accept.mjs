@@ -98,8 +98,9 @@ try{
   assert.equal(create.input.value,language==="en"?"New production":"Новое производство");
   assert.equal(create.description,language==="en"?"Create a separate production facility. After opening it, describe your production process to the AI assistant.":"Создайте отдельное производство. После открытия опишите его через AI-помощника.");
   assert.equal(create.buttons.at(-1).label,language==="en"?"Create":"Создать");await cancel();
-  const remove=await show(card.locator('[data-action="delete"]'),language==="en"?"Delete project":"Удалить проект",language);
-  assert.equal(remove.buttons.at(-1).color,"danger");await cancel();
+  const remove=await show(card.locator('[data-action="delete"]'),language==="en"?"Delete project?":"Удалить проект?",language);
+  assert.equal(remove.buttons.at(-1).color,"danger");assert.equal(remove.description,language==="en"?"The project “Тестовый проект” and its saved history will be deleted from this browser.":"Проект «Тестовый проект» и сохранённая история будут удалены из этого браузера.");await cancel();
+  const duplicate=await show(card.locator('[data-action="duplicate"]'),language==="en"?"Duplicate project":"Дублировать проект",language);assert.equal(duplicate.input.value,language==="en"?"Тестовый проект — copy":"Тестовый проект — копия");assert.equal(duplicate.description,language==="en"?"An independent copy of the model and its history will be created.":"Будет создана независимая копия модели и истории.");assert.equal(duplicate.buttons.at(-1).label,language==="en"?"Create copy":"Создать копию");await cancel();
  }
  assert.deepEqual((await records()).map(p=>p.name),original.map(p=>p.name),"Cancelled dialogs must not modify project data");
  await lang.selectOption("en");
