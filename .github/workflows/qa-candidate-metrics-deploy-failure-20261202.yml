@@ -28,7 +28,7 @@ jobs:
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" python3 -B - <<'PY'
           import re, json
           from pathlib import Path
-          root=Path.home()/'liftorbit-migration/patch-backups/candidate-metrics-46837001670-1'
+          root=Path.home()/'liftorbit-migration/patch-backups/candidate-metrics-46838459587-1'
           categories={
               'docker_build_failure':r'failed to solve|failed to build|build failed',
               'dependency_download':r'failed to fetch|temporary failure in name resolution|connection reset|TLS handshake timeout|unexpected EOF|503 Service Unavailable|i/o timeout',
@@ -54,8 +54,9 @@ jobs:
                   code=re.findall(r'(?:exit code|non-zero code|exited with code)[: ]+(\d+)',line,re.I)
                   print(json.dumps({'log':filename,'line':i+1,'category':found,'services':services[:5],'exception':exception[:3],'exit':code}))
               if filename=='install-update.log':
+                  error_lines=[i for i,line in enumerate(data) if re.search(r'AssertionError:|Error:|failed to solve|\bFAIL\b',line) and not re.search(r'assert\(',line)]
                   for i,line in enumerate(data):
-                      if not 163 <= i+1 <= 204:continue
+                      if not any(abs(i-j)<=10 for j in error_lines):continue
                       # Docker build diagnostics only; suppress arbitrary environment
                       # assignments, long opaque tokens, URLs and auth-related lines.
                       if re.search(r'(?i)secret|password|credential|authorization|bearer|private.key|api.key|token|PP_RUNTIME_SRC',line):continue
