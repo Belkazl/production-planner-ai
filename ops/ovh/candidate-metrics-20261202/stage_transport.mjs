@@ -30,6 +30,16 @@ export function patchBridge(source){
  const timer=/^[ \t]*previewTimer=setInterval\(\(\)=>\{void sendPreview\(\)\},\d+\);\s*\n/m;
  assert(timer.test(source),"old preview timer");
  source=source.replace(timer,"");
+ // The deployed SSE bridge also invokes its old preview routine immediately
+ // after connecting. Remove the call as well as the periodic timer.
+ source=source.replace(/^[ \t]*(?:(?:void|await)\s+)?sendPreview\(\);?[ \t]*\r?\n/gm,"");
+ // Preserve compatibility with a revision that calls it inline. No request,
+ // allocation, timer, or schedule can be produced by this retired routine.
+ if(/\bsendPreview\s*\(/.test(source)){
+  source=once(source,"        let lastMetricSequence=0;",
+    "        let lastMetricSequence=0;\n        const sendPreview=async()=>{};","retired inline preview caller");
+ }
+
  source=once(source,'                if(phase==="queued"||phase==="running"){',
    '                if(phase==="queued"||phase==="running"){\n'+
    '                  const metric=ppReadCandidateMetrics(data.candidate_metrics);\n'+
