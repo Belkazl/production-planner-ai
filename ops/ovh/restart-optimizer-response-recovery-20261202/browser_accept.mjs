@@ -254,14 +254,16 @@ try{
    oldWasOneMinute:true,previousBestRestored:!!full.result.optimization_previous_best_preserved}));
  await page.waitForFunction(()=>window.__PP_SSE_PROGRESS_V1__?.state?.completed===true,
   null,{timeout:35000});
- await page.waitForTimeout(1000);
+ await page.waitForFunction(()=>document.querySelectorAll("#ppGanttToolV2 .pg2-bar").length>15,null,{timeout:10000}).catch(()=>{});
  const ui=await page.evaluate(()=>({
    minutes:Number(document.getElementById("dur")?.textContent?.replace(/[^0-9.]/g,"")),
+   active:localStorage.getItem("prodplan.project.active.v2"),modelOrders:typeof model==="object"&&model?.orders?.length,modelEquipment:typeof model==="object"&&model?.equipment?.map(e=>({id:e.id,name:e.name})),stageHidden:document.getElementById("ppGanttToolV2")?.hidden,stageRows:document.querySelectorAll("#ppGanttToolV2 .pg2-row").length,stageDisplay:getComputedStyle(document.getElementById("ppGanttToolV2")).display,mode:window.__PP_UNIFIED_GANTT_V2__?.activeMode,engineState:window.__PP_GANTT_TOOL_V2__,committedOps:window.__ppOptimizerCommittedPlan?.operations?.slice(0,2).map(o=>({order:o.order,start:o.start_min,end:o.end_min,equipment:o.equipment_ids,resources:o.resources})),tabOps:window.__ppTabPlan?.operations?.length,renderState:window.__PP_SSE_PROGRESS_V1__?.state?.completed,
    bars:document.querySelectorAll("#ppGanttToolV2 .pg2-bar").length,
    reference:window.__ppFreshReferencePlan?.duration_minutes??null,
    persisted:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]")[0]?.lastPlan?.duration_minutes??null,
    preserved:localStorage.getItem("prodplan.saved.plans.v2")
  }));
+ console.log("FRESH_RESET_RESULT_UI_DIAG",JSON.stringify(ui));
  assert.equal(ui.minutes,full.result.duration_minutes,
    "rendered KPI must equal NEW worker result and never old 1-minute plan");
  assert(ui.bars>15,"Gantt must render the newly generated operations");
