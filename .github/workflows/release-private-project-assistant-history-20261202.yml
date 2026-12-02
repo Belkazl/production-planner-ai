@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('liftorbit-private-chat-pr-{0}', github.ref) || 'liftorbit-production-etalon-repair' }}
+  group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'liftorbit-production-etalon-repair' || format('liftorbit-private-chat-check-{0}', github.ref) }}
   cancel-in-progress: false
 jobs:
   verify:
