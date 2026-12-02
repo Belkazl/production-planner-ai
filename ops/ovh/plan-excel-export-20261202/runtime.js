@@ -98,8 +98,9 @@ function workbookData(project,plan,language){
  }
  add(t("Resource totals","Загрузка ресурсов"),[t("Resource type","Тип ресурса"),t("Resource ID","ID ресурса"),t("Resource","Ресурс"),t("Kind / role","Тип / роль"),t("Shift","Смена"),t("Assignments","Назначения"),t("Allocated elapsed, min","Интервалы занятости, мин"),t("Changeover, min","Переналадки, мин"),t("Explicit breaks, min","Отдельные перерывы, мин")],totals,[22,20,32,24,16,18,27,23,25]);
  const range=a=>{
-  const s=a.map(begin).filter(x=>x!=null),e=a.map(end).filter(x=>x!=null);
-  return [s.length?Math.min(...s):null,e.length?Math.max(...e):null];
+  let first=null,last=null;
+  for(const o of a){const s=begin(o),e=end(o);if(s!=null)first=first==null?s:Math.min(first,s);if(e!=null)last=last==null?e:Math.max(last,e)}
+  return [first,last];
  };
  const orderRows=orders.map(o=>{
   const id=str(o.id),rows=ops.filter(x=>orderId(x)===id&&!isSetup(x)&&!isBreak(x));
