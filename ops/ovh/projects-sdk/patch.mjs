@@ -55,7 +55,7 @@ body.projects-mode #sectionView{
  font-size:var(--font-text-sm-size)!important;font-weight:var(--font-weight-normal)!important;
 }
 #sectionView .pm-wrap .pm-grid{
- display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));
+ display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));
  gap:calc(var(--spacing)*4);align-items:stretch;min-width:0;
 }
 #sectionView .pm-wrap .pm-card{
@@ -179,8 +179,8 @@ function transform(html,css,script){
   const tag='<style id="'+id+'">',a=html.indexOf(tag),b=html.indexOf("</style>",a+tag.length);
   if(a<0||b<0)throw Error("Missing installed SDK style: "+id);return html.slice(a+tag.length,b);
  };
- const vars=(s,anchor)=>{
-  const at=s.indexOf(anchor),a=s.indexOf("{",at),b=s.indexOf("}",a);
+ const vars=(s,anchor,last=false)=>{
+  const at=last?s.lastIndexOf(anchor):s.indexOf(anchor),a=s.indexOf("{",at),b=s.indexOf("}",a);
   if(at<0||a<0||b<0)throw Error("Missing SDK semantic tokens");
   return s.slice(a+1,b);
  };
@@ -189,10 +189,13 @@ function transform(html,css,script){
  const buttons=toolbar.slice(0,cut).replaceAll("#sectionView .pp-sdk-equipment-toolbar","#sectionView .pm-wrap");
  const equipment=style("ppEquipmentSDKStyle");
  const inputTokens=vars(equipment,"#sectionView:has(.pp-sdk-equipment-table)");
- const analyticsTokens=vars(style("ppAnalyticsSdkStyle"),"#sectionView [data-pp-analytics-dashboard]{");
+ const analyticsTokens=vars(style("ppAnalyticsSdkStyle"),"#sectionView [data-pp-analytics-dashboard]{",true);
  const headerTokens=vars(style("ppHeaderSidebarSdkStyle"),".top.pp-sdk-header,.side.pp-sdk-sidebar,#ppProtectedAccount.pp-sdk-header-account{");
  const inputRules=equipment.split("\n").filter(l=>l.startsWith("#sectionView .pp-sdk-equipment-table .pp-sdk-InputContainer")).map(l=>l.replaceAll("#sectionView .pp-sdk-equipment-table","#sectionView .pm-wrap")).join("\n");
- if(!buttons.includes("pp-sdk-ButtonInner")||!equipment.includes(".pp-sdk-InputContainer")||!inputTokens.includes("--control-size-xl")||!analyticsTokens.includes("--color-surface-secondary")||!headerTokens.includes("--radius-lg"))throw Error("SDK component contract changed");
+ const allTokens=inputTokens+headerTokens+analyticsTokens;
+ const required=["--control-size-xl:","--color-surface-secondary:","--color-surface-elevated:","--radius-lg:","--radius-2xl:","--font-text-xs-line-height:","--font-heading-lg-size:"];
+ const missing=required.filter(k=>!allTokens.includes(k));
+ if(!buttons.includes("pp-sdk-ButtonInner")||!equipment.includes(".pp-sdk-InputContainer")||!analyticsTokens.includes("--color-surface-secondary")||missing.length)throw Error("SDK component contract changed: "+JSON.stringify({button:buttons.includes("pp-sdk-ButtonInner"),input:equipment.includes(".pp-sdk-InputContainer"),surface:analyticsTokens.includes("--color-surface-secondary"),missing}));
  const shared="body.projects-mode{color-scheme:light;"+analyticsTokens+"}\n#sectionView .pm-wrap{"+inputTokens+headerTokens+analyticsTokens+"}\n";
  if(html.split("</head>").length!==2||html.split("</body>").length!==2)throw Error("Projects SDK HTML anchors");
  return html.replace("</head>",()=>'<style id="ppProjectsSdkStyle">/* PP_PROJECTS_SDK_V1 - reuse installed OpenAI SDK CSS */\n'+buttons+"\n"+shared+"\n"+inputRules+"\n"+css+"</style></head>").replace("</body>",()=>'<script id="ppProjectsSdkJs">('+script+')();</script></body>');
