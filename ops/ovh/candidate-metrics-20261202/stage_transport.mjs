@@ -44,10 +44,13 @@ export function patchBridge(source){
  source=once(source,anchor,
    'candidate_preview:null,candidate_metrics:running?(()=>{const m=ppReadCandidateMetrics(status.candidate_metrics);return m?{job_id:state.id,...m}:null})():null,',
    "progress metrics fallback");
- const best='best_preview:publicCheckpoint(state.best),candidate_preview:null,candidate_metrics:';
- source=once(source,best,
-   'best_preview:running&&!["ppStopConfirm","ppForce"].some(k=>new URL(req.url).searchParams.has(k))?null:publicCheckpoint(state.best),candidate_preview:null,candidate_metrics:',
-   "no running browser schedule");
+ // Preserve the installed incumbent expression (including newer checkpoint
+ // guards), changing only its public visibility in the running-status result.
+ const best=/best_preview:\s*([^,\r\n]+),\s*candidate_preview:null,candidate_metrics:/g;
+ const matches=[...source.matchAll(best)];
+ assert.equal(matches.length,1,"running-status incumbent field");
+ const original=matches[0][1].trim();
+ source=source.replace(matches[0][0],()=> 'best_preview:running&&!["ppStopConfirm","ppForce"].some(k=>new URL(req.url).searchParams.has(k))?null:('+original+'),candidate_preview:null,candidate_metrics:');
  return source;
 }
 export function patchUI(source,ui){
