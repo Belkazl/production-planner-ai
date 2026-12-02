@@ -30,28 +30,31 @@ jobs:
           from pathlib import Path
           import ast
           root=Path.home()/'liftorbit-migration/sources/current/ga/ga_workers'
-          for path in sorted(root.glob('*.py')):
-              tree=ast.parse(path.read_text())
-              defs=[n for n in ast.walk(tree) if isinstance(n,(ast.FunctionDef,ast.ClassDef))]
-              selected=[n for n in defs if isinstance(n,ast.FunctionDef) and (any(w in n.name.lower() for w in ('genome','partition','batch','mutat','cross','repair')) or any(isinstance(c,ast.Constant) and c.value=='joint_genome_partition_capacity' for c in ast.walk(n)))]
-              print('BATCH_MODULE',path.name,'FUNCTION_COUNT',len(defs))
-              if path.name=='full_runtime_adapter.py':
-                  selected += [n for n in defs if isinstance(n,ast.FunctionDef) and n.name in ('run','_namespace')]
-              for n in selected:
-                  args=[a.arg for a in n.args.posonlyargs+n.args.args+n.args.kwonlyargs]
-                  names=sorted({x.id for x in ast.walk(n) if isinstance(x,ast.Name)})
-                  calls=sorted({ast.unparse(c.func) for c in ast.walk(n) if isinstance(c,ast.Call) and isinstance(c.func,(ast.Name,ast.Attribute)) and len(ast.unparse(c.func))<100 and not any(w in ast.unparse(c.func).lower() for w in ('token','secret','password','environ','credential'))})
-                  print('BATCH_CONTRACT',n.name,'args',args,'lines',n.lineno,n.end_lineno,'names',names,'calls',calls)
-                  for node in ast.walk(n):
-                      if isinstance(node,ast.Raise) and any(isinstance(x,ast.Constant) and x.value=='joint_genome_partition_capacity' for x in ast.walk(node)):
-                          enclosing=[i for i in ast.walk(n) if isinstance(i,ast.If) and i.lineno<=node.lineno<=i.end_lineno]
-                          for e in sorted(enclosing,key=lambda i:i.lineno)[-2:]:
-                              print('BATCH_CAPACITY_CHECK',n.name,ast.unparse(e.test))
-                  # Summarize assignments and calls relevant to the partition
-                  # contract, excluding string data, environment and secrets.
-                  if path.name=='full_runtime_adapter.py' and n.name=='run':
-                      for stmt in n.body:
-                          identifiers=sorted({x.id for x in ast.walk(stmt) if isinstance(x,ast.Name)})
-                          if any('joint' in x or 'genome' in x for x in identifiers):
-                              print('ADAPTER_JOINT_GATE',type(stmt).__name__,stmt.lineno,identifiers[:60])
+          path=root/'joint_minibatch.py'
+          t=ast.parse(path.read_text())
+          wanted={'_model_specs','_greedy','_diversity_seed','_install_expansion_hook','validate_genome','seed_genomes','mutate','_shift_partition','evaluate_feasibility','choose_sizes','_install_capacity_eligibility','_number','_require','OrderSpec','Genome'}
+          for n in ast.walk(t):
+              if not isinstance(n,(ast.FunctionDef,ast.ClassDef)) or n.name not in wanted:continue
+              print('GENOME_STRUCTURE',n.name,n.lineno,n.end_lineno)
+              if isinstance(n,ast.ClassDef):
+                  for st in n.body:
+                      if isinstance(st,ast.AnnAssign):print('SPEC_FIELD',ast.unparse(st))
+                  continue
+              for st in ast.walk(n):
+                  if isinstance(st,ast.Call) and isinstance(st.func,ast.Name) and st.func.id in ('_require','validate_genome','_greedy','_number','OrderSpec','Genome','_model_specs','choose_sizes'):
+                      # Fixed mathematical contract expressions only.
+                      print('CONTRACT_CALL',st.lineno,ast.unparse(st)[:450])
+                  if isinstance(st,ast.Assign) and any(isinstance(v,ast.Name) and v.id in ('cap','capacity','capacities','qty','quantity','minimum','limit','sizes','parts','values','spec','specs','q','cut','amount','remainder','result','normalized','frozen','candidate','total','raw','count','integer','integral','partition') for v in st.targets):
+                      print('CONTRACT_ASSIGN',st.lineno,ast.unparse(st)[:400])
+                  if isinstance(st,ast.Return):
+                      print('CONTRACT_RETURN',st.lineno,ast.unparse(st)[:400])
+              if n.name in ('_model_specs','_install_expansion_hook','_install_capacity_eligibility'):
+                  for st in n.body:
+                      if isinstance(st,(ast.If,ast.For)):
+                          print('STRUCTURE_BLOCK',st.lineno,ast.unparse(st.test if isinstance(st,ast.If) else st.iter)[:250])
+                      if isinstance(st,ast.Expr) and isinstance(st.value,ast.Call):
+                          print('STRUCTURE_EXPR',st.lineno,ast.unparse(st.value.func)[:100])
+          for n in t.body:
+              if isinstance(n,(ast.FunctionDef,ast.ClassDef)):
+                  print('GENOME_DEF',n.name,n.lineno,n.end_lineno)
           PY
