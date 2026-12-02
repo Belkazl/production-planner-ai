@@ -1,0 +1,212 @@
+name: Release verified current candidate metrics
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/release-candidate-metrics-20261202.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Require exact successful candidate metrics regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          r=$(gh api repos/Belkazl/production-planner-ai/actions/runs/46835478972)
+          test "$(jq -r .head_sha <<< "$r")" = 050ddc281be15b19f6b7a99a6f99f183882a58f3
+          test "$(jq -r .path <<< "$r")" = .github/workflows/qa-candidate-metrics-20261202.yml
+          test "$(jq -r .status <<< "$r")" = completed
+          test "$(jq -r .conclusion <<< "$r")" = success
+          echo CANDIDATE_METRICS_REGRESSION_ACCEPTED
+      - uses: actions/checkout@v4
+        with:
+          ref: 050ddc281be15b19f6b7a99a6f99f183882a58f3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Prepare real browser acceptance
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs')
+          s=p.read_text()
+          a=s.index(' const started=await request("/api/plan"')
+          b=s.index(' let final;',a)
+          s=s[:a]+''' await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+           await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===12,id,{timeout:45000});
+           await page.locator("#ppLanguageSelect").selectOption("en");
+           if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+           await page.locator(".side .item").filter({hasText:/^(Plan|План)$/}).click();
+           await page.waitForFunction(()=>window.__PP_CANDIDATE_METRICS_V1__?.installed&&typeof window.renderKpisWithDelta==="function",null,{timeout:20000});
+           await page.evaluate(()=>{
+            window.__qaMetrics=[];
+            window.addEventListener("pp:candidate-metrics",e=>{
+             const state=window.__PP_CANDIDATE_METRICS_V1__.state;
+             window.__qaMetrics.push({sequence:e.detail.sequence,metrics:e.detail.metrics,accepted:state.seq===e.detail.sequence&&state.job===e.detail.job_id,base:state.base,
+              deltas:["durDelta","cyclesDelta","waitDelta","idleDelta"].map(id=>{const el=document.getElementById(id);return {text:el?.textContent||"",kind:["good","bad","same"].find(k=>el?.classList.contains("pp-candidate-"+k))||null}}),
+              previews:window.__PP_SSE_PROGRESS_V1__?.state?.previews||0});
+            });
+           });
+           await page.route("**/api/plan",async route=>{
+            if(route.request().method()!=="POST")return route.continue();
+            const options=route.request().postDataJSON();
+            return route.continue({postData:JSON.stringify({...options,generations:3,population:6,seed:1729})});
+           });
+           const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:45000});
+           await page.locator("#opt").click();
+           const started=await posted;
+           assert.equal(started.status(),202,"actual Optimize starts worker");
+           await page.waitForFunction(()=>window.__qaMetrics.filter(s=>s.accepted).length>=2,null,{timeout:180000});
+           const live=await page.evaluate(()=>window.__qaMetrics.slice());
+           assert.ok(live.every(s=>s.accepted&&s.previews===0&&s.deltas.every(d=>d.kind&&d.text.includes("(")&&!d.text.includes("NaN"))),"real metric updates without previews");
+           const fields=["duration_minutes","batch_count","operator_wait_minutes","machine_idle_minutes"];
+           for(const sample of live){
+            assert.deepEqual(Object.keys(sample.metrics).sort(),[...fields].sort());
+            assert.deepEqual(sample.base,live[0].base,"baseline remains fixed");
+            for(let i=0;i<fields.length;i++){
+             const k=fields[i],d=sample.metrics[k]-sample.base[k];
+             assert.equal(sample.deltas[i].kind,Math.abs(d)<1e-8?"same":d<0?"good":"bad");
+            }
+           }
+           assert.ok(live.every((s,i)=>i===0||s.sequence>live[i-1].sequence));
+           console.log("LIVE_CANDIDATE_METRICS_UI_PASS",JSON.stringify({samples:live.length,first:live[0],last:live.at(-1)}));
+          '''+s[b:]
+          needle=' assert.ok(final,"valid native optimization completed");'
+          assert s.count(needle)==1
+          s=s.replace(needle,needle+'''
+           await page.waitForFunction(id=>{
+            const p=JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(x=>x.id===id);
+            return p?.lastPlan?.valid===true&&p.lastPlan.operations?.length>=1008;
+           },id,{timeout:90000});
+           const finalProduction=final.operations.filter(r=>!r.is_setup&&r.phase!=="setup"&&r.type!=="setup");
+           assert.equal(finalProduction.length,1008);
+           console.log("LIVE_CANDIDATE_METRICS_FINAL_PERSISTED",JSON.stringify({operations:finalProduction.length,valid:final.valid,duration:final.duration_minutes}));
+           await import("node:fs/promises").then(fs=>fs.writeFile(process.env.RUNNER_TEMP+"/candidate-metrics-final.json",JSON.stringify({model:persisted,plan:final}),{mode:0o600}));
+          ''')
+          needle=' console.log("CERAMIC_REAL_SETUP_EARLY_FIT_PASS");'
+          assert s.count(needle)==1
+          s=s.replace(needle,needle+'''
+           await page.unroute("**/api/plan");
+           const second=await request("/api/plan","POST",{generations:10,population:6,objective:"duration",seed:1730,__pp_async_start:true});
+           assert.equal(second.status,202,"second isolated run starts");
+           try{
+            const metric=await page.evaluate(async()=>{
+             return await new Promise((resolve,reject)=>{
+              const stream=new EventSource("/api/plan-events");
+              const timeout=setTimeout(()=>{stream.close();reject(Error("stop_test_metrics_timeout"))},120000);
+              stream.addEventListener("candidate_metrics",e=>{clearTimeout(timeout);stream.close();resolve(JSON.parse(e.data))},{once:true});
+             });
+            });
+            assert.ok(metric.sequence>=1&&Object.keys(metric.metrics).length===4);
+           }finally{
+            const stopped=await request("/api/optimizer-stop","POST",{});
+            assert.ok(stopped.status<400,"real stop endpoint accepted");
+           }
+           let terminal;
+           for(let n=0;n<40;n++){
+            const stoppedState=await page.request.get(base+"/api/plan-progress?ppStopConfirm=1");
+            terminal=await stoppedState.json();
+            if(terminal.running!==true){assert.ok(["cancelled","completed"].includes(terminal.phase),"terminal after stop");break;}
+            await page.waitForTimeout(500);
+           }
+           assert.equal(terminal.running,false,"worker stopped");
+           console.log("LIVE_CANDIDATE_METRICS_STOP_PASS",JSON.stringify({phase:terminal.phase,priorPlanValid:final.valid}));
+          ''')
+          p.write_text(s)
+          PY
+          node --check ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
+      - name: Install tested worker and UI with automatic rollback
+        shell: bash
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          remote(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" "$@"; }
+          stage="liftorbit-migration/patch-backups/candidate-metrics-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          base="/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current"
+          mkdir "$d/old"
+          for file in python-ga-upstream.mjs restart-optimizer-ui.js; do
+            scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST:$base/$file" "$d/old/$file"
+          done
+          node ops/ovh/candidate-metrics-20261202/stage_transport.mjs "$d/old" "$d/new"
+          node --check "$d/new/python-ga-upstream.mjs"
+          node --check "$d/new/restart-optimizer-ui.js"
+          remote "umask 077; mkdir '$stage'; mkdir '$stage/original' '$stage/candidate'"
+          for f in telemetry.py stage_worker.py; do
+            remote "cat > '$stage/$f'" < "ops/ovh/candidate-metrics-20261202/$f"
+          done
+          for f in python-ga-upstream.mjs restart-optimizer-ui.js; do
+            remote "cat > '$stage/original/$f'" < "$d/old/$f"
+            remote "cat > '$stage/candidate/$f'" < "$d/new/$f"
+          done
+          remote bash -s -- "$stage" <<'REMOTE'
+          set -euo pipefail
+          cd "$HOME/$1"
+          root="$HOME/liftorbit-migration"
+          ga="$root/sources/current/ga/ga_workers"
+          app="$root/sources/ovh-app/current"
+          for f in full_runtime_adapter.py manager.py; do
+            test -f "$ga/$f" && test ! -L "$ga/$f"
+            cp -p "$ga/$f" "original/$f"
+          done
+          for f in python-ga-upstream.mjs restart-optimizer-ui.js; do
+            test -f "$app/$f" && test ! -L "$app/$f"
+            cmp "$app/$f" "original/$f"
+          done
+          python3 -B stage_worker.py original/full_runtime_adapter.py original/manager.py candidate
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
+          cat > apply-files.sh <<'APPLY'
+          set -euo pipefail
+          ga="$HOME/liftorbit-migration/sources/current/ga/ga_workers"
+          app="$HOME/liftorbit-migration/sources/ovh-app/current"
+          writefile(){ local tmp; tmp=$(mktemp "$(dirname "$2")/.liftorbit-metrics-XXXXXX"); cp --preserve=mode "$2" "$tmp"; cat "$1" > "$tmp"; mv -f "$tmp" "$2"; }
+          target(){ case "$1" in *.py) printf '%s/%s' "$ga" "$1";; *) printf '%s/%s' "$app" "$1";; esac; }
+          files="full_runtime_adapter.py manager.py python-ga-upstream.mjs restart-optimizer-ui.js"
+          if test "$1" = install; then
+            for f in $files; do cmp "$(target "$f")" "original/$f"; done
+            touch install-started
+            source=candidate
+          else
+            test -f install-started || exit 0
+            source=original
+          fi
+          for f in $files; do writefile "$source/$f" "$(target "$f")"; done
+          sudo -n /usr/local/sbin/liftorbit-ops update >"$1-update.log" 2>&1
+          for i in $(seq 1 48); do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then
+              for f in $files; do cmp "$source/$f" "$(target "$f")"; done
+              echo "CANDIDATE_METRICS_FILES_$1_HEALTHY"
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
+          APPLY
+          REMOTE
+          if remote "cd '$stage' && bash apply-files.sh install" &&
+             node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs &&
+             PYTHONPATH=ops/ovh/native-setup-calendar-20261201 python3 -c 'import json,os; from audit_ceramic import audit; d=json.load(open(os.environ["RUNNER_TEMP"]+"/candidate-metrics-final.json")); r=audit(d["model"],d["plan"]); print("LIVE_CANDIDATE_METRICS_SCHEDULE_AUDIT",json.dumps(r)); assert r["ok"]'; then
+            echo CANDIDATE_METRICS_RELEASE_ACCEPTED
+          else
+            remote "cd '$stage' && bash apply-files.sh rollback"
+            echo CANDIDATE_METRICS_RELEASE_ROLLED_BACK
+            exit 1
+          fi
