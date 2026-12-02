@@ -157,6 +157,7 @@ for(const part of ["PP_FRESH_RESET_TRANSPORT_V1","pp:fresh-gantt-cleared","windo
   assert.equal(state.qa.beforeStart.bars,0);
   assert.deepEqual(state.qa.beforeStart.deltas,["","","",""]);
   assert.equal(state.qa.beforeStart.reference,null);
+  assert.equal(state.qa.beforeStart.oldBaseline,null);
   assert.equal(state.qa.beforeStart.committed,null);
   assert.equal(state.qa.beforeStart.pending,true);
   assert.equal(state.qa.beforeStart.kpiReference,null);
