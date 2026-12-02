@@ -68,4 +68,13 @@ jobs:
               try:
                   with urllib.request.urlopen(host+"/",timeout=10) as resp: print("PUBLIC_FROM_OVH",host,resp.status,resp.headers.get("x-robots-tag"))
               except Exception: print("PUBLIC_FROM_OVH_UNKNOWN",host)
+          edge=pathlib.Path("/opt/liftorbit/edge/config/Caddyfile").read_text()
+          import re
+          print("EDGE_LANDING_PROXY_COUNT", len(re.findall(r"reverse_proxy\\s+127\\.0\\.0\\.1:18080\\b",edge)))
+          print("EDGE_XFF_CUSTOM",bool(re.search(r"(?im)^\\s*(?:header_up|request_header)\\s+[-+]?X-Forwarded-For\\b",edge)))
+          print("EDGE_TRUSTED_PROXIES", "trusted_proxies" in edge)
+          print("EDGE_PROXY_PROTOCOL", "proxy_protocol" in edge)
+          print("EDGE_HOST_NETWORK", "network_mode: host" in pathlib.Path("/opt/liftorbit/edge/edge.compose.yml").read_text())
+          p=subprocess.run(["ss","-lntH"],capture_output=True,text=True)
+          print("PORT_18080_BINDINGS",[line.split()[3] for line in p.stdout.splitlines() if ":18080" in line.split()[3]])
           REMOTE
