@@ -97,8 +97,16 @@ try{
  await page.waitForFunction(()=>document.querySelectorAll(".pm-card").length===0);
  assert.equal(await page.locator("#pmCreate").isVisible(),true);
  assert.equal(await page.locator("#pmSearch").isVisible(),true);
- await search.fill("");
- await page.waitForFunction(()=>document.querySelectorAll(".pm-card").length===3);
+ // Native Projects can replace its entire view on every search, including
+ // the empty-result view. Reacquire the actual input and emulate a clear
+ // action even when the recreated input already has an empty value.
+ const beforeReset=await page.locator("#pmSearch").inputValue();
+ if(beforeReset==="")await page.locator("#pmSearch").dispatchEvent("input");
+ else await page.locator("#pmSearch").fill("");
+ try{await page.waitForFunction(()=>document.querySelectorAll(".pm-card").length===3,null,{timeout:5000});}catch(error){
+  console.log("PROJECTS_SEARCH_RESET_DIAGNOSTIC",JSON.stringify(await page.evaluate(()=>({value:document.getElementById("pmSearch")?.value,cards:document.querySelectorAll(".pm-card").length,count:document.querySelector(".pm-count")?.textContent.trim(),grid:document.querySelector(".pm-grid")?.children.length}))));
+  throw error;
+ }
  await inspect("RESET",3);
  const exported=page.waitForEvent("download",{timeout:15000});
  await page.locator('.pm-card[data-project="'+id+'"] [data-action="export"]').click();
