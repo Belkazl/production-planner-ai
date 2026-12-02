@@ -54,6 +54,17 @@ jobs:
                   code=re.findall(r'(?:exit code|non-zero code|exited with code)[: ]+(\d+)',line,re.I)
                   print(json.dumps({'log':filename,'line':i+1,'category':found,'services':services[:5],'exception':exception[:3],'exit':code}))
               if filename=='install-update.log':
+                  for i,line in enumerate(data):
+                      if not 163 <= i+1 <= 204:continue
+                      # Docker build diagnostics only; suppress arbitrary environment
+                      # assignments, long opaque tokens, URLs and auth-related lines.
+                      if re.search(r'(?i)secret|password|credential|authorization|bearer|private.key|api.key|token|PP_RUNTIME_SRC',line):continue
+                      if not re.search(r'(?i)assert|traceback|File |test_|FAIL|ERROR|RUN |unittest|python|compiled|source|contract',line):continue
+                      safe=re.sub(r'https?://\S+','[url]',line)
+                      safe=re.sub(r'[A-Za-z0-9+/=_-]{45,}','[redacted]',safe)
+                      safe=re.sub(r'/(?:home|opt|srv|tmp|root)/[A-Za-z0-9_./-]+',lambda m:'[path]/'+Path(m[0]).name,safe)
+                      print(json.dumps({'build_detail_line':i+1,'detail':safe[:500]}))
+
                   # Read only the failed Docker build command's Python assertions.
                   # No environment values, runtime source, account records, or raw logs.
                   import ast
