@@ -103,6 +103,7 @@ try{
   try{
    const runtime=join(temp,"restart-optimizer-ui.js");writeFileSync(runtime,source);
    const child=spawnSync(process.execPath,["ops/ovh/restart-optimizer-response-recovery-20261202/unit.cjs",runtime],{stdio:"inherit",timeout:60000});
+   if(child.status!==0){const start=source.indexOf("function resetVisiblePlan(){"),end=source.indexOf("window.__PP_FRESH_OPTIMIZER_DEBUG__",start);console.log("CURRENT_RESET_UI_DIAG",source.slice(start,end).slice(0,12500))}
    assert.equal(child.status,0,"Isolated reset transport and state tests failed");
   }finally{rmSync(temp,{recursive:true,force:true})}
   const out=patchPreview(html);assert.notEqual(out,html);assert.equal(patchPreview(out),out);
