@@ -126,11 +126,16 @@ export function patchPreview(html){
  return out.replace("</head>",()=>'<style id="ppSharedPlannerSelectStyle">'+css+"</style></head>");
 }
 export function patchSource(source){
- const anchor="function ppPlanProductionSdkPage(html){";
+ // Apply after the existing outermost page transform (including the header
+ // and sidebar), just as the browser candidate is applied to the full page.
+ const anchor="const assistantHtml=";
  assert(source.includes("PP_OPTIMIZER_SETTINGS_SDK_V1")&&source.includes("PP_HEADER_SIDEBAR_SDK_V1"),"Existing style prerequisites missing");
  assert(!source.includes("PP_SHARED_PLANNER_SELECTS_V1"),"Already installed");
- assert.equal(source.split(anchor).length,2,"Current SDK page transform");
+ assert.equal(source.split(anchor).length,2,"Current authenticated page transform");
+ const lines=source.split("\n"),index=lines.findIndex(l=>l.includes(anchor));
+ assert(lines[index].trimEnd().endsWith(";"),"Authenticated page assignment");
+ lines[index]=lines[index].replace(anchor,anchor+"ppSharedPlannerSelectPage(").replace(/;\s*$/,");");
  const script=patchPreview.toString().replace("function patchPreview(html){","function patchPreview(html){\n const assert=Object.assign((v,m)=>{if(!v)throw Error(m||'assertion')},{equal:(a,b,m)=>{if(a!==b)throw Error(m||'assertion')}});");
- return source.replace(anchor,"function ppPlanProductionSdkBeforeSharedSelectorsPage(html){")+"\nfunction ppPlanProductionSdkPage(html){return ("+script+")(ppPlanProductionSdkBeforeSharedSelectorsPage(html));}\n";
+ return lines.join("\n")+"\nfunction ppSharedPlannerSelectPage(html){return ("+script+")(html);}\n";
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)writeFileSync(process.argv[3],patchSource(readFileSync(process.argv[2],"utf8")),{mode:0o600});

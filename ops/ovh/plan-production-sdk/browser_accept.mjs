@@ -63,11 +63,31 @@ try{
   await trigger.click();
   const expectedMenu=await trigger.getAttribute("aria-controls");
   assert.equal(await menu().getAttribute("id"),expectedMenu,"Opened popup belongs to clicked select");
+  // A language change schedules layout and translation asynchronously.
+  // Wait for the selected check to be actually painted, rather than sampling
+  // an SVG during a transient style/layout invalidation.
+  try{
+   await page.waitForFunction(id=>{
+    const m=document.getElementById(id);
+    const check=m?.querySelector('[role=option][data-selected] .pp-sdk-OptionCheck');
+    if(!m?.matches(":popover-open")||!check?.isConnected)return false;
+    const r=check.getBoundingClientRect(),cs=getComputedStyle(check);
+    return cs.visibility==="visible"&&cs.display!=="none"&&r.width>0&&r.height>0;
+   },expectedMenu,{timeout:5000});
+  }catch(e){
+   console.log("SHARED_SELECT_CHECK_DIAGNOSTICS",JSON.stringify(await trigger.evaluate(t=>{
+    const m=document.getElementById(t.getAttribute("aria-controls")),selected=m?.querySelector('[role=option][data-selected]'),check=selected?.querySelector(".pp-sdk-OptionCheck");
+    const detail=e=>e?{outer:e.outerHTML.slice(0,800),connected:e.isConnected,rect:e.getBoundingClientRect().toJSON(),visibility:getComputedStyle(e).visibility,display:getComputedStyle(e).display}:null;
+    return {key:t.dataset.ppSharedSelect||"equipment",lang:document.getElementById("ppLanguageSelect")?.value,menu:detail(m),selected:detail(selected),check:detail(check),active:document.activeElement?.outerHTML.slice(0,220)};
+   })));
+   throw e;
+  }
   const opened=await menu().evaluate(m=>{
    const item=m.querySelector('[role=option][data-selected]'),inner=m.querySelector(".pp-sdk-MenuInner"),row=item?.querySelector(".pp-sdk-OptionInner");
    const s=getComputedStyle(m),i=getComputedStyle(inner),o=getComputedStyle(item),rr=getComputedStyle(row);
    return {radius:s.borderRadius,shadow:s.boxShadow,background:s.backgroundColor,innerRadius:i.borderRadius,innerBg:i.backgroundColor,optionFont:o.fontSize,optionWeight:o.fontWeight,optionHeight:item.getBoundingClientRect().height,check:getComputedStyle(row.querySelector(".pp-sdk-OptionCheck")).visibility,rowFont:rr.fontFamily,selected:item.getAttribute("aria-selected"),optionCount:m.querySelectorAll('[role=option]').length};
   });
+  console.log("SHARED_SELECT_RENDERED",JSON.stringify({key:await trigger.getAttribute("data-pp-shared-select")||"equipment",...opened}));
   assert.equal(opened.selected,"true");assert.equal(opened.check,"visible");assert.ok(opened.optionCount>=2);
   const focus=await trigger.evaluate(t=>({key:t.dataset.ppSharedSelect||"equipment",insideLabel:!!t.closest("label"),focusedOption:document.activeElement?.matches(".pp-sdk-Option")===true}));
   console.log("SHARED_SELECT_POPUP_FOCUS",JSON.stringify(focus));
@@ -108,7 +128,7 @@ try{
  await native("depth").evaluate(s=>s.disabled=false);
  await page.waitForFunction(()=>document.querySelector('[data-pp-shared-select="depth"]')?.getAttribute("aria-disabled")==="false");
  await choose("language","ru");
- await page.waitForFunction(()=>document.getElementById("ppOptimizerDepthLabel")?.textContent?.trim()==="Тщательность оптимизации",null,{timeout:15000});
+ await page.waitForFunction(()=>document.getElementById("ppOptimizerDepthLabel")?.textContent?.trim()==="Тщательность оптимизации"&&[...document.querySelectorAll("[data-pp-shared-select]")].every(t=>t.querySelector(".pp-sdk-TriggerText")?.textContent===t.previousElementSibling?.selectedOptions?.[0]?.textContent?.trim()),null,{timeout:15000});
  for(const key of ["objective","depth","language"]){
   const actual=await look(selectTrigger(key));compare(baseline,actual,key+" RU");
   assert.equal(await selectTrigger(key).locator(".pp-sdk-TriggerText").textContent(),await native(key).evaluate(s=>s.selectedOptions[0].textContent.trim()));
