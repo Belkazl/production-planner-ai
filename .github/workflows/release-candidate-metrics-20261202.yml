@@ -286,12 +286,16 @@ jobs:
           import re
           # Later transport versions pass an optional argument to progressOnce.
           # Preserve their call sites and replace only startup status reads.
-          probes=list(re.finditer(r'\bawait\s+progressOnce\s*\(([^()]*)\)',region))
-          print("AUTHORITATIVE_START_STATUS_CONTRACT",{"probe_count":len(probes),"argument_shapes":[[a.strip() if re.fullmatch(r'(?:true|false|null|undefined|[A-Za-z_][A-Za-z0-9_]*)',a.strip()) else "expression" for a in m.group(1).split(",") if a.strip()] for m in probes],"awaited_functions":sorted(set(re.findall(r'\bawait\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(',region)))})
-          assert 1<=len(probes)<=3, "startup probe contract changed"
-          region=re.sub(r'\bawait\s+progressOnce\s*\([^()]*\)','await actualStartStatus()',region)
-          helper=''' async function actualStartStatus(){
-            const r=await nativeFetch("/api/plan-progress?ppForce=1",{method:"GET",cache:"no-store",credentials:"same-origin",headers:{"accept":"application/json"}});
+          # Replace only the callable at the two startup checks, not their
+          # potentially nested option expressions or the ordinary wait loop.
+          pattern=r'\bawait\s+progressOnce\s*\('
+          count=len(re.findall(pattern,region))
+          assert 1<=count<=3, "startup probe contract changed"
+          region=re.sub(pattern,'await actualStartStatus(signal,',region)
+          helper=''' async function actualStartStatus(signal){
+            const timeout=AbortSignal.timeout(15000);
+            const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout;
+            const r=await nativeFetch("/api/plan-progress?ppForce=1",{method:"GET",cache:"no-store",credentials:"same-origin",headers:{"accept":"application/json"},signal:requestSignal});
             const data=await r.json().catch(()=>null);
             return {r,data};
            }
