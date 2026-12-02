@@ -78,11 +78,18 @@ export function patchUI(source,ui){
  // Disable the old automatic switch and its whole-document observer.
  const auto="(function ppAutomaticIntermediatePreviewV1(){";
  const i=source.indexOf(auto);
- assert(i>=0&&source.indexOf(auto,i+auto.length)<0,"automatic preview owner");
- const j=source.indexOf("})();",i);
- assert(j>i,"automatic preview boundary");
- source=source.slice(0,i)+
-  '(function ppAutomaticIntermediatePreviewV1(){window.__PP_AUTO_INTERMEDIATE_PREVIEW_V1__={installed:true,selected:"metrics",switches:0,refresh:()=>{}}})();'+source.slice(j+5);
+ if(i>=0){
+  assert(source.indexOf(auto,i+auto.length)<0,"unique automatic preview owner");
+  const j=source.indexOf("})();",i);
+  assert(j>i,"automatic preview boundary");
+  source=source.slice(0,i)+
+   '(function ppAutomaticIntermediatePreviewV1(){window.__PP_AUTO_INTERMEDIATE_PREVIEW_V1__={installed:true,selected:"metrics",switches:0,refresh:()=>{}}})();'+source.slice(j+5);
+ }else{
+  // Later production UI revisions have removed the obsolete auto switch.
+  // SSE no longer contains any schedule payload, so do not reintroduce it.
+  assert(source.includes("function ppOneSseProgressAndGantt()"),"SSE owner required");
+  console.log("CANDIDATE_METRICS_LEGACY_AUTO_SWITCH_ABSENT");
+ }
  return source+"\n"+ui+"\n";
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
