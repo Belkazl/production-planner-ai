@@ -1,0 +1,79 @@
+name: LiftOrbit landing geo-index isolated acceptance
+on:
+  push:
+    branches: [audit/landing-geo-index-20261202]
+    paths:
+      - .github/workflows/liftorbit-landing-geo-index-test-20261202.yml
+      - ops/ovh/landing-geo-index-20261202/**
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d42e3b11240d7ecc11526a64261bc9ccb1d2505a
+          path: landing-fixture
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ba6542ca4c768263987241f50e9d1c26e8575016
+          path: edge-fixture
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.20
+      - name: Patch original landing release and validate edge config
+        run: |
+          set -euo pipefail
+          script=ops/ovh/landing-geo-index-20261202/patch.py
+          python3 "$script" landing landing-fixture/server.ts "$RUNNER_TEMP/server.ts"
+          mv "$RUNNER_TEMP/server.ts" landing-fixture/server.ts
+          { curl -fsS --max-time 20 https://www.cloudflare.com/ips-v4; echo; curl -fsS --max-time 20 https://www.cloudflare.com/ips-v6; echo; } > "$RUNNER_TEMP/cloudflare-ranges"
+          python3 "$script" edge edge-fixture/ops/ovh/edge/Caddyfile.production "$RUNNER_TEMP/Caddyfile" --cloudflare-ranges "$RUNNER_TEMP/cloudflare-ranges"
+          docker run --rm -v "$RUNNER_TEMP/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.9-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate >/dev/null
+          echo GEO_EDGE_CONFIG_VALID
+      - name: Verify public indexing and Slovenian password in Bun
+        working-directory: landing-fixture
+        run: |
+          set -euo pipefail
+          PORT=18481 bun server.ts > "$RUNNER_TEMP/landing-test.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30);do if curl -fsS --max-time 2 http://127.0.0.1:18481/health >/dev/null;then break;fi;sleep 1;done
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const origin='http://127.0.0.1:18481';
+          const get=(path,country,headers={})=>fetch(origin+path,{redirect:'manual',headers:{...(country?{'x-liftorbit-country':country}:{}),...headers}});
+          for(const country of ['US','DE','HR','GB']){
+            let r=await get('/',country);
+            assert.equal(r.status,200);assert.equal(r.headers.get('x-robots-tag'),null);
+            assert.match(r.headers.get('cache-control'),/no-store/);
+            let html=await r.text();assert.match(html,/rel="canonical"/);assert.doesNotMatch(html,/Private preview/);
+          }
+          for(const country of ['SI','XX','T1','', 'SI, US']){
+            let r=await get('/',country,{'cf-ipcountry':'US','user-agent':'Googlebot'});
+            assert.equal(r.status,200);assert.match(r.headers.get('x-robots-tag'),/noindex/);
+            assert.match(r.headers.get('cache-control'),/no-store/);
+            assert.match(await r.text(),/Private preview/);
+          }
+          for(const country of ['SI','US','XX']){
+            let r=await get('/robots.txt',country);assert.equal(r.status,200);assert.equal(r.headers.get('x-robots-tag'),null);
+            let txt=await r.text();assert.match(txt,/Allow: \/\s/);assert.doesNotMatch(txt,/Disallow: \/\s/);
+            r=await get('/sitemap.xml',country);assert.equal(r.status,200);assert.equal(r.headers.get('x-robots-tag'),null);
+            assert.match(await r.text(),/<loc>https:\/\/liftorbit\.app\//);
+          }
+          const code=readFileSync('server.ts','utf8').match(/const PREVIEW_ACCESS_CODE="([^"]+)";/)[1];
+          const unlock=await fetch(origin+'/_preview/unlock',{method:'POST',redirect:'manual',headers:{'origin':'https://liftorbit.app','sec-fetch-site':'same-origin','x-liftorbit-country':'SI','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code})});
+          assert.equal(unlock.status,303);const cookie=unlock.headers.get('set-cookie').split(';')[0];
+          const r=await get('/','SI',{cookie});assert.equal(r.status,200);assert.match(r.headers.get('x-robots-tag'),/noindex/);assert.doesNotMatch(await r.text(),/Private preview/);
+          assert.equal((await get('/health','US')).headers.get('x-robots-tag'),'noindex');
+          assert.equal((await get('/api/usage','US')).headers.get('x-robots-tag'),'noindex');
+          console.log('GEO_ACCEPTANCE_PASS: US DE HR GB public, SI unknown and spoofed crawler locked, existing password accepted, robots and sitemap indexable, private endpoints excluded');
+          JS
