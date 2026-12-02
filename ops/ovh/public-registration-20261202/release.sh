@@ -121,6 +121,6 @@ for n in $(seq 1 30);do
  sleep 5
 done
 test "$stable" -ge 3
-PP_PUBLIC_REGISTRATION_LIVE=1 node ops/ovh/public-registration-20261202/browser_accept.mjs
+REGISTRATION_LIVE=1 node ops/ovh/public-registration-20261202/browser_accept.mjs
 accepted=yes
 echo PUBLIC_REGISTRATION_DEPLOYED_AND_VERIFIED
