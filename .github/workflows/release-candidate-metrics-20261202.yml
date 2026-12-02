@@ -62,10 +62,10 @@ jobs:
               assert.ok(start>hit&&end>start,"inline optimizer boundary");
               const inline=html.slice(start,end);
               assert.ok(inline.includes("ppOneSseProgressAndGantt"),"existing SSE owner");
-              const {patchUI}=await import("../candidate-metrics-20261202/stage_transport.mjs");
-              const metrics=await fs.readFile(new URL("../candidate-metrics-20261202/metrics_ui.js",import.meta.url),"utf8");
-              const patched=patchUI(inline,metrics);
-              assert.ok(patched.includes("function ppCandidateMetricsOnly()"));
+              // Use the exact staged JS destined for this existing script owner.
+              // HTML generation may have transformed whitespace or string escapes.
+              assert.ok(candidate.includes("ppOneSseProgressAndGantt")&&candidate.includes("function ppCandidateMetricsOnly()"));
+              const patched=candidate.split("</script").join("<"+String.fromCharCode(92)+"/script");
               replacements++;
               console.log("QA_CANDIDATE_UI_INLINE_REPLACED",JSON.stringify({oldLength:inline.length,newLength:patched.length}));
               return route.fulfill({response,body:html.slice(0,start)+patched+html.slice(end),contentType:"text/html; charset=utf-8"});
