@@ -5,10 +5,10 @@ export const labels=[["Опишите производство обычным т
 function transform(html,labels){
  if(typeof html!=="string"||html.includes("PP_ASSISTANT_WELCOME_LANGUAGE_V1")||!html.includes("const assistantState="))return html;
  const matches=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].filter(m=>/\bid=["']ppLanguageUiJs["']/.test(m[1]));
- assert.equal(matches.length,1,"Native language layer missing");
+ if(matches.length!==1)throw Error("Native language layer missing");
  const match=matches[0],source=match[2];
  const anchor=' if(parent.closest("#messages")&&!String(node.nodeValue||"").trim().startsWith("Демо «"))return;';
- assert.equal(source.split(anchor).length,2,"Native chat exclusion drift");
+ if(source.split(anchor).length!==2)throw Error("Native chat exclusion drift");
  const addition=' /* PP_ASSISTANT_WELCOME_LANGUAGE_V1 */\n const ppWelcomeLabels='+JSON.stringify(labels)+';\n const ppWelcomeText=String(node.nodeValue||"").trim();\n if(parent.matches("#messages > [data-pp-system-welcome],#messages > .pp-chat-empty")&&ppWelcomeLabels.some(pair=>pair.includes(ppWelcomeText))){\n  const pair=ppWelcomeLabels.find(pair=>pair.includes(ppWelcomeText));\n  const desired=pair[lang==="ru"?0:1];\n  if(node.nodeValue!==desired)node.nodeValue=desired;\n  return;\n }\n';
  const offset=match.index+match[0].indexOf(">")+1;
  const updated=html.slice(0,offset)+source.replace(anchor,()=>addition+anchor)+html.slice(offset+source.length);
@@ -17,7 +17,7 @@ function transform(html,labels){
  const greeting=/([<]div\b[^>]*\bclass=["']bubble["'][^>]*)(>)(\s*Опишите производство обычным текстом: оборудование, смены, длительности операций, заказы, материалы и ограничения\. Я соберу из этого модель\.\s*)(<\/div>)/g;
  let count=0;
  const out=updated.replace(greeting,(_,a,b,c,d)=>{count++;return a+' data-pp-system-welcome="1"'+b+c+d});
- assert.equal(count,1,"Built-in welcome markup drift");
+ if(count!==1)throw Error("Built-in welcome markup drift: "+count);
  return out;
 }
 export function patchPreview(html){return transform(html,labels)}
