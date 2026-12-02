@@ -1,0 +1,47 @@
+name: LiftOrbit geo header preflight
+on:
+  push:
+    branches: [audit/landing-geo-index-20261202]
+    paths:
+      - .github/workflows/liftorbit-landing-geo-header-check-20261202.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read Cloudflare IP geolocation setting
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_FALLBACK: ${{ secrets.CF_API_TOKEN }}
+          CF_ZONE: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CF_ZONE_FALLBACK: ${{ secrets.CF_ZONE_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error, urllib.parse
+          token = os.environ.get('CF_TOKEN') or os.environ.get('CF_FALLBACK')
+          zone = os.environ.get('CF_ZONE') or os.environ.get('CF_ZONE_FALLBACK')
+          if not token:
+              print('CF_GEO_TOKEN_UNAVAILABLE')
+              raise SystemExit(1)
+          def get(path):
+              req=urllib.request.Request('https://api.cloudflare.com/client/v4/'+path,headers={'Authorization':'Bearer '+token,'Accept':'application/json'})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as r: return r.status,json.load(r)
+              except urllib.error.HTTPError as e: return e.code,{}
+          status,data=get('zones?name=liftorbit.app&per_page=10')
+          zones=[z for z in data.get('result',[]) if z.get('name')=='liftorbit.app']
+          if len(zones)!=1 or (zone and zone!=zones[0]['id']):
+              print('CF_ZONE_NOT_VERIFIED',status)
+              raise SystemExit(1)
+          zone=zones[0]['id']
+          status,data=get('zones/'+zone+'/settings/ip_geolocation')
+          if status==200 and data.get('success'):
+              print('CF_IP_GEOLOCATION',data['result']['value'])
+          else:
+              print('CF_IP_GEOLOCATION_READ_HTTP',status)
+          status,data=get('zones/'+zone+'/dns_records?name=liftorbit.app')
+          if status==200:
+              print('CF_LANDING_PROXIED',any(x.get('proxied') is True for x in data.get('result',[])))
+          PY
