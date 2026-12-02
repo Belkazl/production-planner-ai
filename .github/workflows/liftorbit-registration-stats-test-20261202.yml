@@ -1,0 +1,58 @@
+name: LiftOrbit registration statistics verification
+on:
+  push:
+    branches: [ops/registration-statistics-20261202]
+    paths:
+      - .github/workflows/liftorbit-registration-stats-test-20261202.yml
+      - ops/ovh/registration-statistics-20261202/**
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: local_fixture_password
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate installer and read-only query on synthetic accounts
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -Eeuo pipefail
+          bash -n ops/ovh/registration-statistics-20261202/install.sh
+          python3 -m py_compile ops/ovh/registration-statistics-20261202/collect.py
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+          CREATE TABLE qa_accounts(id text PRIMARY KEY, email text UNIQUE NOT NULL, company text NOT NULL DEFAULT '', passwd_hash text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+          INSERT INTO qa_accounts(id,email,passwd_hash,created_at) VALUES
+            ('1','qa@liftorbit.invalid','fixture',now()),
+            ('2','qa@example.com','fixture',now()),
+            ('3','internal@liftorbit.app','fixture',now()),
+            ('4','external@customer.example.edu','fixture',now()),
+            ('5','other@customer.example.edu','fixture',now()-interval '2 days');
+          SQL
+          python3 - <<'PY'
+          import importlib.util,subprocess,os,json
+          p='ops/ovh/registration-statistics-20261202/collect.py'
+          s=importlib.util.spec_from_file_location('stats',p)
+          m=importlib.util.module_from_spec(s)
+          s.loader.exec_module(m)
+          r=subprocess.run(['docker','exec','-i',os.environ['POSTGRES_CONTAINER'],'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres'],input=m.SQL,text=True,capture_output=True,check=True)
+          data=json.loads(next(l for l in r.stdout.splitlines() if l.startswith('{')))
+          assert data['periods']['all_time']==dict(total=5,external=2,known_test=2,internal=1),data
+          assert data['periods']['last_7_days']==data['periods']['all_time']
+          assert data['periods']['today']==dict(total=4,external=1,known_test=2,internal=1)
+          assert '@' not in json.dumps(data)
+          assert 'BEGIN READ ONLY;' in m.SQL
+          print('REGISTRATION_AGGREGATE_SQL_TEST_PASS')
+          PY
