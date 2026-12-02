@@ -14,7 +14,7 @@ function transform(html){
  "body:has(.top.pp-sdk-header),\n"+
  "#sectionView,#planView,#ppDocumentsView,\n"+
  ':not(body):has(> :is(#sectionView,#planView,#ppDocumentsView):not([hidden]):not([style*="display: none"]):not([style*="display:none"])),\n'+
- "body.projects-mode :is(main,section,div):has(.pm-card):not(.pm-card):not(:has(.top,.side,.assist)) {\n"+
+ "body.projects-mode .main, body.projects-mode :is(main,section,div):has(> .pm-card):not(.pm-card) {\n"+
  declarations+";\nbackground:var(--color-surface-secondary)!important;\n}\n"+
  ".top.pp-sdk-header .nav>span[data-pp-sdk-current],\n"+
  ".top.pp-sdk-header .nav>span[data-pp-sdk-current]:hover {\n"+
