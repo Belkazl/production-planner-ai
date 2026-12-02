@@ -45,6 +45,17 @@ jobs:
           node ops/ovh/candidate-metrics-20261202/stage_transport.mjs "$d" new
           node --check new/python-ga-upstream.mjs
           node --check new/restart-optimizer-ui.js
+          # Only the disposable fake-worker test needs the exception detail.
+          # The deployed bridge retains its sanitized public error handling.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('new/python-ga-upstream.mjs')
+          s=p.read_text()
+          a='const message=String(error?.message||"");'
+          assert s.count(a)==1
+          s=s.replace(a,a+'\n              console.log("QA_MOCK_STREAM_ERROR",error?.name,String(error?.message||"").slice(0,200));')
+          p.write_text(s)
+          PY
           node ops/ovh/candidate-metrics-20261202/test_bridge.mjs
       - name: Export only the disposable normalized ceramic fixture
         run: |
