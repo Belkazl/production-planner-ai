@@ -75,8 +75,9 @@ try{
   for(const c of d.cards)assert.equal(c.bg,"rgb(255, 255, 255)",key+" card "+JSON.stringify(c));
   console.log("WORKSPACE_VIEW_CHECK",key,JSON.stringify({view:d.view,parent:d.parent}));headerTabs[key]=await verifyHeader("Planning");
  }
- await top(/^(Projects|Проекты)$/).click();await page.locator(".pm-card").first().waitFor({state:"visible"});
- const projectSurface=await page.locator(".pm-card").first().evaluate(e=>({card:getComputedStyle(e).backgroundColor,parent:getComputedStyle(e.parentElement).backgroundColor}));
+ await top(/^(Projects|Проекты)$/).click();await page.waitForFunction(()=>document.body.classList.contains("projects-mode"),null,{timeout:10000});
+ const projectCard=page.locator(".pm-card:visible").first();await projectCard.waitFor({state:"visible",timeout:10000}).catch(async e=>{console.log("PROJECTS_DOM_DIAG",JSON.stringify(await page.evaluate(()=>({body:document.body.className,main:[...document.querySelectorAll(".main,.pm-card,[id*=Project],[id*=project]")].map(n=>({tag:n.tagName,id:n.id,cls:String(n.className),display:getComputedStyle(n).display,bg:getComputedStyle(n).backgroundColor,visible:!!n.getClientRects().length})).slice(0,40),tabs:[...document.querySelectorAll(".top .nav>span")].map(n=>({label:n.textContent,attrs:[...n.attributes].map(a=>[a.name,a.value])}))}))));throw e});
+ const projectSurface=await projectCard.evaluate(e=>({card:getComputedStyle(e).backgroundColor,parent:getComputedStyle(e.parentElement).backgroundColor}));
  assert.equal(projectSurface.parent,baseline.view.bg);headerTabs.projects=await verifyHeader("Projects");
  await top(/^(Planning|Планирование)$/).click();await verifyHeader("Planning");
  const docs=top(/^(Documents|Документы)$/);
