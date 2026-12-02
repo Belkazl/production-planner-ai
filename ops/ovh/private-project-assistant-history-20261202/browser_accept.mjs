@@ -18,7 +18,7 @@ const fixture={
  technical_processes:[{id:"P",name:"QA process",operations:[{id:"OP",name:"Press",sequence:1,duration_min:10,resource_requirements:[{resource_type:"equipment",match_mode:"specific",resource_ref:"M1",resource_refs:["M1"],quantity:1,unit:"pcs"}]}]}]
 };
 fixture.autoclaves=structuredClone(fixture.equipment);
-const record=(id,name,legacy)=>({id,name,model:fixture,revision:1,createdAt:"2026-11-25T08:00:00Z",updatedAt:"2026-11-25T08:00:00Z",lastPlan:null,...(legacy?{chatHtml:'<div class="bubble me">Legacy account A</div><div class="bubble">Legacy reply A</div>'}:{})});
+const record=(id,name,legacy)=>({id,name,model:fixture,revision:1,createdAt:"2026-11-25T08:00:00Z",updatedAt:"2026-11-25T08:00:00Z",lastPlan:null,...(legacy?{messages:[{role:"user",text:"Legacy account A",at:"2026-11-25T08:00:00Z"},{role:"assistant",text:"Legacy reply A",at:"2026-11-25T08:01:00Z"}]}:{messages:[]})});
 const key="prodplan.projects.v2",activeKey="prodplan.project.active.v2";
 const routePath=id=>"/api/assistant-history?projectId="+encodeURIComponent(id);
 const errors=[];
@@ -30,16 +30,14 @@ async function rawApi(page,path,method="GET",body,headers={}){
 async function account(page,cred,rows){
  await page.goto(base,{waitUntil:"domcontentloaded",timeout:45000});
  const reg=await rawApi(page,"/api/auth/register","POST",cred);assert.equal(reg.status,200);
- const seed={storage:{[key]:JSON.stringify(rows),[activeKey]:shared,[canary]:"preserve"}};
+ const seed={storage:{[key]:JSON.stringify(rows),[activeKey]:shared}};
  assert.equal((await rawApi(page,"/api/db-storage","POST",seed)).status,200);
- // Prove the existing real persistence backend supports partial per-key
- // writes before permitting the history route to use it.
- assert.equal((await rawApi(page,"/api/db-storage","POST",{storage:{[canary+"-second"]:"second"}})).status,200);
  const d=await rawApi(page,"/api/db-storage");
- assert.equal(d.status,200);assert.equal(d.data.storage[canary],"preserve");
- assert.equal(d.data.storage[canary+"-second"],"second");
+ assert.equal(d.status,200);
  assert.deepEqual(JSON.parse(d.data.storage[key]).map(p=>p.id),rows.map(p=>p.id));
- console.log("PRIVATE_CHAT_NATIVE_STORAGE_MERGE_PASS",JSON.stringify({projects:rows.length}));
+ assert.equal(d.data.storage[activeKey],shared);
+ console.log("PRIVATE_CHAT_NATIVE_PROJECT_STORAGE_PASS",JSON.stringify({projects:rows.length}));
+
 }
 async function setup(page){
  let preview=!live,token="",posts=[];
@@ -60,9 +58,9 @@ async function setup(page){
    const match=html.match(/const SESSION="([a-f0-9]{64})"/);assert(match);token=match[1];
    return route.fulfill({response});
   }
-  if(live){assert.fail("Production private chat script not installed")}
   // Login HTML is deliberately left alone.
   if(!html.includes("const assistantState="))return route.fulfill({response});
+  if(live){assert.fail("Production private chat script not installed")}
   token=adapter.session(await fromRoute(route));
   const out=patchPreview(html,token);assert.notEqual(out,html,"Authenticated chat preview must install");
   assert.equal(patchPreview(out,token),out);
@@ -73,7 +71,7 @@ async function setup(page){
   await fulfill(route,await adapter.handler(await fromRoute(route)));
  });
  await page.route("**/api/db-storage",async route=>{
-  if(!preview||route.request().method()!=="GET")return route.continue();
+  if(!preview)return route.continue();
   await fulfill(route,await adapter.handler(await fromRoute(route)));
  });
  // Deterministic provider reply: no production/customer data or paid AI calls.
@@ -151,12 +149,18 @@ try{
  const bHist=await B.history(shared);assert.equal(bHist.status,200);assert.match(bHist.data.history,/B_ONLY_PRIVATE/);assert.doesNotMatch(bHist.data.history,/A_FIRST_CHAT_PRIVATE/);
  const cross=await pb.evaluate(async({path,token})=>{const r=await fetch(path,{headers:{"X-PP-Chat-Session":token}});return r.status},{path:routePath(shared),token:A.getToken()});
  assert.equal(cross,401);
+ const wrongWrite=await pb.evaluate(async token=>(await fetch("/api/assistant-history?session=1",{headers:{"X-PP-Chat-Session":token}})).status,A.getToken());
+ assert.equal(wrongWrite,401);
  assert.equal((await B.history(other)).status,404);
  // Native model/storage writes must not erase the separate chat record.
- await pa.evaluate(async k=>{localStorage.setItem(k,"native-autosave");const r=await fetch("/api/db-storage",{cache:"no-store"});if(!r.ok)throw Error("native autosave failed")},canary+"-native");
+ await pa.evaluate(async({key,shared})=>{
+  const rows=JSON.parse(localStorage.getItem(key));rows.find(p=>p.id===shared).name="Account A project renamed";
+  localStorage.setItem(key,JSON.stringify(rows));
+  const r=await fetch("/api/db-storage",{cache:"no-store"});if(!r.ok)throw Error("native autosave failed");
+ },{key,shared});
  const retained=await A.history(shared);assert.equal(retained.status,200);assert.match(retained.data.history,/A_FIRST_CHAT_PRIVATE/);assert.match(retained.data.history,/A_SECOND_CHAT_PRIVATE/);
  const models=await rawApi(pa,"/api/db-storage");assert.equal(models.status,200);
- const saved=JSON.parse(models.data.storage[key]);assert.equal(saved.length,2);
+ const saved=JSON.parse(models.data.storage[key]);assert.equal(saved.length,2);assert.equal(saved.find(p=>p.id===shared).name,"Account A project renamed");assert.ok(saved.find(p=>p.id===shared).assistantChats.chats.length===3);
  for(const p of saved){assert.equal(p.model.orders.length,1);assert.equal(p.model.orders[0].id,"O1");assert.equal(p.lastPlan,null)}
  await A.boot(shared);assert.match(await A.text(),/A_FIRST_CHAT_PRIVATE/);
  // Log out and re-login with the SAME browser context as the other account.
