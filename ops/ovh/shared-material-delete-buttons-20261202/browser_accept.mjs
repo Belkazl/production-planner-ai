@@ -52,8 +52,8 @@ try{
  };
  await navigate("materials");
  const ref=visibleButtons().first();await ref.scrollIntoViewIfNeeded();await page.mouse.move(0,0);await page.waitForTimeout(200);
- const base=await details(ref);
- assert.equal(base.width,32);assert.equal(base.height,32);assert.equal(base.radius,"9999px");assert.equal(base.border,"0px");assert.equal(base.glyph,"×");assert.equal(base.variant,"ghost");assert.equal(base.hoverOpacity,"0");
+ const baseline=await details(ref);
+ assert.equal(baseline.width,32);assert.equal(baseline.height,32);assert.equal(baseline.radius,"9999px");assert.equal(baseline.border,"0px");assert.equal(baseline.glyph,"×");assert.equal(baseline.variant,"ghost");assert.equal(baseline.hoverOpacity,"0");
  await ref.hover();await page.waitForTimeout(250);const hover=await details(ref);assert.equal(hover.hoverOpacity,"1");assert.notEqual(hover.hoverBackground,"rgba(0, 0, 0, 0)");
  const seen={};
  const compare=async key=>{
@@ -61,7 +61,7 @@ try{
   const buttons=visibleButtons(),n=await buttons.count();assert.ok(n>0,key+" must have delete controls");
   for(let k=0;k<n;k++){
    const b=buttons.nth(k),actual=await details(b);
-   assert.deepEqual(actual,base,key+" delete style differs at "+k+" "+JSON.stringify(actual));
+   assert.deepEqual(actual,baseline,key+" delete style differs at "+k+" "+JSON.stringify(actual));
   }
   const b=buttons.first();await b.scrollIntoViewIfNeeded();await b.hover();await page.waitForTimeout(250);
   assert.deepEqual(await details(b),hover,key+" hover differs");
@@ -83,5 +83,5 @@ try{
   await new Promise(resolve=>setTimeout(resolve,500));
  }
  assert.deepEqual(errors,[],"No uncaught errors");
- console.log("SHARED_DELETE_BUTTONS_VERIFIED",JSON.stringify({seen,base,hover,setupDeletionPersisted:true,errors}));
+ console.log("SHARED_DELETE_BUTTONS_VERIFIED",JSON.stringify({seen,base:baseline,hover,setupDeletionPersisted:true,errors}));
 }finally{await browser.close()}
