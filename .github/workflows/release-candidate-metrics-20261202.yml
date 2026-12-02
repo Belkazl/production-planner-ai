@@ -268,6 +268,57 @@ jobs:
           node ops/ovh/candidate-metrics-20261202/stage_transport.mjs "$d/old" "$d/new"
           node --check "$d/new/python-ga-upstream.mjs"
           node --check "$d/new/restart-optimizer-ui.js"
+          # The deployed browser has several shared progress adapters. A
+          # synthetic UI "running" state cannot establish that a worker job
+          # exists. Only the authenticated, uncached startup probe may do so.
+          scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST:$base/async-plan-transport.js" "$d/old/async-plan-transport.js"
+          python3 - "$d" <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])
+          source=(root/'old/async-plan-transport.js').read_text()
+          a=' async function joinOrStart(input,init,payload){'
+          b=' window.fetch=async function(input,init){'
+          assert source.count(a)==1 and source.count(b)==1
+          i,j=source.index(a),source.index(b)
+          assert i<j
+          region=source[i:j]
+          assert region.count('await progressOnce()')==2
+          region=region.replace('await progressOnce()','await actualStartStatus()')
+          helper=''' async function actualStartStatus(){
+            const r=await nativeFetch("/api/plan-progress?ppForce=1",{method:"GET",cache:"no-store",credentials:"same-origin",headers:{"accept":"application/json"}});
+            const data=await r.json().catch(()=>null);
+            return {r,data};
+           }
+          '''
+          (root/'new/async-plan-transport.js').write_text(source[:i]+helper+region+source[j:])
+          print("AUTHORITATIVE_START_STATUS_STAGED")
+          PY
+          node --check "$d/new/async-plan-transport.js"
+          # Regression uses the real staged transport in Chromium; a hostile
+          # synthetic UI status must not stop a legitimate account POST.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ops/ovh/ga-start-recover-20261119/browser.cjs')
+          s=p.read_text()
+          a='await page.route("https://app.liftorbit.app/api/plan-progress",r=>{'
+          assert s.count(a)==1
+          s=s.replace(a,'await page.route("**/api/plan-progress*",r=>{')
+          a='    progressGets++;'
+          assert s.count(a)==1
+          s=s.replace(a,'''    const forced=new URL(r.request().url()).searchParams.has("ppForce");
+              if(kind==="phantom_running"&&!forced&&!active)
+                return r.fulfill({status:200,contentType:"application/json",body:JSON.stringify({ok:true,running:true,phase:"running",percent:0,job_id:null})});
+              progressGets++;''')
+          a='kind==="normal_202"||kind==="dedupe_concurrent"'
+          assert s.count(a)==1
+          s=s.replace(a,a+'||kind==="phantom_running"')
+          a='["normal_202","recover_502_running"'
+          assert s.count(a)==1
+          s=s.replace(a,'["phantom_running","normal_202","recover_502_running"')
+          p.write_text(s)
+          PY
+          NODE_PATH=/tmp/liftorbit-operation-split-qa/node_modules node ops/ovh/ga-start-recover-20261119/browser.cjs "$d/new/async-plan-transport.js"
           PP_CANDIDATE_BROWSER_PREFLIGHT="$d/new/restart-optimizer-ui.js" node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
           echo CANDIDATE_METRICS_BROWSER_PREFLIGHT_PASS
           # The deployed application has a source-level build test for the
@@ -320,7 +371,7 @@ jobs:
           for f in telemetry.py stage_worker.py; do
             remote "cat > '$stage/$f'" < "ops/ovh/candidate-metrics-20261202/$f"
           done
-          for f in python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport-contract.cjs python-ga-upstream.test.mjs; do
+          for f in python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport.js async-plan-transport-contract.cjs python-ga-upstream.test.mjs; do
             remote "cat > '$stage/original/$f'" < "$d/old/$f"
             remote "cat > '$stage/candidate/$f'" < "$d/new/$f"
           done
@@ -334,7 +385,7 @@ jobs:
             test -f "$ga/$f" && test ! -L "$ga/$f"
             cp -p "$ga/$f" "original/$f"
           done
-          for f in python-ga-upstream.mjs restart-optimizer-ui.js; do
+          for f in python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport.js; do
             test -f "$app/$f" && test ! -L "$app/$f"
             cmp "$app/$f" "original/$f"
           done
@@ -350,7 +401,7 @@ jobs:
           app="$HOME/liftorbit-migration/sources/ovh-app/current"
           writefile(){ local tmp; tmp=$(mktemp "$(dirname "$2")/.liftorbit-metrics-XXXXXX"); cp --preserve=mode "$2" "$tmp"; cat "$1" > "$tmp"; mv -f "$tmp" "$2"; }
           target(){ case "$1" in *.py) printf '%s/%s' "$ga" "$1";; *.cjs|*.test.mjs) printf '%s/tests/%s' "$app" "$1";; *) printf '%s/%s' "$app" "$1";; esac; }
-          files="full_runtime_adapter.py manager.py python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport-contract.cjs python-ga-upstream.test.mjs"
+          files="full_runtime_adapter.py manager.py python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport.js async-plan-transport-contract.cjs python-ga-upstream.test.mjs"
           if test "$1" = install; then
             for f in $files; do cmp "$(target "$f")" "original/$f"; done
             touch install-started
