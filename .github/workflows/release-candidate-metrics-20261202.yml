@@ -43,7 +43,7 @@ jobs:
           s=s[:a]+''' const preflight=process.env.PP_CANDIDATE_BROWSER_PREFLIGHT;
            if(preflight){
             const fs=await import("node:fs/promises");
-            const candidate=await fs.readFile(preflight,"utf8"),original=await fs.readFile(process.env.PP_CANDIDATE_BROWSER_ORIGINAL,"utf8");
+            const candidate=await fs.readFile(preflight,"utf8");
             let replacements=0;
             await page.route(url=>url.pathname.endsWith("/restart-optimizer-ui.js"),async route=>{
              const response=await route.fetch();
@@ -54,14 +54,21 @@ jobs:
             await page.route(url=>url.pathname==="/",async route=>{
              if(!route.request().isNavigationRequest())return route.continue();
              const response=await route.fetch(),html=await response.text();
-             const escapeScript=s=>s.replace(/<\\/script/gi,"<\\\\/script");
-             const variants=[[original.trim(),candidate.trim()],[escapeScript(original.trim()),escapeScript(candidate.trim())]];
-             for(const [oldCode,newCode] of variants){
-              if(html.split(oldCode).length===2){
-               replacements++;
-               console.log("QA_CANDIDATE_UI_INLINE_REPLACED");
-               return route.fulfill({response,body:html.replace(oldCode,()=>newCode),contentType:"text/html; charset=utf-8"});
-              }
+             const tag='id="pp-restart-optimizer-ui"';
+             const hit=html.indexOf(tag);
+             if(hit>=0){
+              assert.equal(html.indexOf(tag,hit+tag.length),-1,"one inline optimizer owner");
+              const start=html.indexOf(">",hit)+1,end=html.indexOf("</script>",start);
+              assert.ok(start>hit&&end>start,"inline optimizer boundary");
+              const inline=html.slice(start,end);
+              assert.ok(inline.includes("ppOneSseProgressAndGantt"),"existing SSE owner");
+              const {patchUI}=await import("../candidate-metrics-20261202/stage_transport.mjs");
+              const metrics=await fs.readFile(new URL("../candidate-metrics-20261202/metrics_ui.js",import.meta.url),"utf8");
+              const patched=patchUI(inline,metrics);
+              assert.ok(patched.includes("function ppCandidateMetricsOnly()"));
+              replacements++;
+              console.log("QA_CANDIDATE_UI_INLINE_REPLACED",JSON.stringify({oldLength:inline.length,newLength:patched.length}));
+              return route.fulfill({response,body:html.slice(0,start)+patched+html.slice(end),contentType:"text/html; charset=utf-8"});
              }
              return route.fulfill({response,body:html});
             });
@@ -210,7 +217,7 @@ jobs:
           node ops/ovh/candidate-metrics-20261202/stage_transport.mjs "$d/old" "$d/new"
           node --check "$d/new/python-ga-upstream.mjs"
           node --check "$d/new/restart-optimizer-ui.js"
-          PP_CANDIDATE_BROWSER_PREFLIGHT="$d/new/restart-optimizer-ui.js" PP_CANDIDATE_BROWSER_ORIGINAL="$d/old/restart-optimizer-ui.js" node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
+          PP_CANDIDATE_BROWSER_PREFLIGHT="$d/new/restart-optimizer-ui.js" node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
           echo CANDIDATE_METRICS_BROWSER_PREFLIGHT_PASS
           # The deployed application has a source-level build test for the
           # retired full candidate preview. Migrate just that assertion to
