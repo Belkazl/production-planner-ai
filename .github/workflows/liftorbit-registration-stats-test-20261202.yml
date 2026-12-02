@@ -32,9 +32,11 @@ jobs:
           set -Eeuo pipefail
           bash -n ops/ovh/registration-statistics-20261202/install.sh
           python3 -m py_compile ops/ovh/registration-statistics-20261202/collect.py
-          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL'
-          CREATE TABLE qa_accounts(id text PRIMARY KEY, email text UNIQUE NOT NULL, company text NOT NULL DEFAULT '', passwd_hash text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
-          INSERT INTO qa_accounts(id,email,passwd_hash,created_at) VALUES
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres liftorbit_auth_fixture
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d liftorbit_auth_fixture <<'SQL'
+          CREATE SCHEMA auth_fixture;
+          CREATE TABLE auth_fixture.qa_accounts(id text PRIMARY KEY, email text UNIQUE NOT NULL, company text NOT NULL DEFAULT '', passwd_hash text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+          INSERT INTO auth_fixture.qa_accounts(id,email,passwd_hash,created_at) VALUES
             ('1','qa@liftorbit.invalid','fixture',now()),
             ('2','qa@example.com','fixture',now()),
             ('3','internal@liftorbit.app','fixture',now()),
@@ -47,7 +49,11 @@ jobs:
           s=importlib.util.spec_from_file_location('stats',p)
           m=importlib.util.module_from_spec(s)
           s.loader.exec_module(m)
-          r=subprocess.run(['docker','exec','-i',os.environ['POSTGRES_CONTAINER'],'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres'],input=m.SQL,text=True,capture_output=True,check=True)
+          cmd=['docker','exec','-i',os.environ['POSTGRES_CONTAINER'],'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d','liftorbit_auth_fixture']
+          r=subprocess.run(cmd,input=m.SCHEMA_SQL,text=True,capture_output=True,check=True)
+          schemas=json.loads(next(l for l in r.stdout.splitlines() if l.startswith('[')))
+          assert schemas==['auth_fixture'],schemas
+          r=subprocess.run(cmd,input=m.sql_for(schemas[0]),text=True,capture_output=True,check=True)
           data=json.loads(next(l for l in r.stdout.splitlines() if l.startswith('{')))
           assert data['periods']['all_time']==dict(total=5,external=2,known_test=2,internal=1),data
           assert data['periods']['last_7_days']==data['periods']['all_time']
