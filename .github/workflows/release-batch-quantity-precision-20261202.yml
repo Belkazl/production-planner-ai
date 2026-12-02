@@ -1,0 +1,39 @@
+name: LiftOrbit integer quantity precision before scheduling
+on:
+  push:
+    branches: [main, fix/batch-quantity-precision-20261202]
+    paths:
+      - ops/ovh/batch-quantity-precision-20261202/**
+      - .github/workflows/release-batch-quantity-precision-20261202.yml
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Validate integer conservation, capacity, locks and native expansion
+        run: |
+          bash -n ops/ovh/batch-quantity-precision-20261202/release.sh
+          python3 -m py_compile ops/ovh/batch-quantity-precision-20261202/{precision,patch,test,live}.py
+          python3 ops/ovh/batch-quantity-precision-20261202/test.py
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Guarded worker update, actual optimizer regression and rollback
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/batch-quantity-precision-20261202/release.sh
