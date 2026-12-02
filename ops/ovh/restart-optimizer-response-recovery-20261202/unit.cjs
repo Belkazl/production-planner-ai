@@ -130,7 +130,7 @@ for(const part of ["PP_FRESH_RESET_TRANSPORT_V1","pp:fresh-gantt-cleared","windo
     document.getElementById("validator").textContent="OLD";
    },c);
    await fresh.click();
-   await page.waitForFunction(()=>document.getElementById("validator").textContent!=="OLD"&&window.__PP_FRESH_OPTIMIZER_DEBUG__().resetting===false,null,{timeout:10000});
+   await page.waitForFunction(()=>document.getElementById("validator").textContent!=="OLD"&&window.__PP_FRESH_RESET_TRANSPORT_V1__?.().resetting===false,null,{timeout:10000});
    const state=await read();
    assert.equal(state.qa.resetCalls,c.calls,c.name);
    assert.match(state.message,c.error,c.name);
