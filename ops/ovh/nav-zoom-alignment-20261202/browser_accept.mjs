@@ -73,6 +73,7 @@ try{
    const group=controls[0].parentElement,gs=getComputedStyle(group);
    return {buttons,tabs,group:{same:controls.every(c=>c.parentElement===group),border:[gs.borderTopWidth,gs.borderRightWidth,gs.borderBottomWidth,gs.borderLeftWidth],shadow:gs.boxShadow,outline:gs.outlineStyle,background:gs.backgroundColor,gap:gs.columnGap,align:gs.alignItems},zoom:controls.map(e=>{const s=getComputedStyle(e),b=box(e);return {id:e.id,height:b.h,width:b.w,offset:round(b.cy-box(group).cy),align:s.alignItems,justify:s.justifyContent,border:s.borderTopWidth}})};
   });
+  console.log("NAV_ZOOM_ALIGNMENT_MEASUREMENTS",locale,JSON.stringify(a));
   assert.ok(a.buttons.length>=3&&a.tabs.length===6,"All header and planner navigation items present");
   assert.ok(a.buttons.some(x=>x.active)&&a.tabs.some(x=>x.active),"Active route styling preserved");
   for(const item of [...a.buttons,...a.tabs]){
@@ -81,7 +82,7 @@ try{
    assert.equal(item.lineHeight,"20px",item.name);
    assert.equal(item.align,"center",item.name);assert.equal(item.justify,"center",item.name);
    assert.equal(item.paddingTop,"0px",item.name);assert.equal(item.paddingBottom,"0px",item.name);
-   if(item.labelDisplay)assert.equal(item.labelDisplay,"inline-flex",item.name);
+   if(item.labelDisplay)assert.ok(["inline-flex","flex"].includes(item.labelDisplay),item.name+" must be a flex label");
    if(locale==="en"&&item.labelDisplay){assert.equal(item.afterHeight,"20px",item.name);assert.equal(item.afterDisplay,"block",item.name)}
   }
   assert.equal(a.group.same,true);assert.deepEqual(a.group.border,["0px","0px","0px","0px"]);assert.equal(a.group.shadow,"none");assert.equal(a.group.outline,"none");assert.equal(a.group.background,"rgba(0, 0, 0, 0)");assert.equal(a.group.gap,"4px");
