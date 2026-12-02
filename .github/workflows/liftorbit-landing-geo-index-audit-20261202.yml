@@ -77,4 +77,10 @@ jobs:
           print("EDGE_HOST_NETWORK", "network_mode: host" in pathlib.Path("/opt/liftorbit/edge/edge.compose.yml").read_text())
           p=subprocess.run(["ss","-lntH"],capture_output=True,text=True)
           print("PORT_18080_BINDINGS",[line.split()[3] for line in p.stdout.splitlines() if ":18080" in line.split()[3]])
+          for filename in ("Caddyfile","Caddyfile.production"):
+              cfg=pathlib.Path("/opt/liftorbit/edge/config",filename).read_text()
+              print("EDGE_CONFIG",filename)
+              for line in cfg.splitlines():
+                  if re.search(r"reverse_proxy|18080|18081|^liftorbit\\.app|^app\\.liftorbit\\.app",line):
+                      print("EDGE_ROUTE",repr(line)[:220])
           REMOTE
