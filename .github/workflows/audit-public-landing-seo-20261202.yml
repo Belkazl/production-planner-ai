@@ -1,0 +1,68 @@
+name: Audit public landing for SEO expansion
+on:
+  push:
+    branches: [feature/public-seo-expansion-20261202]
+    paths: [.github/workflows/audit-public-landing-seo-20261202.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect public landing and indexing endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          for p in / /robots.txt /sitemap.xml /seo-audit-missing-20261202; do
+            printf '%s ' "$p"
+            curl --silent --show-error --location --max-time 25 -o /tmp/landing-response -w '%{http_code} %{content_type}\n' "https://liftorbit.app$p"
+            if [[ "$p" = / ]]; then
+              cp /tmp/landing-response /tmp/landing.html
+              python3 - <<'PY'
+          from html.parser import HTMLParser
+          class Inspect(HTMLParser):
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=="link" and a.get("rel") in ("stylesheet","canonical"): print(tag,a.get("rel"),str(a.get("href",""))[:300])
+                  if tag=="meta" and a.get("name") in ("description","robots","viewport"): print(tag,a.get("name"),str(a.get("content",""))[:300])
+                  if tag=="a" and a.get("href","").startswith(("/", "https://app.liftorbit.app")): print("link",a["href"][:200])
+          Inspect().feed(open("/tmp/landing.html").read())
+          PY
+            fi
+            if [[ "$p" = /robots.txt || "$p" = /sitemap.xml ]]; then head -c 1500 /tmp/landing-response; echo; fi
+          done
+      - name: Upload public HTML for layout integration
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-landing-html
+          path: /tmp/landing.html
+          retention-days: 1
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Locate landing source (read only)
+        shell: bash
+        env:
+          OVH_HOST: ${{ vars.OVH_HOST }}
+          OVH_USER: ${{ vars.OVH_USER }}
+          OVH_SSH_PRIVATE_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          OVH_SSH_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$OVH_SSH_PRIVATE_KEY" > "$d/key"
+          printf '%s\n' "$OVH_SSH_KNOWN_HOSTS" > "$d/known"
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$OVH_USER@$OVH_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          root=/home/liftorbit-ci/liftorbit-migration/sources
+          if test -d "$root"; then
+            find "$root" -maxdepth 3 -type d \( -iname '*landing*' -o -iname '*public*' -o -name current \) -print | head -40
+            find "$root" -maxdepth 4 -type f \( -name 'index.html' -o -name 'robots.txt' -o -name 'sitemap.xml' -o -name 'Caddyfile' -o -name 'Dockerfile' \) -print | head -80
+          fi
+          REMOTE
