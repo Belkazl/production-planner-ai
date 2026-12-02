@@ -66,7 +66,12 @@ export function patchPreview(html){
 `.replace("__EXISTING_SELECT_BODY__",()=>body);
   s=once(s," function enhance(){",shared+"\n function enhance(){");
   s=once(s,"  scheduled=false;const section=", "  scheduled=false;enhanceShared();const section=");
-  s=once(s,"const choose=()=>{s.value=o.value;","const choose=()=>{if(s.disabled||o.disabled||o.hidden||!s.isConnected){close();return}s.value=o.value;");
+  const chooseAnchor=/const\s+choose\s*=\s*\(\s*\)\s*=>\s*\{/g;
+  if([...s.matchAll(chooseAnchor)].length!==1){
+   console.log("SDK_CHOOSE_CONTRACT",s.split("\n").filter(l=>/choose|s\.value|addEventListener\("click"|const start/.test(l)).map(l=>l.slice(0,600)).join("\n").slice(0,6000));
+   throw Error("Shared SDK choose handler not unique");
+  }
+  s=s.replace(chooseAnchor,m=>m+"if(s.disabled||!s.isConnected){close();return}");
   const watch=`
   new MutationObserver(ms=>{
    const current=sharedSelects().map(([s])=>s);
