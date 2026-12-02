@@ -43,7 +43,8 @@ def edge(source, ranges):
     prefix = [
         '# LIFTORBIT_GEO_INDEX_V1',
         '@liftorbitCloudflare remote_ip ' + ' '.join(cidrs),
-        'vars liftorbit_country XX',
+        '@liftorbitNotCloudflare not remote_ip ' + ' '.join(cidrs),
+        'vars @liftorbitNotCloudflare liftorbit_country XX',
         'vars @liftorbitCloudflare liftorbit_country {http.request.header.CF-IPCountry}',
         'reverse_proxy 127.0.0.1:18080 {',
         '  header_up X-LiftOrbit-Country {vars.liftorbit_country}',
