@@ -54,6 +54,21 @@ try{
  const nav=key=>page.locator(".side .item").filter({has:page.locator('[data-pp-solar-holder="'+key+'"]')});
  const look=async trigger=>{
   await trigger.waitFor({state:"visible"});
+  // Compare the same resting state, not an interpolated hover/focus
+  // transition left over from the previous popup or locale change.
+  await page.mouse.move(1,1);
+  await trigger.evaluate(async t=>{
+   if(document.activeElement===t)t.blur();
+   const style=()=>getComputedStyle(t,"::before").boxShadow;
+   let previous=style(),stable=0;
+   for(let i=0;i<60&&stable<5;i++){
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    const next=style();
+    const animating=t.getAnimations({subtree:true}).some(a=>a.playState==="running");
+    stable=next===previous&&!animating?stable+1:0;previous=next;
+   }
+   if(stable<5)throw Error("SDK resting style did not settle");
+  });
   const closed=await trigger.evaluate(t=>{
    const s=getComputedStyle(t),before=getComputedStyle(t,"::before"),r=t.getBoundingClientRect();
    const native=t.previousElementSibling,ns=getComputedStyle(native);
