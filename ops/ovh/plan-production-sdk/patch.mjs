@@ -74,7 +74,7 @@ export function patchPreview(html){
   s=s.replace(chooseAnchor,m=>m+"if(s.disabled||!s.isConnected){close();return}");
   const watch=`
   // Close the shared popup before the planner\u0027s global keyboard shortcuts.
-  window.addEventListener("keydown",e=>{if(open&&e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();close(true)}},true);
+  window.__PP_SHARED_SDK_CLOSE__=()=>{if(!open)return false;close(true);return true};
   new MutationObserver(ms=>{
    const current=sharedSelects().map(([s])=>s);
    const selector="#ppLanguageSelect,#ppOptimizerDepthSelect,#planView select";
@@ -119,7 +119,11 @@ export function patchPreview(html){
 }
 `;
  assert.equal(out.split("</head>").length,2,"Shared select style insertion");
- return out.replace("</head>",()=>'<style id="ppSharedPlannerSelectStyle">'+css+"</style></head>");
+ // Register before the legacy application shortcuts; the shared component
+ // retains ownership of its own popup state and focus restoration.
+ const early='<script id="ppSharedPlannerSelectKeyboard">window.addEventListener("keydown",function(e){if(e.key==="Escape"&&window.__PP_SHARED_SDK_CLOSE__?.()){e.preventDefault();e.stopImmediatePropagation()}},true);</script>';
+ const heads=[...out.matchAll(/<head(?:\s[^>]*)?>/gi)];assert.equal(heads.length,1,"Shared keyboard head anchor");
+ return out.replace(heads[0][0],m=>m+early).replace("</head>",()=>'<style id="ppSharedPlannerSelectStyle">'+css+"</style></head>");
 }
 export function patchSource(source){
  const anchor="function ppPlanProductionSdkPage(html){";

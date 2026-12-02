@@ -61,13 +61,18 @@ try{
   });
   assert.equal(closed.height,40);assert.equal(closed.weight,"400");assert.equal(closed.size,"14px");assert.equal(closed.variant,"outline");assert.equal(closed.sizeAttr,"xl");assert.equal(closed.pill,true);assert.equal(closed.hiddenNative,true);assert.equal(closed.chevron,true);
   await trigger.click();
+  const expectedMenu=await trigger.getAttribute("aria-controls");
+  assert.equal(await menu().getAttribute("id"),expectedMenu,"Opened popup belongs to clicked select");
   const opened=await menu().evaluate(m=>{
    const item=m.querySelector('[role=option][data-selected]'),inner=m.querySelector(".pp-sdk-MenuInner"),row=item?.querySelector(".pp-sdk-OptionInner");
    const s=getComputedStyle(m),i=getComputedStyle(inner),o=getComputedStyle(item),rr=getComputedStyle(row);
    return {radius:s.borderRadius,shadow:s.boxShadow,background:s.backgroundColor,innerRadius:i.borderRadius,innerBg:i.backgroundColor,optionFont:o.fontSize,optionWeight:o.fontWeight,optionHeight:item.getBoundingClientRect().height,check:getComputedStyle(row.querySelector(".pp-sdk-OptionCheck")).visibility,rowFont:rr.fontFamily,selected:item.getAttribute("aria-selected"),optionCount:m.querySelectorAll('[role=option]').length};
   });
   assert.equal(opened.selected,"true");assert.equal(opened.check,"visible");assert.ok(opened.optionCount>=2);
-  await page.keyboard.press("Escape");await menu().waitFor({state:"hidden",timeout:3000});assert.equal(await menu().count(),0);
+  console.log("SHARED_SELECT_OPENED",await trigger.evaluate(t=>({key:t.dataset.ppSharedSelect||"equipment",id:t.getAttribute("aria-controls"),active:document.activeElement?.outerHTML.slice(0,200),early:!!document.getElementById("ppSharedPlannerSelectKeyboard"),closer:typeof window.__PP_SHARED_SDK_CLOSE__})));
+  await page.keyboard.press("Escape");
+  try{await menu().waitFor({state:"hidden",timeout:3000})}catch(e){console.log("SHARED_SELECT_ESCAPE_DIAGNOSTICS",await page.evaluate(()=>({active:document.activeElement?.outerHTML.slice(0,250),menus:[...document.querySelectorAll(".pp-sdk-MenuList:popover-open")].map(x=>x.id),triggers:[...document.querySelectorAll(".pp-sdk-SelectControl[aria-expanded=true]")].map(x=>({id:x.getAttribute("aria-controls"),key:x.dataset.ppSharedSelect})),errors:window.__PP_SHARED_SDK_CLOSE__?"registered":"missing"})));throw e}
+  assert.equal(await menu().count(),0);
   assert.equal(await trigger.getAttribute("aria-expanded"),"false");
   return {closed,opened};
  };
