@@ -86,6 +86,19 @@ try{
  await trigger(0,"from_state").waitFor({state:"visible"});
  await trigger(0,"to_state").waitFor({state:"visible"});
  const baseline=await appearance(0,"setup_parameter");
+ const numericStyle=await field(0,"duration_min").evaluate(input=>{
+  const wrap=input.parentElement,w=getComputedStyle(wrap),s=getComputedStyle(input),r=wrap.getBoundingClientRect();
+  return {pill:wrap.hasAttribute("data-pill"),height:r.height,radius:w.borderRadius,inputBorder:s.borderTopWidth,inputShadow:s.boxShadow,spinner:getComputedStyle(input,"::-webkit-inner-spin-button").webkitAppearance};
+ });
+ assert.equal(numericStyle.pill,true);assert.equal(numericStyle.height,baseline.height);assert.equal(numericStyle.inputBorder,"0px");assert.equal(numericStyle.inputShadow,"none");
+ assert.ok(parseFloat(numericStyle.radius)>=numericStyle.height/2,"Number input must have the SDK pill outline");
+ const checkboxStyle=await field(0,"forbidden").evaluate(input=>{
+  const box=input.nextElementSibling;return {nativeOpacity:getComputedStyle(input).opacity,boxClass:box?.className,width:box?.getBoundingClientRect().width,height:box?.getBoundingClientRect().height};
+ });
+ assert.equal(checkboxStyle.nativeOpacity,"0");assert.equal(checkboxStyle.boxClass,"pp-sdk-calendar-Checkbox");assert.equal(checkboxStyle.width,18);assert.equal(checkboxStyle.height,18);
+ await field(0,"forbidden").check({force:true});assert.equal(await field(0,"forbidden").evaluate(e=>e.nextElementSibling.dataset.state),"checked");
+ await field(0,"forbidden").uncheck({force:true});assert.equal(await field(0,"forbidden").evaluate(e=>e.nextElementSibling.dataset.state),"unchecked");
+
  assert.deepEqual(await appearance(0,"from_state"),baseline,"From must share the parameter SDK component");
  assert.deepEqual(await appearance(0,"to_state"),baseline,"To must share the parameter SDK component");
  assert.equal(await field(0,"from_state").inputValue(),"A");assert.equal(await field(0,"to_state").inputValue(),"B");
@@ -155,6 +168,6 @@ try{
  await page.waitForFunction(()=>/^(Production|Производство)$/i.test(document.querySelector("#sectionView .titlebar h1")?.textContent.trim()||""),null,{timeout:15000});
  const operation=await page.evaluate(()=>({field:!!document.querySelector('#sectionView [data-of="setup_parameter"]'),value:model.technical_processes[0].operations[0].setup_parameter}));
  assert.equal(operation.value,"color");
- console.log("SETUP_STATE_SELECTS_VERIFIED",JSON.stringify({added:true,edited:true,deleted:true,reloaded:true,identicalSDKSelects:true,customValueSaved:true,parameterValuesRefreshed:true,operationParameterPreserved:true,nativeOperationControl:operation.field,visible:geom,forms,errors}));
+ console.log("SETUP_STATE_SELECTS_VERIFIED",JSON.stringify({added:true,edited:true,deleted:true,reloaded:true,identicalSDKSelects:true,customValueSaved:true,parameterValuesRefreshed:true,operationParameterPreserved:true,nativeOperationControl:operation.field,visible:geom,forms,numericStyle,checkboxStyle,errors}));
  assert.equal(errors.filter(e=>/ppEquipmentSetup|setup editor/i.test(e)).length,0);
 }finally{await browser.close()}
