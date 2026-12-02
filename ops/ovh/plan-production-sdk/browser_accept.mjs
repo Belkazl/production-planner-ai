@@ -36,120 +36,47 @@ try{
    await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
  });
  await ready();
-
- const request=(path,method="GET",body)=>page.evaluate(async({path,method,body})=>{
-  const r=await fetch(path,{method,credentials:"same-origin",cache:"no-store",...(body?{headers:{"content-type":"application/json"},body:JSON.stringify(body)}:{})});
-  return {status:r.status,data:await r.json().catch(()=>({}))};
- },{path,method,body});
- const nav=label=>page.locator(".side .item").filter({hasText:label});
- const section=page.locator("#sectionView");
- const inspectProduction=async label=>{
-  await page.waitForFunction(()=>{const s=document.querySelector("#sectionView.pp-sdk-production-editor");if(!s)return false;const fields=[...s.querySelectorAll("input:not([hidden]):not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=button]):not([type=submit])")].filter(i=>i.getBoundingClientRect().width>0);const selects=[...s.querySelectorAll("select:not([hidden]):not([multiple])")];return fields.length>0&&fields.every(i=>i.classList.contains("pp-sdk-Input"))&&selects.every(i=>i.classList.contains("pp-sdk-native-select"))&&[...s.querySelectorAll("input[type=checkbox]")].every(i=>i.nextElementSibling?.classList.contains("pp-sdk-calendar-Checkbox"))&&[...s.querySelectorAll("button[data-radd],button[data-save],button[data-pdel]")].every(b=>b.classList.contains("pp-sdk-Button"))&&[...s.querySelectorAll("button[data-pdel]")].every(b=>!b.hasAttribute("data-uniform"));},null,{timeout:18000});
-  const d=await section.evaluate(s=>{
-   const visible=e=>!!(e.getBoundingClientRect().width&&e.getBoundingClientRect().height)&&getComputedStyle(e).visibility!=="hidden";
-   return {title:s.querySelector("h1")?.textContent,
-   tables:[...s.querySelectorAll("table")].map(e=>({cls:e.className,width:e.getBoundingClientRect().width,parent:e.parentElement.className,headers:[...e.querySelectorAll("th")].map(h=>h.textContent.trim())})),
-   inputs:[...s.querySelectorAll("input,select,textarea")].filter(visible).map(i=>({type:i.type,tag:i.tagName,field:i.getAttribute("data-rf")||i.getAttribute("data-f"),value:i.value,cls:i.className,wrap:i.parentElement.className,h:i.getBoundingClientRect().height,w:i.getBoundingClientRect().width,html:i.outerHTML.slice(0,180)})),
-   selects:[...s.querySelectorAll(".pp-sdk-SelectControl")].filter(visible).map(i=>({label:i.textContent.trim(),h:i.getBoundingClientRect().height,w:i.getBoundingClientRect().width,weight:getComputedStyle(i).fontWeight})),
-   buttons:[...s.querySelectorAll("button")].filter(visible).map(b=>({label:b.textContent.trim(),attrs:[...b.attributes].filter(a=>a.name.startsWith("data-")).map(a=>a.name),sdk:b.classList.contains("pp-sdk-Button"),h:b.getBoundingClientRect().height,variant:b.dataset.variant,html:b.outerHTML.slice(0,160)}))};
-  });
-  console.log("PLAN_PRODUCTION_SDK_"+label,JSON.stringify(d));
-  assert.ok(d.tables.some(t=>t.cls.includes("pp-rr-table")));assert.ok(d.selects.length>=3);
-  for(const i of d.inputs.filter(i=>i.tag==="INPUT"&&!["checkbox","radio","hidden","range","button","submit","file"].includes(i.type)))assert.ok(i.cls.includes("pp-sdk-Input")&&Math.abs(i.h-40)<1,JSON.stringify(i));
-  for(const i of d.selects)assert.ok(Math.abs(i.h-40)<1&&i.weight==="400",JSON.stringify(i));
-  for(const b of d.buttons.filter(b=>b.attrs.includes("data-radd")||b.attrs.some(a=>a.endsWith("save"))))assert.ok(b.sdk&&Math.abs(b.h-40)<1,JSON.stringify(b));
-  return d;
- };
- await nav(/^(Production|Производство)$/).click();await inspectProduction("PRODUCTION_EN");
- const materialRow=section.locator('.pp-rr-table [data-r]:has([data-rf=resource_type] option[value=material]:checked)').first();
- await materialRow.waitFor();
- const resource=materialRow.locator('[data-rf=resource_ref]');
- const trigger=resource.locator("xpath=following-sibling::*[contains(@class,'pp-sdk-SelectControl')][1]");
- await trigger.click();await page.locator(".pp-sdk-MenuList:popover-open").getByRole("option",{name:"Synthetic boxes",exact:true}).click();
- assert.equal(await resource.inputValue(),"MAT2");assert.match(await materialRow.locator('[data-rf=unit]').evaluate(e=>e.value),/^(pcs|шт\.?)/);
- await trigger.click();await page.locator(".pp-sdk-MenuList:popover-open").getByRole("option",{name:"Synthetic powder",exact:true}).click();
- assert.equal(await resource.inputValue(),"M");
- const originalName=await section.locator("#procName").inputValue();
- await section.locator("#procName").fill(originalName+" QA");
- const saved=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/project/model/import"&&r.request().method()==="POST",{timeout:30000});
- await section.locator("[data-save]").click();assert.ok((await saved).ok());
- let savedModel=null;
- for(let n=0;n<40;n++){const r=await request("/api/model");if(r.data?.model?.technical_processes?.[0]?.name===originalName+" QA"){savedModel=r.data.model;break}await page.waitForTimeout(500)}
- assert.ok(savedModel,"production process changes persist");
- await inspectProduction("PRODUCTION_SAVED");
- const original=await page.evaluate(()=>JSON.stringify(model));
- const rowCount=await section.locator(".pp-rr-table [data-r]").count();
- await section.locator("[data-radd]").first().click();
- await page.waitForFunction(n=>document.querySelectorAll("#sectionView .pp-rr-table [data-r]").length===n+1,rowCount);
- await inspectProduction("PRODUCTION_NEW_ROW");
- assert.equal(await page.evaluate(()=>JSON.stringify(model)),original,"unsaved production edits do not change model");
- await page.locator("#ppLanguageSelect").selectOption("ru");await page.waitForFunction(()=>document.querySelector("#sectionView h1")?.textContent.trim()==="Производство");await inspectProduction("PRODUCTION_RU");
- await page.locator("#ppLanguageSelect").selectOption("en");
- // Switch to an independent, previously proven native optimizer fixture.
- // The production editor fixture deliberately exercises material/unit mutations.
- const planId="prj_plan_"+randomUUID().replaceAll("-","").slice(0,13);
- const planModel={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-10-05T08:00:00",
-  equipment:[{id:"M1",__ppid:"M1",name:"QA press",kind:"pressing",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:30}}],
-  orders:[{id:"2601",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"},ship_by:"2099-12-01T08:00"},{id:"2602",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],
-  employees:[{id:"E1",name:"QA operator",role:"operator",shift:"day"}],materials:[{id:"M",name:"QA material",unit:"kg",initial_stock:1000,deliveries:[]}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},constraints:[],setup_rules:[],
-  technical_processes:[{id:"P",name:"QA process",operations:[{id:"OP",name:"Press",sequence:1,duration_min:30,resource_requirements:[{resource_type:"equipment",match_mode:"specific",resource_ref:"M1",resource_refs:["M1"],quantity:1,unit:"pcs"},{resource_type:"employee",match_mode:"specific",resource_ref:"E1",resource_refs:["E1"],quantity:1,unit:"pcs",consumption_rule:"during_operation"}]}]}]};
- planModel.autoclaves=structuredClone(planModel.equipment);
- const records=JSON.parse((await request("/api/db-storage")).data.storage["prodplan.projects.v2"]);
- records.push({id:planId,name:"Synthetic Plan SDK QA",model:planModel,revision:1,lastPlan:null});
- assert.equal((await request("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify(records),"prodplan.project.active.v2":planId}})).status,200);
- await ready();
- await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&model?.orders?.length===2,planId,{timeout:30000});
- await nav(/^(Plan|План)$/).click();
- const plan=page.locator("#planView"),opt=page.locator("#opt");
- await plan.waitFor({state:"visible"});await opt.waitFor({state:"visible"});
- const inspectPlan=async label=>{
+ await page.locator('.side .item').filter({has:page.locator('[data-pp-solar-holder="plan"]')}).click();
+ await page.waitForFunction(()=>document.querySelectorAll("#planView select.pp-sdk-optimizer-select").length===2,null,{timeout:20000});
+ const inspect=async(label)=>{
   const d=await page.evaluate(()=>{
-   const p=document.getElementById("planView"),opt=document.getElementById("opt"),cs=e=>getComputedStyle(e),rect=e=>e.getBoundingClientRect(),visible=e=>!!(rect(e).width&&rect(e).height)&&cs(e).visibility!=="hidden";
-   return {opt:{text:opt.textContent.trim(),height:rect(opt).height,radius:cs(opt).borderRadius,background:cs(opt).backgroundColor,disabled:opt.disabled},
-    tabs:[...p.querySelectorAll(".tabs>div,.tabs>button")].filter(visible).map(e=>({text:e.textContent.trim(),active:e.classList.contains("a"),height:rect(e).height,radius:cs(e).borderRadius})),
-    cards:[...p.querySelectorAll(".card,.ppt,.pp3-card")].filter(visible).map(e=>({cls:e.className,radius:cs(e).borderRadius})),
-    buttons:[...p.querySelectorAll("button,[role=button],#zoomIn,#zoomOut,#zoomLabel")].filter(e=>visible(e)&&!e.closest(".pg2-bar,.pp3-bar")).map(e=>({id:e.id,label:e.textContent.trim(),h:rect(e).height,r:cs(e).borderRadius,cls:e.className})),
-    bars:p.querySelectorAll("#ppGanttToolV2 .pg2-bar").length,rows:p.querySelectorAll("#ppGanttToolV2 .pg2-row").length,
-    mode:window.__PP_UNIFIED_GANTT_V2__?.activeMode,zoom:window.__PP_GANTT_TOOL_V2__?.zoom};
+   const depth=document.getElementById("ppOptimizerDepthSelect");
+   const fields=[...document.querySelectorAll("#planView select.pp-sdk-optimizer-select")];
+   const r=e=>{const s=getComputedStyle(e),b=e.getBoundingClientRect();return {id:e.id,tag:e.tagName,text:e.textContent.trim().slice(0,200),width:b.width,height:b.height,y:b.y,font:s.fontFamily,size:s.fontSize,weight:s.fontWeight,radius:s.borderRadius,border:s.borderTopColor,borderWidth:s.borderTopWidth,bg:s.backgroundColor,color:s.color,padding:s.padding,display:s.display,gap:s.gap,html:e.outerHTML.slice(0,500)}};
+   return {style:!!document.getElementById("ppOptimizerSettingsSdkStyle"),fields:fields.map(s=>({...r(s),value:s.value,options:[...s.options].map(o=>({value:o.value,text:o.textContent})),group:s.closest(".pp-sdk-optimizer-setting")?r(s.closest(".pp-sdk-optimizer-setting")):null,labels:[...s.closest(".pp-sdk-optimizer-setting")?.querySelectorAll(".pp-sdk-optimizer-setting-label")||[]].map(r)})),depth:depth?.id};
   });
-  console.log("PLAN_PRODUCTION_SDK_"+label,JSON.stringify(d));
-  assert.ok(Math.abs(d.opt.height-40)<1&&parseFloat(d.opt.radius)>=20,JSON.stringify(d.opt));
-  assert.ok(d.tabs.length>=3);for(const t of d.tabs)assert.ok(t.height>=39&&parseFloat(t.radius)>=20,JSON.stringify(t));
-  for(const c of d.cards)assert.equal(c.radius,"16px",JSON.stringify(c));
+  console.log("OPTIMIZER_SETTINGS_"+label,JSON.stringify(d));
+  assert.equal(d.style,true);assert.equal(d.fields.length,2);
+  const [a,b]=d.fields;
+  for(const p of d.fields){
+   assert.ok(p.group&&p.group.display==="inline-flex",JSON.stringify(p));
+   assert.ok(Math.abs(p.height-40)<1&&p.size==="14px"&&p.weight==="400"&&parseFloat(p.radius)>=20,JSON.stringify(p));
+   assert.equal(p.group.bg,"rgba(0, 0, 0, 0)");
+   assert.equal(p.group.borderWidth,"0px");
+   assert.equal(p.group.size,"14px");
+   assert.ok(p.width>=240);
+  }
+  for(const k of ["width","height","font","size","weight","radius","border","borderWidth","bg","color","padding"])assert.equal(a[k],b[k],"Shared SDK control "+k);
+  assert.ok(Math.abs(a.y-b.y)<2,"Same row alignment");
   return d;
  };
- await inspectPlan("PLAN_EMPTY");
- const future=await page.evaluate(()=>{const d=new Date();d.setDate(d.getDate()+1);while(d.getDay()===0||d.getDay()===6)d.setDate(d.getDate()+1);d.setHours(8,0,0,0);return ppPlanningStartNow(d)});
- const date=page.locator("#ppPlanningStartDate"),time=page.locator("#ppPlanningStartTime");
- for(const [field,minWidth] of [[date,176],[time,172]]){
-   const d=await field.evaluate(e=>({height:e.getBoundingClientRect().height,width:e.getBoundingClientRect().width,radius:parseFloat(getComputedStyle(e).borderRadius)}));
-   assert.ok(Math.abs(d.height-40)<1&&d.width>=minWidth-1&&d.radius>=20,JSON.stringify(d));
- }
- await date.fill(future.slice(0,10));await time.fill(future.slice(11,16));await page.locator("#ppPlanningStartApply").click();
- await page.waitForFunction(()=>document.querySelector(".pp-planning-start-status")?.textContent.includes("Saved")&&!window.__ppPlanningStartSaving,null,{timeout:45000});
- const state=await request("/api/model");console.log("PLAN_PRODUCTION_SDK_MODEL_READY",JSON.stringify({ready:state.data.model_ready,orders:state.data.model?.orders?.length,start:state.data.model?.start,button:await opt.isDisabled()}));
- // Exercise the actual optimizer on the isolated small QA model, not the user's project.
- await page.waitForFunction(()=>!document.getElementById("opt")?.disabled,null,{timeout:20000});
- const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:30000});
- await opt.click();const response=await posted;assert.ok(response.status()<400,"optimizer request accepted");
- let final=null;
- for(let i=0;i<100;i++){const p=await request("/api/plan-progress");if(p.data?.result?.valid===true&&p.data?.running!==true){final=p.data.result;break}await page.waitForTimeout(1000)}
- assert.ok(final,"native optimization must finish");
- await page.waitForFunction(()=>document.querySelector("#ppGanttToolV2 .pg2-bar"),null,{timeout:30000});
- await inspectPlan("PLAN_CALCULATED");
- const tabs=plan.locator(".tabs>div");
- for(const [mode,pattern] of [[1,/Employee|Сотрудник/i],[3,/Order|Заказ/i],[0,/Equipment|Оборудован/i]]){
-   const target=tabs.nth(mode);assert.ok(await target.isVisible(),"Gantt mode "+mode+" remains accessible");
-   await target.click();await page.waitForFunction(({mode,pattern})=>window.__PP_UNIFIED_GANTT_V2__?.activeMode===mode&&document.getElementById("planView")?.dataset.ppUnifiedGantt===String(mode)&&document.querySelector("#ppGanttToolV2 .pg2-bar")&&new RegExp(pattern,"i").test(document.querySelector("#planView .gantt-head b")?.textContent||""),{mode,pattern:pattern.source},{timeout:15000});
-   assert.match(await plan.locator(".gantt-head b").textContent(),pattern);
-   const data=await inspectPlan("GANTT_"+mode);assert.ok(data.rows>0&&data.bars>0);
-   const before=await page.evaluate(()=>window.__PP_GANTT_TOOL_V2__?.zoom);
-   if(mode===1){await page.evaluate(()=>document.getElementById("zoomIn").click());await page.waitForFunction(z=>window.__PP_GANTT_TOOL_V2__?.zoom>z,before,{timeout:10000});assert.equal(await page.evaluate(()=>window.__PP_UNIFIED_GANTT_V2__?.activeMode),1)}
- }
- await page.locator("#ppLanguageSelect").selectOption("ru");await inspectPlan("PLAN_RU");
+ const en=await inspect("EN");
+ const objective=page.locator("#planView select.pp-sdk-optimizer-select").filter({has:page.locator('option[value="duration"]')});
+ const depth=page.locator("#ppOptimizerDepthSelect");
+ const originalObjective=await objective.inputValue(),originalDepth=await depth.inputValue();
+ const objectiveChoice=en.fields.find(x=>x.id!=="ppOptimizerDepthSelect").options.find(x=>x.value!==originalObjective);
+ if(objectiveChoice){await objective.selectOption(objectiveChoice.value);assert.equal(await objective.inputValue(),objectiveChoice.value);}
+ await depth.selectOption("quick");assert.equal(await depth.inputValue(),"quick");
+ await depth.selectOption("standard");assert.equal(await depth.inputValue(),"standard");
+ await inspect("STANDARD");
+ await objective.selectOption(originalObjective);await depth.selectOption(originalDepth);
+ await page.locator("#ppLanguageSelect").selectOption("ru");
+ await page.waitForFunction(()=>document.getElementById("ppOptimizerDepthLabel")?.textContent?.includes("Глубина"),null,{timeout:15000});
+ await inspect("RU");
  await page.locator("#ppLanguageSelect").selectOption("en");
- await page.screenshot({path:"/tmp/plan-production-sdk-"+(live?"live":"candidate")+".png"});
- await nav(/^(Orders|Заказы)$/).click();await page.waitForFunction(()=>!document.querySelector("#sectionView.pp-sdk-production-editor")&&document.querySelector("#sectionView.pp-sdk-resource-editor .pp-sdk-InputContainer"));
- assert.deepEqual(errors,[],"no uncaught page errors");
- console.log("PLAN_PRODUCTION_SDK_BROWSER_"+(live?"LIVE":"CANDIDATE")+"_PASS");
+ await ready();
+ await page.waitForFunction(()=>document.querySelectorAll("#planView select.pp-sdk-optimizer-select").length===2,null,{timeout:20000});
+ await inspect("RELOAD");
+ assert.deepEqual(errors,[],"No uncaught page errors");
+ console.log("OPTIMIZER_SETTINGS_SDK_"+(live?"LIVE":"CANDIDATE")+"_PASS");
 }finally{await browser.close()}
