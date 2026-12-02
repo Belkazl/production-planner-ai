@@ -41,6 +41,16 @@ jobs:
               'command_exit':r'exit code[: ]+\d+|non-zero code[: ]+\d+|exited with code[: ]+\d+',
               'oom':r'out of memory|oomkill|killed process',
           }
+          # Only the synthetic bridge test's legacy preview fixture and assertions.
+          test=Path.home()/'liftorbit-migration/sources/ovh-app/current/tests/python-ga-upstream.test.mjs'
+          if test.is_file():
+              lines=test.read_text().splitlines()
+              for i,line in enumerate(lines):
+                  if 'candidate_preview' not in line and 'async start returns immediately' not in line:continue
+                  if re.search(r'(?i)secret|password|credential|authorization|bearer|private.key|api.key|token',line):continue
+                  safe=re.sub(r'https?://\S+','[url]',line)
+                  safe=re.sub(r'[A-Za-z0-9+/=_-]{45,}','[redacted]',safe)
+                  print(json.dumps({'test_fixture_line':i+1,'code':safe[:1200]}))
           for filename in ['install-update.log','rollback-update.log']:
               p=root/filename
               print(json.dumps({'log':filename,'exists':p.is_file(),'bytes':p.stat().st_size if p.is_file() else 0}))
