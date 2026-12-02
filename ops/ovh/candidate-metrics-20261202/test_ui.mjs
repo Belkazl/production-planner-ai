@@ -18,7 +18,9 @@ const world={console,Intl,URL,Response,document:{
  renderKpisWithDelta(m){renders++;display=m},renderPlan(){paints++}
 };
 world.window=world;
+const originalFetch=world.fetch;
 vm.runInContext(code,vm.createContext(world));
+assert.equal(world.fetch,originalFetch,'candidate rendering must not modify the native startup transport');
 const api=world.__PP_CANDIDATE_METRICS_V1__,job="a".repeat(32);
 api.start();
 const metrics={duration_minutes:13000,batch_count:128,operator_wait_minutes:750000,machine_idle_minutes:148000};
