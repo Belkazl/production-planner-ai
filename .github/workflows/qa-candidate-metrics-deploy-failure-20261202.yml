@@ -1,0 +1,56 @@
+name: Diagnose candidate metrics deployment failure
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-candidate-metrics-deploy-failure-20261202.yml]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect sanitized build error from rolled back release
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = 51.255.163.121 && test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" python3 -B - <<'PY'
+          import re, json
+          from pathlib import Path
+          root=Path.home()/'liftorbit-migration/patch-backups/candidate-metrics-46837001670-1'
+          categories={
+              'docker_build_failure':r'failed to solve|failed to build|build failed',
+              'dependency_download':r'failed to fetch|temporary failure in name resolution|connection reset|TLS handshake timeout|unexpected EOF|503 Service Unavailable|i/o timeout',
+              'disk_space':r'no space left on device|disk quota exceeded',
+              'permission':r'permission denied|operation not permitted',
+              'container_health':r'unhealthy|health check failed|dependency failed to start',
+              'python_exception':r'\b(?:SyntaxError|IndentationError|NameError|TypeError|AttributeError|ImportError|ModuleNotFoundError|RuntimeError|ValueError|AssertionError)\b',
+              'node_exception':r'\b(?:SyntaxError|ReferenceError|ERR_MODULE_NOT_FOUND|ERR_REQUIRE_ESM)\b',
+              'network':r'network .*not found|address already in use|connection refused',
+              'command_exit':r'exit code[: ]+\d+|non-zero code[: ]+\d+|exited with code[: ]+\d+',
+              'oom':r'out of memory|oomkill|killed process',
+          }
+          for filename in ['install-update.log','rollback-update.log']:
+              p=root/filename
+              print(json.dumps({'log':filename,'exists':p.is_file(),'bytes':p.stat().st_size if p.is_file() else 0}))
+              if not p.is_file():continue
+              data=p.read_text(errors='replace').splitlines()
+              for i,line in enumerate(data):
+                  found=[k for k,pat in categories.items() if re.search(pat,line,re.I)]
+                  if not found:continue
+                  services=re.findall(r'(?<![a-zA-Z])(?:ga-worker|planner|auth|app|bridge|postgres|redis)(?![a-zA-Z])',line,re.I)
+                  exception=re.findall(r'\b(?:SyntaxError|IndentationError|NameError|TypeError|AttributeError|ImportError|ModuleNotFoundError|RuntimeError|ValueError|AssertionError|ReferenceError|ERR_MODULE_NOT_FOUND|ERR_REQUIRE_ESM)\b',line)
+                  code=re.findall(r'(?:exit code|non-zero code|exited with code)[: ]+(\d+)',line,re.I)
+                  print(json.dumps({'log':filename,'line':i+1,'category':found,'services':services[:5],'exception':exception[:3],'exit':code}))
+          PY
