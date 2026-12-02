@@ -34,16 +34,16 @@ const css=document.createElement("style");
 css.id="ppCandidateMetricsCss";
 css.textContent="#ppLivePreview{display:none!important}html.pp-current-candidate-metrics :is(#durDelta,#cyclesDelta,#waitDelta,#idleDelta){display:block!important}html.pp-current-candidate-metrics .pp-candidate-good{color:var(--color-text-success,#15803d)!important}html.pp-current-candidate-metrics .pp-candidate-bad{color:var(--color-text-danger,#b91c1c)!important}html.pp-current-candidate-metrics .pp-candidate-same{color:var(--color-text-secondary,#6b7280)!important}";
 (document.head||document.documentElement).appendChild(css);
-let active=false,projectScope=null,job=null,seq=0,base=null,last=null,updates=0,closedJob=null,epoch=0;
+let active=false,projectScope=null,job=null,seq=0,base=null,last=null,updates=0,closedJob=null;
 function start(){
  const p=project();
  if(!p)return;
  if(job)closedJob=job;
- epoch++;active=true;projectScope=scope(p);job=null;seq=0;base=reference(p);last=null;updates=0;
+ active=true;projectScope=scope(p);job=null;seq=0;base=reference(p);last=null;updates=0;
 }
 function clear(){
  if(job)closedJob=job;
- epoch++;active=false;projectScope=null;job=null;seq=0;base=null;last=null;
+ active=false;projectScope=null;job=null;seq=0;base=null;last=null;
  document.documentElement.classList.remove("pp-current-candidate-metrics");
  for(const id of ids)document.getElementById(id)?.classList.remove("pp-candidate-good","pp-candidate-bad","pp-candidate-same");
 }
@@ -90,25 +90,8 @@ window.addEventListener("pp:optimizer-started",start);
 window.addEventListener("pp:optimizer-stopped",clear);
 window.addEventListener("pp:sse-verified-complete",clear);
 window.addEventListener("pp:candidate-metrics",e=>receive(e.detail));
-// The normal REST status path remains a fallback when native SSE is
-// unavailable. Do not start another stream or a second polling loop.
-const previousFetch=window.fetch;
-window.fetch=async function ppCandidateMetricsStatus(input,init){
- const requestScope=scope(project()),requestEpoch=epoch;
- const response=await previousFetch.apply(this,arguments);
- try{
-  const url=new URL(typeof input==="string"?input:input?.url,location.href);
-  if(url.origin===location.origin&&url.pathname==="/api/plan-progress"&&
-     String(init?.method||input?.method||"GET").toUpperCase()==="GET"&&response.ok){
-   response.clone().json().then(data=>{
-    if(requestScope!==scope(project())||requestEpoch!==epoch)return;
-    if(data?.running&&data.candidate_metrics)receive(data.candidate_metrics);
-    else if(!data?.running&&["completed","cancelled","failed","timed_out","invalid","interrupted","stale"].includes(data?.phase))clear();
-   }).catch(()=>{});
-  }
- }catch{}
- return response;
-};
+// The existing native SSE owner supplies telemetry. Do not wrap fetch,
+// modify its startup handshake, or add another progress polling loop.
 window.__PP_CANDIDATE_METRICS_V1__={
  installed:true,receive,start,clear,deltas,
  get state(){return {active,job,seq,updates,base:base&&{...base},last:last&&{...last}}}
