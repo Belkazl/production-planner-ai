@@ -1,0 +1,45 @@
+name: Inspect existing Projects layout and shared SDK controls
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-projects-sdk-dom-20261202.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: |
+          npm install --prefix /tmp/liftorbit-equipment-sdk-toolbar-test --no-save --ignore-scripts playwright-core@1.58.2
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ops/ovh/header-sidebar-sdk/browser_accept.mjs')
+          s=p.read_text()
+          a=s.index(' const verifyShell=async label=>{')
+          s=s[:a]+''' await page.locator(".top .nav > span").filter({hasText:/^(Projects|Проекты)$/}).click();
+           await page.locator(".pm-card").first().waitFor({state:"visible"});
+           const dom=await page.evaluate(()=>{
+            const card=document.querySelector(".pm-card");
+            const pack=(e,depth=0)=>({tag:e.tagName.toLowerCase(),id:e.id||null,cls:e.getAttribute("class"),type:e.getAttribute("type"),action:e.getAttribute("data-action"),role:e.getAttribute("role"),placeholder:e.getAttribute("placeholder"),text:e.children.length===0?e.textContent.trim().slice(0,100):null,
+              children:depth<5?[...e.children].slice(0,24).map(c=>pack(c,depth+1)):undefined});
+            const ancestors=[];
+            for(let el=card;el&&el!==document.body;el=el.parentElement){
+             ancestors.push({tag:el.tagName.toLowerCase(),id:el.id,cls:el.className,children:[...el.children].map(c=>({tag:c.tagName.toLowerCase(),id:c.id,cls:c.className,action:c.getAttribute("data-action")}))});
+            }
+            const root=ancestors.find(a=>a.children.some(c=>/pm-head|pm-toolbar|pm-top|pm-search/.test(String(c.cls))));
+            const region=root?.id?document.getElementById(root.id):card.parentElement.parentElement;
+            const styles=["ppEquipmentSDKStyle","ppEquipmentSdkToolbarStyle","ppHeaderSidebarSdkStyle","ppAnalyticsSdkStyle"].map(id=>{
+             const s=document.getElementById(id)?.textContent||"";
+             return {id,length:s.length,firstSelectors:s.split("}").slice(0,8).map(x=>x.split("{")[0].trim().slice(-300)),input:s.split("\\\\n").filter(x=>x.includes("pp-sdk-InputContainer")&&x.length<1500).slice(0,12)};
+            });
+            return {ancestors,card:pack(card),region:pack(region),styles};
+           });
+           console.log("PROJECTS_DOM_CONTRACT",JSON.stringify(dom));
+          }finally{await browser.close()}
+          '''
+          p.write_text(s)
+          PY
+          PP_HEADER_SIDEBAR_SDK_LIVE=1 node ops/ovh/header-sidebar-sdk/browser_accept.mjs
