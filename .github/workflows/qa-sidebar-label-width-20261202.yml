@@ -1,0 +1,46 @@
+name: Check sidebar label widths and current shell layout
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths: [.github/workflows/qa-sidebar-label-width-20261202.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: |
+          npm install --prefix /tmp/liftorbit-equipment-sdk-toolbar-test --no-save --ignore-scripts playwright-core@1.58.2
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ops/ovh/sidebar-icon-gap/browser_accept.mjs')
+          s=p.read_text()
+          s=s[:s.index(' const verifyShell=async label=>{')]+''' const dump=async(label)=>{
+            const layout=await page.evaluate(()=>{
+             const props=["display","width","minWidth","maxWidth","paddingLeft","paddingRight","gridTemplateColumns","gridColumn","flex","flexBasis","position","overflowX","whiteSpace","wordBreak","overflowWrap","fontFamily","fontSize","lineHeight"];
+             const pack=e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return {class:e.className,w:r.width,h:r.height,x:r.left,right:r.right,style:Object.fromEntries(props.map(k=>[k,s[k]]))}};
+             const shell=document.querySelector(".shell"),side=shell.querySelector(".side");
+             const items=[...side.querySelectorAll(".item")].filter(e=>e.getClientRects().length).map(e=>{
+              const label=e.querySelector(".pp-i18n-route-label");const p=label?getComputedStyle(label,"::after"):null;
+              return {...pack(e),label:label?pack(label):null,after:p?{content:p.content,width:p.width,height:p.height,font:p.fontSize,whiteSpace:p.whiteSpace,wordBreak:p.wordBreak,overflowWrap:p.overflowWrap}:null};
+             });
+             const rules=[];
+             const collect=rs=>{for(const r of rs){if(r.selectorText&&/\\.shell|\\.side\\b|projects-mode/.test(r.selectorText)&&/grid-template-columns|width:|flex:|overflow-wrap|white-space/.test(r.style?.cssText||""))rules.push({selector:r.selectorText,style:[...r.style].filter(k=>/^(grid-template-columns|width|min-width|max-width|flex|flex-basis|overflow-wrap|white-space|padding|padding-inline)$/.test(k)).map(k=>[k,r.style.getPropertyValue(k),r.style.getPropertyPriority(k)])});else if(r.cssRules)collect(r.cssRules)}};
+             for(const sheet of document.styleSheets)try{collect(sheet.cssRules)}catch{}
+             return {bodyClass:document.body.className,shell:pack(shell),children:[...shell.children].map(pack),items,rules:rules.filter(r=>r.style.length).slice(-100)};
+            });
+            console.log("SIDEBAR_WIDTH_"+label,JSON.stringify(layout));
+           };
+           await page.setViewportSize({width:1719,height:900});
+           await dump("PLAN_EN");
+           await page.locator("#ppLanguageSelect").selectOption("ru");await page.waitForTimeout(150);await dump("PLAN_RU");
+           await page.locator("#ppLanguageSelect").selectOption("en");
+           await page.locator(".top .nav > span").filter({hasText:/^(Projects|Проекты)$/}).click();await page.waitForTimeout(150);await dump("PROJECTS_EN");
+          }finally{await browser.close()}
+          '''
+          p.write_text(s)
+          PY
+          PP_SIDEBAR_ICON_GAP_LIVE=1 node ops/ovh/sidebar-icon-gap/browser_accept.mjs
