@@ -100,10 +100,16 @@ try{
  assert.ok(geom.width>0&&geom.top<geom.viewport,"Equipment rules must be immediately discoverable");
  const verifySingleEditor=async()=>{
   const forms=await page.evaluate(()=>{
-   const root=document.getElementById("sectionView"),legacy=root.querySelectorAll(".pp-setup-box:has(#ppSetupBody)"),current=root.querySelectorAll("#ppEquipmentSetupEditor");
+   const root=document.getElementById("sectionView"),legacy=root.querySelectorAll(".pp-setup-box:has(#ppSetupBody),[data-pp-legacy-setup-editor]"),current=root.querySelectorAll("#ppEquipmentSetupEditor");
    const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=="hidden";
    return {legacy:legacy.length,legacyVisible:[...legacy].filter(visible).length,current:current.length,currentVisible:[...current].filter(visible).length};
   });
+  if(forms.legacy!==1){
+   console.log("NATIVE_SETUP_DOM_DIAG",JSON.stringify(await page.evaluate(()=>({
+    titles:[...document.querySelectorAll("h1,h2,h3,h4,b,strong")].filter(e=>/setup rules|правила переналад|переналадки/i.test(e.textContent.trim())&&e.textContent.trim().length<80).map(e=>({text:e.textContent.trim(),id:e.id,cls:e.className,parent:e.parentElement?.className,inSection:!!e.closest("#sectionView")})),
+    buttons:[...document.querySelectorAll("button")].filter(e=>!e.closest("#ppEquipmentSetupEditor")&&(/setup|переналад/i.test(e.textContent+" "+[...e.attributes].map(a=>a.name+"="+a.value).join(" ")))).map(e=>({text:e.textContent.trim(),attrs:[...e.attributes].map(a=>[a.name,a.value]),ancestors:(()=>{const a=[];for(let p=e.parentElement;p&&a.length<6;p=p.parentElement)a.push({tag:p.tagName,id:p.id,cls:String(p.className),tables:p.querySelectorAll("table").length,heads:[...p.querySelectorAll("th")].slice(0,12).map(x=>x.textContent.trim())});return a})()}))
+   }))));
+  }
   assert.equal(forms.legacy,1,"Regression fixture must contain the old native form");
   assert.equal(forms.legacyVisible,0,"Legacy duplicate must be hidden");
   assert.equal(forms.current,1);assert.equal(forms.currentVisible,1);
