@@ -46,11 +46,21 @@ export function patchBridge(source){
    "progress metrics fallback");
  // Preserve the installed incumbent expression (including newer checkpoint
  // guards), changing only its public visibility in the running-status result.
- const best=/best_preview:\s*([^,\r\n]+),\s*candidate_preview:null,candidate_metrics:/g;
- const matches=[...source.matchAll(best)];
- assert.equal(matches.length,1,"running-status incumbent field");
- const original=matches[0][1].trim();
- source=source.replace(matches[0][0],()=> 'best_preview:running&&!["ppStopConfirm","ppForce"].some(k=>new URL(req.url).searchParams.has(k))?null:('+original+'),candidate_preview:null,candidate_metrics:');
+ const marker="candidate_preview:null,candidate_metrics:";
+ const stop=source.indexOf(marker);
+ assert(stop>=0&&source.indexOf(marker,stop+marker.length)<0,"unique candidate status");
+ const key="best_preview:";
+ const begin=source.lastIndexOf(key,stop);
+ assert(begin>=0&&stop-begin<2000,"adjacent incumbent expression");
+ const expr=source.slice(begin+key.length,stop).trim();
+ assert(expr.endsWith(","),"incumbent property delimiter");
+ const original=expr.slice(0,-1).trim();
+ // A full expression may contain nested commas or multiple lines.
+ // Compile without evaluating it to reject accidental adjacent properties.
+ new Function("return ("+original+");");
+ source=source.slice(0,begin)+
+   'best_preview:running&&!["ppStopConfirm","ppForce"].some(k=>new URL(req.url).searchParams.has(k))?null:('+original+'),'+
+   source.slice(stop);
  return source;
 }
 export function patchUI(source,ui){
