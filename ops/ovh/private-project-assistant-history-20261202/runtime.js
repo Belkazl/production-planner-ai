@@ -15,7 +15,8 @@ function normalize(raw){
  }catch{return empty()}
 }
 let project="",store=empty(),ready=false,loading=false,rendering=false,epoch=0,dirty=false,saveError=false,sessionInvalid=false,queue=Promise.resolve(),currentLoad=null;
-const pending=new Map();
+const pending=new Map(),ownedNodes=new WeakSet();
+function ownNode(node){if(node){ownedNodes.add(node);node.dataset.ppChatOwned="1"}return node}
 const PROJECTS_KEY="prodplan.projects.v2";
 function ownRecords(){const rows=JSON.parse(localStorage.getItem(PROJECTS_KEY)||"[]");if(!Array.isArray(rows))throw Error("invalid_project_store");return rows}
 function historyFromStorage(storage,id){const rows=JSON.parse(storage?.[PROJECTS_KEY]||"[]");const p=rows.find(p=>String(p.id)===id);return p?.assistantChats?JSON.stringify(p.assistantChats):null}
@@ -38,14 +39,14 @@ function modelContext(){
 function makeBubble(m){
  const node=document.createElement("div");node.className="bubble"+(m.role==="user"?" me":"");node.dataset.groqMessage=m.role==="user"?"user":"assistant";node.dataset.ppChatOwned="1";node.style.whiteSpace="pre-wrap";node.style.overflowWrap="anywhere";
  if(m.role==="note")node.classList.add("pp-chat-note");
- node.textContent=m.content;return node;
+ node.textContent=m.content;return ownNode(node);
 }
 function draw(){
  rendering=true;
  try{root.replaceChildren();const c=active();
  if(c?.messages.length)for(const m of c.messages)root.append(makeBubble(m));
- else if(ready){const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=project?legacyWelcome():tr("Open a project to use the assistant.","Откройте проект, чтобы использовать AI-помощник.");root.append(e)}
- else{const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=sessionInvalid?tr("Session changed. Reload this page.","Сессия изменена. Обновите страницу."):saveError?tr("Could not load conversation. Click Retry.","Не удалось загрузить диалог. Повторите попытку."):tr("Loading conversation…","Загрузка диалога…");root.append(e)}
+ else if(ready){const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=project?legacyWelcome():tr("Open a project to use the assistant.","Откройте проект, чтобы использовать AI-помощник.");root.append(ownNode(e))}
+ else{const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=sessionInvalid?tr("Session changed. Reload this page.","Сессия изменена. Обновите страницу."):saveError?tr("Could not load conversation. Click Retry.","Не удалось загрузить диалог. Повторите попытку."):tr("Loading conversation…","Загрузка диалога…");root.append(ownNode(e))}
  root.scrollTop=root.scrollHeight;modelContext()
  }finally{rendering=false}
  updateControls();
@@ -160,7 +161,7 @@ assistantBubble=function(text,user=false){
  sync();if(!ready||!project||ownProject()!==project)return;
  const c=active();if(!c?.messages.length&&root.querySelector(".pp-chat-empty"))root.replaceChildren();
  const out=originalBubble.apply(this,arguments);
- const node=root.lastElementChild;if(node)node.dataset.ppChatOwned="1";
+ const node=root.lastElementChild;ownNode(node);
  append(user?"user":"assistant",text);
  return out;
 };
@@ -174,7 +175,7 @@ if(typeof ppGroqShowProposal==="function"){
   const out=originalProposal.apply(this,arguments);
   const n=root.lastElementChild;
   if(n&&n!==before&&n.dataset.groqAction){
-   n.dataset.ppChatOwned="1";
+   ownNode(n);
    const capture=()=>{if(!n.isConnected||project!==id||active()?.id!==chatId)return;
     const state=n.dataset.groqAction||"";if(state==="pending")return;
     if(n.dataset.ppChatRecorded)return;n.dataset.ppChatRecorded="1";
@@ -210,7 +211,7 @@ function mount(){
   if(rendering)return;
   const id=ownProject();
   if(id!==project){sync();return}
-  if([...root.children].some(n=>!n.dataset.ppChatOwned)){if(ready||loading)draw()}
+  if(!root.children.length||[...root.children].some(n=>!ownedNodes.has(n))){if(ready||loading)draw()}
  }).observe(root,{childList:true});
  window.addEventListener("storage",()=>sync());
  window.addEventListener("focus",()=>{void checkSession()});
