@@ -149,11 +149,32 @@ jobs:
           node ops/ovh/candidate-metrics-20261202/stage_transport.mjs "$d/old" "$d/new"
           node --check "$d/new/python-ga-upstream.mjs"
           node --check "$d/new/restart-optimizer-ui.js"
+          # The deployed application has a source-level build test for the
+          # retired full candidate preview. Migrate just that assertion to
+          # the new metrics-only contract; preserve every other assertion.
+          scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST:$base/tests/async-plan-transport-contract.cjs" "$d/old/async-plan-transport-contract.cjs"
+          python3 - "$d" <<'PY'
+          import sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          test=root/'old/async-plan-transport-contract.cjs'
+          source=test.read_text()
+          old='assert(bridge.includes("candidate_preview:running?(state.candidate||null):null"),"progress must expose only live candidate");'
+          assert source.count(old)==1, "original async transport test contract changed"
+          new='''assert(!bridge.includes("candidate_preview:running?(state.candidate||null):null"),"progress must not expose live candidate schedules");
+          assert(bridge.includes("candidate_preview:null,candidate_metrics:running?"),"progress must expose metrics only for a running candidate");
+          assert(bridge.includes("ppReadCandidateMetrics(status.candidate_metrics)"),"REST candidate telemetry must pass the four-number validator");
+          assert(bridge.includes('emit("candidate_metrics",{job_id:job.id,...metric})'),"SSE must emit owned candidate telemetry");
+          assert(!bridge.includes('emit("preview",'),"SSE must not send intermediate schedules");'''
+          (root/'new/async-plan-transport-contract.cjs').write_text(source.replace(old,new))
+          print("ASYNC_TRANSPORT_BUILD_CONTRACT_MIGRATED")
+          PY
+          node --check "$d/new/async-plan-transport-contract.cjs"
           remote "umask 077; mkdir '$stage'; mkdir '$stage/original' '$stage/candidate'"
           for f in telemetry.py stage_worker.py; do
             remote "cat > '$stage/$f'" < "ops/ovh/candidate-metrics-20261202/$f"
           done
-          for f in python-ga-upstream.mjs restart-optimizer-ui.js; do
+          for f in python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport-contract.cjs; do
             remote "cat > '$stage/original/$f'" < "$d/old/$f"
             remote "cat > '$stage/candidate/$f'" < "$d/new/$f"
           done
@@ -171,6 +192,8 @@ jobs:
             test -f "$app/$f" && test ! -L "$app/$f"
             cmp "$app/$f" "original/$f"
           done
+          test -f "$app/tests/async-plan-transport-contract.cjs" && test ! -L "$app/tests/async-plan-transport-contract.cjs"
+          cmp "$app/tests/async-plan-transport-contract.cjs" original/async-plan-transport-contract.cjs
           python3 -B stage_worker.py original/full_runtime_adapter.py original/manager.py candidate
           sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
           cat > apply-files.sh <<'APPLY'
@@ -178,8 +201,8 @@ jobs:
           ga="$HOME/liftorbit-migration/sources/current/ga/ga_workers"
           app="$HOME/liftorbit-migration/sources/ovh-app/current"
           writefile(){ local tmp; tmp=$(mktemp "$(dirname "$2")/.liftorbit-metrics-XXXXXX"); cp --preserve=mode "$2" "$tmp"; cat "$1" > "$tmp"; mv -f "$tmp" "$2"; }
-          target(){ case "$1" in *.py) printf '%s/%s' "$ga" "$1";; *) printf '%s/%s' "$app" "$1";; esac; }
-          files="full_runtime_adapter.py manager.py python-ga-upstream.mjs restart-optimizer-ui.js"
+          target(){ case "$1" in *.py) printf '%s/%s' "$ga" "$1";; *.cjs) printf '%s/tests/%s' "$app" "$1";; *) printf '%s/%s' "$app" "$1";; esac; }
+          files="full_runtime_adapter.py manager.py python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport-contract.cjs"
           if test "$1" = install; then
             for f in $files; do cmp "$(target "$f")" "original/$f"; done
             touch install-started
@@ -189,7 +212,10 @@ jobs:
             source=original
           fi
           for f in $files; do writefile "$source/$f" "$(target "$f")"; done
-          sudo -n /usr/local/sbin/liftorbit-ops update >"$1-update.log" 2>&1
+          if ! sudo -n /usr/local/sbin/liftorbit-ops update >"$1-update.log" 2>&1; then
+            echo "CANDIDATE_METRICS_SERVICE_UPDATE_FAILED_$1"
+            exit 1
+          fi
           for i in $(seq 1 48); do
             if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1; then
               for f in $files; do cmp "$source/$f" "$(target "$f")"; done
