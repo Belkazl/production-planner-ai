@@ -34,9 +34,9 @@ jobs:
           unset OVH_SSH_PRIVATE_KEY OVH_SSH_KNOWN_HOSTS
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=15 "$OVH_USER@$OVH_HOST" 'python3 -' <<'REMOTE'
           import os, pathlib, subprocess
-          for root in ("/opt/liftorbit/sources","/home/liftorbit-ci/liftorbit-migration/sources","/home/ubuntu/liftorbit-staging"):
+          for root in ("/opt/liftorbit","/home/liftorbit-ci","/home/ubuntu/liftorbit-staging","/home/ubuntu/liftorbit-ci-landing","/home/ubuntu/liftorbit-landing"):
               for current, dirs, files in os.walk(root):
-                  dirs[:]=[d for d in dirs if not d.startswith(".") and d not in ("node_modules","secrets","backups")]
+                  dirs[:]=[d for d in dirs if not d.startswith(".") and d not in ("node_modules","secrets","backups","data","db","postgres","patch-backups","logs","uploads")]
                   if "server.ts" in files:
                       p=pathlib.Path(current)/"server.ts"
                       try: s=p.read_text()
@@ -50,4 +50,22 @@ jobs:
               print("CONFIG",p,"writable",os.access(p,os.W_OK),"country","cf-ipcountry" in s.lower(),"trusted_proxies","trusted_proxies" in s)
           p=subprocess.run(["sudo","-n","-l"],capture_output=True,text=True)
           print("SUDO",p.returncode,"ops","liftorbit-ops" in p.stdout,"edge","liftorbit-edge-ops" in p.stdout,"landing","landing" in p.stdout.lower())
+          for line in p.stdout.splitlines():
+              if "NOPASSWD" in line:
+                  import re
+                  print("ALLOWED_COMMANDS", re.findall(r"/usr/local/sbin/liftorbit-[a-z-]+(?: [a-z-]+)?", line))
+          for root in ("/opt/liftorbit","/home/liftorbit-ci","/home/ubuntu"):
+              try: print("ROOT_DIRS",root,[x.name for x in pathlib.Path(root).iterdir() if x.is_dir() and not x.name.startswith(".")])
+              except OSError: print("ROOT_DIRS_UNREADABLE",root)
+          for port in (18080,18081,18082):
+              import urllib.request
+              try:
+                  with urllib.request.urlopen(f"http://127.0.0.1:{port}/health",timeout=3) as resp:
+                      import json
+                      j=json.loads(resp.read(8192)); print("ORIGIN_HEALTH",port,j.get("service"),j.get("version"),j.get("release"))
+              except Exception: print("ORIGIN_HEALTH_UNKNOWN",port)
+          for host in ("https://liftorbit.app","https://app.liftorbit.app"):
+              try:
+                  with urllib.request.urlopen(host+"/",timeout=10) as resp: print("PUBLIC_FROM_OVH",host,resp.status,resp.headers.get("x-robots-tag"))
+              except Exception: print("PUBLIC_FROM_OVH_UNKNOWN",host)
           REMOTE
