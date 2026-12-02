@@ -153,6 +153,7 @@ jobs:
           # retired full candidate preview. Migrate just that assertion to
           # the new metrics-only contract; preserve every other assertion.
           scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST:$base/tests/async-plan-transport-contract.cjs" "$d/old/async-plan-transport-contract.cjs"
+          scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST:$base/tests/python-ga-upstream.test.mjs" "$d/old/python-ga-upstream.test.mjs"
           python3 - "$d" <<'PY'
           import sys
           from pathlib import Path
@@ -168,13 +169,37 @@ jobs:
           assert(!bridge.includes('emit("preview",'),"SSE must not send intermediate schedules");'''
           (root/'new/async-plan-transport-contract.cjs').write_text(source.replace(old,new))
           print("ASYNC_TRANSPORT_BUILD_CONTRACT_MIGRATED")
+          # Migrate the synthetic worker response and its running-state assertions.
+          # Metrics encode the synthetic account index so ownership can still be
+          # verified even without exposing any order or operation identifiers.
+          p=root/'old/python-ga-upstream.test.mjs'
+          t=p.read_text()
+          def replace(a,b):
+              global t
+              assert t.count(a)==1, "upstream test contract changed: "+a[:80]
+              t=t.replace(a,b)
+          replace("candidate_preview:j.status==='running'?candidate:null});",
+                  "candidate_preview:j.status==='running'?candidate:null,\n   candidate_metrics:j.status==='running'?{sequence:1,duration_minutes:1000+Number(key.slice(1)),batch_count:m.orders.length,operator_wait_minutes:80,machine_idle_minutes:30}:null});")
+          replace("test('async start returns immediately and progress carries candidate then final result',",
+                  "test('async start returns immediately and progress carries owned metrics then final result',")
+          replace(" assert.equal(state.candidate_preview.candidate,true);\n assert(state.candidate_preview.operations.every(x=>x.order.startsWith('A6-')));",
+                  """ assert.equal(state.candidate_preview,null,"no interim schedule");
+           assert.deepEqual(state.candidate_metrics,{job_id:state.job_id,sequence:1,metrics:{duration_minutes:1006,batch_count:12,operator_wait_minutes:80,machine_idle_minutes:30}});
+           assert.equal(state.candidate_metrics.job_id,[...jobs.keys()][0],"telemetry belongs to the started account job");
+           assert.equal(state.best_preview,null,"no interim incumbent schedule");
+           assert.equal(Object.keys(state.candidate_metrics.metrics).length,4);""")
+          replace(" assert.equal(state.candidate_preview,null);",
+                  " assert.equal(state.candidate_preview,null);\n assert.equal(state.candidate_metrics,null,\"terminal status has no candidate telemetry\");")
+          (root/'new/python-ga-upstream.test.mjs').write_text(t)
+          print("UPSTREAM_RUNNING_METRICS_BUILD_CONTRACT_MIGRATED")
           PY
           node --check "$d/new/async-plan-transport-contract.cjs"
+          node --check "$d/new/python-ga-upstream.test.mjs"
           remote "umask 077; mkdir '$stage'; mkdir '$stage/original' '$stage/candidate'"
           for f in telemetry.py stage_worker.py; do
             remote "cat > '$stage/$f'" < "ops/ovh/candidate-metrics-20261202/$f"
           done
-          for f in python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport-contract.cjs; do
+          for f in python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport-contract.cjs python-ga-upstream.test.mjs; do
             remote "cat > '$stage/original/$f'" < "$d/old/$f"
             remote "cat > '$stage/candidate/$f'" < "$d/new/$f"
           done
@@ -192,8 +217,10 @@ jobs:
             test -f "$app/$f" && test ! -L "$app/$f"
             cmp "$app/$f" "original/$f"
           done
-          test -f "$app/tests/async-plan-transport-contract.cjs" && test ! -L "$app/tests/async-plan-transport-contract.cjs"
-          cmp "$app/tests/async-plan-transport-contract.cjs" original/async-plan-transport-contract.cjs
+          for f in async-plan-transport-contract.cjs python-ga-upstream.test.mjs; do
+            test -f "$app/tests/$f" && test ! -L "$app/tests/$f"
+            cmp "$app/tests/$f" "original/$f"
+          done
           python3 -B stage_worker.py original/full_runtime_adapter.py original/manager.py candidate
           sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
           cat > apply-files.sh <<'APPLY'
@@ -201,8 +228,8 @@ jobs:
           ga="$HOME/liftorbit-migration/sources/current/ga/ga_workers"
           app="$HOME/liftorbit-migration/sources/ovh-app/current"
           writefile(){ local tmp; tmp=$(mktemp "$(dirname "$2")/.liftorbit-metrics-XXXXXX"); cp --preserve=mode "$2" "$tmp"; cat "$1" > "$tmp"; mv -f "$tmp" "$2"; }
-          target(){ case "$1" in *.py) printf '%s/%s' "$ga" "$1";; *.cjs) printf '%s/tests/%s' "$app" "$1";; *) printf '%s/%s' "$app" "$1";; esac; }
-          files="full_runtime_adapter.py manager.py python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport-contract.cjs"
+          target(){ case "$1" in *.py) printf '%s/%s' "$ga" "$1";; *.cjs|*.test.mjs) printf '%s/tests/%s' "$app" "$1";; *) printf '%s/%s' "$app" "$1";; esac; }
+          files="full_runtime_adapter.py manager.py python-ga-upstream.mjs restart-optimizer-ui.js async-plan-transport-contract.cjs python-ga-upstream.test.mjs"
           if test "$1" = install; then
             for f in $files; do cmp "$(target "$f")" "original/$f"; done
             touch install-started
