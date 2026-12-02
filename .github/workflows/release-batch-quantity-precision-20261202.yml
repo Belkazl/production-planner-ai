@@ -19,7 +19,7 @@ jobs:
       - name: Validate integer conservation, capacity, locks and native expansion
         run: |
           bash -n ops/ovh/batch-quantity-precision-20261202/release.sh
-          python3 -m py_compile ops/ovh/batch-quantity-precision-20261202/{precision,patch,test,live}.py
+          python3 -m py_compile ops/ovh/batch-quantity-precision-20261202/{precision,patch,test,test_native,live}.py
           python3 ops/ovh/batch-quantity-precision-20261202/test.py
   release:
     needs: verify
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - name: Guarded worker update, actual optimizer regression and rollback
+      - name: Verify actual joint genome, guarded worker update, live regression and rollback
         env:
           DEPLOY_HOST: ${{ vars.OVH_HOST }}
           DEPLOY_USER: ${{ vars.OVH_USER }}

@@ -46,6 +46,7 @@ def test(qty,unit,cap,scale):
     status,data=call("/api/model")
     canonical=data.get("model") or {}
     assert status==200 and len(canonical.get("orders") or [])==1,("canonical",status)
+    assert Decimal(str(canonical["orders"][0].get("quantity",canonical["orders"][0].get("area"))))==Decimal(str(qty)),"canonical order volume changed"
     status,data=call("/api/plan","POST",{"generations":3,"population":6,"seed":123,"objective":"duration","continue":False,"__pp_async_start":True})
     assert status==202 and data.get("started"),("start",status,data.get("error"))
     running=True
@@ -84,6 +85,10 @@ def test(qty,unit,cap,scale):
         first={b:q for (op,b),q in by_batch.items() if op=="OP1"}
         second={b:q for (op,b),q in by_batch.items() if op=="OP2"}
         assert first==second and len(first)>=3,"all stages must use the same positive batch quantity"
+        assert any(q%1!=0 for q in first.values()) if scale==100 else all(q%1==0 for q in first.values())
+        for r in rows:
+            if r.get("batch_count") is not None:
+                assert int(r["batch_count"])==len(first),("stale batch count",r["batch_count"],len(first))
         batches=result.get("batches") or []
         if batches:
             assert sum(Decimal(str(b.get("quantity",b.get("area")))) for b in batches)==Decimal(str(qty)),"batch records conserve volume"
@@ -94,6 +99,6 @@ def test(qty,unit,cap,scale):
             call("/api/optimizer-stop","POST",{})
         call("/api/auth/logout","POST",{})
 if __name__=="__main__":
-    test(600,"m2",191.80102925370937,100)
+    test(600.01,"m2",191.80102925370937,100)
     test(401,"pcs",191.80102925370937,1)
     print("BATCH_PRECISION_LIVE_ACCEPTANCE_PASS",flush=True)

@@ -17,7 +17,7 @@ scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictH
 sha(){ sha256sum "$1"|cut -d' ' -f1; }
 target="$DEPLOY_USER@$DEPLOY_HOST"
 root=/home/liftorbit-ci/liftorbit-migration
-live="$root/sources/current/ga/ga_workers/full_runtime_adapter.py"
+live="$root/sources/current/ga/ga_workers/joint_minibatch.py"
 stage="$root/sources/ovh-app/batch-precision-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.next"
 deployed=no
 accepted=no
@@ -30,12 +30,12 @@ cleanup(){
 set -Eeuo pipefail
 [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[a-f0-9]{64}$ && "$4" =~ ^[a-f0-9]{64}$ ]]
 root="$HOME/liftorbit-migration"
-live="$root/sources/current/ga/ga_workers/full_runtime_adapter.py"
+live="$root/sources/current/ga/ga_workers/joint_minibatch.py"
 backup="$root/patch-backups/batch-precision-20261202/$1-$2"
 sha(){ sha256sum "$1"|cut -d' ' -f1; }
-test "$(sha "$backup/full_runtime_adapter.py")" = "$3"
+test "$(sha "$backup/joint_minibatch.py")" = "$3"
 test "$(sha "$live")" = "$4"
-cp -p "$backup/full_runtime_adapter.py" "$live"
+cp -p "$backup/joint_minibatch.py" "$live"
 sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
 for n in $(seq 1 36);do
  if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo BATCH_PRECISION_ROLLBACK_HEALTH_PASS;exit 0;fi
@@ -53,6 +53,11 @@ scp_call "$target:$live" "$d/old.py"
 old_sha=$(sha "$d/old.py")
 python3 "$dir/patch.py" "$d/old.py" "$d/new.py"
 python3 -m py_compile "$d/new.py"
+# Run the real patched module with synthetic data before replacing server code.
+for dep in constraints.py continuation.py joint_continuation.py;do
+ scp_call "$target:$root/sources/current/ga/ga_workers/$dep" "$d/$dep"
+done
+python3 "$dir/test_native.py" "$d/new.py"
 new_sha=$(sha "$d/new.py")
 test "$old_sha" != "$new_sha"
 scp_call "$d/new.py" "$target:$stage"
@@ -61,7 +66,7 @@ set -Eeuo pipefail
 umask 077
 [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[a-f0-9]{64}$ && "$4" =~ ^[a-f0-9]{64}$ ]]
 root="$HOME/liftorbit-migration"
-live="$root/sources/current/ga/ga_workers/full_runtime_adapter.py"
+live="$root/sources/current/ga/ga_workers/joint_minibatch.py"
 stage="$root/sources/ovh-app/batch-precision-$1-$2.next"
 backup="$root/patch-backups/batch-precision-20261202/$1-$2"
 sha(){ sha256sum "$1"|cut -d' ' -f1; }
@@ -70,8 +75,8 @@ test "$(sha "$stage")" = "$4"
 sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null
 test ! -e "$backup"
 mkdir -m 700 -p "$backup"
-cp -p "$live" "$backup/full_runtime_adapter.py"
-test "$(sha "$backup/full_runtime_adapter.py")" = "$3"
+cp -p "$live" "$backup/joint_minibatch.py"
+test "$(sha "$backup/joint_minibatch.py")" = "$3"
 healthy(){
  for n in $(seq 1 36);do
   if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then return 0;fi
@@ -83,7 +88,7 @@ rollback(){
  rc=$?
  trap - ERR
  set +e
- cp -p "$backup/full_runtime_adapter.py" "$live"
+ cp -p "$backup/joint_minibatch.py" "$live"
  sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
  if test $? -eq 0 && healthy;then echo BATCH_PRECISION_ROLLBACK_HEALTH_PASS;else echo BATCH_PRECISION_ROLLBACK_UNCONFIRMED;fi
  exit "$rc"
