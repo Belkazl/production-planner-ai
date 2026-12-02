@@ -45,7 +45,32 @@ export function patchPreview(html){
     [...s.options].some(o=>o.value==="duration")&&[...s.options].some(o=>["cycles","wait","idle","balanced"].includes(o.value)));
   return [[document.getElementById("ppLanguageSelect"),"language"],[objective,"objective"],[depth,"depth"]].filter(([s])=>s&&s.isConnected);
  }
+ let pendingShared=null;
+ function sharedVisible(t){
+  if(!t?.isConnected||!t.getClientRects().length)return false;
+  const r=t.getBoundingClientRect();
+  return r.width>0&&r.height>0&&getComputedStyle(t).visibility==="visible";
+ }
+ function repositionShared(){
+  if(!open?.trigger?.dataset.ppSharedSelect)return;
+  const {menu,trigger}=open;
+  if(!sharedVisible(trigger))return;
+  const rect=trigger.getBoundingClientRect(),h=menu.getBoundingClientRect().height;
+  const spacing=getComputedStyle(menu).getPropertyValue("--spacing").trim();
+  const space=spacing.endsWith("rem")?parseFloat(spacing)*parseFloat(getComputedStyle(document.documentElement).fontSize):parseFloat(spacing)||4;
+  menu.style.setProperty("--pp-sdk-trigger-width",rect.width+"px");
+  menu.style.left=Math.max(space,Math.min(rect.left,innerWidth-rect.width-space))+"px";
+  menu.style.top=Math.max(space,rect.bottom+space+h<=innerHeight?rect.bottom+space:rect.top-h-space)+"px";
+ }
  function enhanceShared(){
+  // Language and Gantt refreshes may replace a native select and its sibling
+  // while a user is choosing an option. Reattach the same shared menu to the
+  // live control; never dispatch to the detached select or change its value.
+  if(open?.trigger?.dataset.ppSharedSelect&&(!open.trigger.isConnected||!open.select.isConnected)){
+   const key=open.trigger.dataset.ppSharedSelect;
+   pendingShared={key,until:performance.now()+2400};
+   close();
+  }
   for(const [s,key] of sharedSelects()){
    enhanceSelect(s);
    const t=s.nextElementSibling;
@@ -60,7 +85,20 @@ export function patchPreview(html){
     const width=s.style.getPropertyValue("--pp-sdk-optimizer-select-width")||"240px";
     if(t.style.getPropertyValue("--pp-sdk-shared-width")!==width)t.style.setProperty("--pp-sdk-shared-width",width);
    }
-   if(s.disabled&&open?.select===s)close();
+   if(s.disabled&&open?.select===s){pendingShared=null;close();}
+   if(pendingShared?.key===key&&s.disabled)pendingShared=null;
+   if(pendingShared?.key===key&&sharedVisible(t)&&!s.disabled){
+    pendingShared=null;show(s,t);
+   }
+  }
+  if(open?.trigger?.dataset.ppSharedSelect){
+   if(!sharedVisible(open.trigger)){pendingShared=null;close();}
+   else repositionShared();
+  }
+  if(pendingShared){
+   const plan=document.getElementById("planView");
+   if(performance.now()>pendingShared.until||(pendingShared.key!=="language"&&!sharedVisible(plan)))pendingShared=null;
+   else schedule();
   }
  }
 `.replace("__EXISTING_SELECT_BODY__",()=>body);
@@ -78,7 +116,15 @@ export function patchPreview(html){
   const triggerClick=/t\.addEventListener\("click",\s*\(\)\s*=>\s*show\(s,\s*t\)\)/g;
   if([...s.matchAll(triggerClick)].length!==1)throw Error("Shared SDK trigger click anchor drift");
   s=s.replace(triggerClick,'t.addEventListener("click",e=>{e.preventDefault();e.stopPropagation();show(s,t)})');
+  // Keep the existing SDK lifecycle for Equipment. For shared header/Plan
+  // controls, an unrelated layout scroll must not close a live dropdown.
+  const scrollGuard='if(open&&!open.menu.contains(e.target))close()';
+  s=once(s,scrollGuard,'if(open&&!open.menu.contains(e.target)){if(open.trigger.dataset.ppSharedSelect){repositionShared();schedule()}else close()}');
+  const resizeGuard='window.addEventListener("resize",()=>close(),{passive:true})';
+  s=once(s,resizeGuard,'window.addEventListener("resize",()=>{if(open?.trigger?.dataset.ppSharedSelect){repositionShared();schedule()}else close()},{passive:true})');
   const watch=`
+  document.addEventListener("pointerdown",()=>{pendingShared=null},true);
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"||e.key==="Tab")pendingShared=null},true);
   new MutationObserver(ms=>{
    const current=sharedSelects().map(([s])=>s);
    const selector="#ppLanguageSelect,#ppOptimizerDepthSelect,#planView select";
@@ -86,7 +132,7 @@ export function patchPreview(html){
     const target=m.target.nodeType===1?m.target:m.target.parentElement;
     if(current.some(s=>s===target||s.contains(target)))return true;
     if(target?.matches?.(".pp-language-label,#ppOptimizerDepthLabel,.pp-sdk-optimizer-setting-label"))return true;
-    return m.type==="childList"&&[...m.addedNodes,...m.removedNodes].some(n=>n.nodeType===1&&(n.matches(selector)||n.querySelector(selector)));
+    return m.type==="childList"&&[...m.addedNodes,...m.removedNodes].some(n=>n.nodeType===1&&(n.matches(selector+",[data-pp-shared-select]")||n.querySelector(selector+",[data-pp-shared-select]")));
    }))schedule();
   }).observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["disabled","selected","value","label","style","class","hidden","aria-label"]});
 `;

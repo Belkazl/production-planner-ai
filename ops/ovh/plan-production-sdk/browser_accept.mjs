@@ -67,13 +67,15 @@ try{
   // Wait for the selected check to be actually painted, rather than sampling
   // an SVG during a transient style/layout invalidation.
   try{
-   await page.waitForFunction(id=>{
-    const m=document.getElementById(id);
+   const key=await trigger.getAttribute("data-pp-shared-select");
+   await page.waitForFunction(({id,key})=>{
+    const t=key?document.querySelector('[data-pp-shared-select="'+key+'"]'):null;
+    const m=document.getElementById(t?.getAttribute("aria-controls")||id);
     const check=m?.querySelector('[role=option][data-selected] .pp-sdk-OptionCheck');
     if(!m?.matches(":popover-open")||!check?.isConnected)return false;
     const r=check.getBoundingClientRect(),cs=getComputedStyle(check);
     return cs.visibility==="visible"&&cs.display!=="none"&&r.width>0&&r.height>0;
-   },expectedMenu,{timeout:5000});
+   },{id:expectedMenu,key},{timeout:5000});
   }catch(e){
    console.log("SHARED_SELECT_CHECK_DIAGNOSTICS",JSON.stringify(await trigger.evaluate(t=>{
     const m=document.getElementById(t.getAttribute("aria-controls")),selected=m?.querySelector('[role=option][data-selected]'),check=selected?.querySelector(".pp-sdk-OptionCheck");
@@ -82,6 +84,7 @@ try{
    })));
    throw e;
   }
+  assert.equal(await menu().getAttribute("id"),await trigger.getAttribute("aria-controls"),"Popup stays attached to the live select");
   const opened=await menu().evaluate(m=>{
    const item=m.querySelector('[role=option][data-selected]'),inner=m.querySelector(".pp-sdk-MenuInner"),row=item?.querySelector(".pp-sdk-OptionInner");
    const s=getComputedStyle(m),i=getComputedStyle(inner),o=getComputedStyle(item),rr=getComputedStyle(row);
