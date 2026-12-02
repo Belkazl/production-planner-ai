@@ -28,6 +28,7 @@ jobs:
       - run: |
           bash -n ops/ovh/assistant-welcome-language-20261202/release.sh
           npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+          node --check ops/ovh/assistant-welcome-language-20261202/patch.mjs
           node ops/ovh/assistant-welcome-language-20261202/browser_accept.mjs
   release:
     needs: verify
