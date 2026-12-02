@@ -61,4 +61,38 @@ jobs:
           assert '@' not in json.dumps(data)
           assert 'BEGIN READ ONLY;' in m.SQL
           print('REGISTRATION_AGGREGATE_SQL_TEST_PASS')
+          import tempfile,pathlib,io
+          from unittest.mock import patch
+          from urllib.error import HTTPError
+          with tempfile.TemporaryDirectory() as d:
+              m.STATE=pathlib.Path(d)
+              m.report_day=lambda:'2026-12-02'
+              orig=pathlib.Path.read_text
+              def fake_read(path,*args,**kw):
+                  if str(path)=='/opt/liftorbit/secrets/auth.json':
+                      return json.dumps({'RESEND_API_KEY':'fixture','PP_PASSWORD_RESET_FROM':'sender@example.com'})
+                  return orig(path,*args,**kw)
+              calls=[]
+              def rejected(req,timeout):
+                  calls.append(req.data)
+                  raise HTTPError(req.full_url,403,'denied',{},io.BytesIO(b'{"name":"validation_error"}'))
+              class Accepted:
+                  status=200
+                  def __enter__(self): return self
+                  def __exit__(self,*args): return False
+              def accepted(req,timeout):
+                  calls.append(req.data)
+                  assert req.get_header('User-agent')=='LiftOrbit-Registration-Report/1.1'
+                  return Accepted()
+              with patch.object(pathlib.Path,'read_text',fake_read):
+                  with patch.object(m.urllib.request,'urlopen',rejected):
+                      try: m.email_report({'test':1})
+                      except RuntimeError as e: assert str(e)=='REGISTRATION_EMAIL_HTTP_403 validation_error'
+                      else: raise AssertionError('Expected sanitized mail error')
+                  with patch.object(m.urllib.request,'urlopen',accepted):
+                      m.email_report({'test':2})
+                      m.email_report({'test':3})
+              assert len(calls)==2 and calls[0]==calls[1]
+              assert (m.STATE/'mail-accepted-2026-12-02').exists()
+              print('REGISTRATION_EMAIL_RETRY_TEST_PASS')
           PY
