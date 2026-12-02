@@ -1,5 +1,10 @@
 name: Inspect assistant history integration
 on:
+  push:
+    branches: [feature/private-project-assistant-history-20261202]
+    paths:
+      - ops/ovh/private-project-assistant-history-20261202/audit.mjs
+      - .github/workflows/audit-private-project-assistant-history-20261202.yml
   pull_request:
     branches: [main]
     paths:
