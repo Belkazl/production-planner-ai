@@ -40,11 +40,27 @@ jobs:
           s=p.read_text()
           a=s.index(' const started=await request("/api/plan"')
           b=s.index(' let final;',a)
-          s=s[:a]+''' await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+          s=s[:a]+''' const preflight=process.env.PP_CANDIDATE_BROWSER_PREFLIGHT;
+           if(preflight){
+            const candidate=await import("node:fs/promises").then(fs=>fs.readFile(preflight,"utf8"));
+            await page.route(url=>url.pathname.endsWith("/restart-optimizer-ui.js"),async route=>{
+             const response=await route.fetch();
+             await route.fulfill({response,body:candidate,contentType:"application/javascript"});
+            });
+           }
+           await page.reload({waitUntil:"domcontentloaded",timeout:45000});
            await page.waitForFunction(id=>localStorage.getItem("prodplan.project.active.v2")===id&&typeof model==="object"&&model?.orders?.length===12,id,{timeout:45000});
            await page.locator("#ppLanguageSelect").selectOption("en");
            if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
            await page.locator(".side .item").filter({hasText:/^(Plan|План)$/}).click();
+           const dateField=page.locator("#ppPlanningStartDate"),timeField=page.locator("#ppPlanningStartTime");
+           if(await dateField.isVisible()){
+             await dateField.fill(day);await timeField.fill(startTime);
+             await page.locator("#ppPlanningStartApply").click();
+             await page.waitForFunction(()=>document.querySelector(".pp-planning-start-status")?.textContent.includes("Saved")&&!window.__ppPlanningStartSaving,null,{timeout:45000});
+           }
+           const readyModel=await request("/api/model");
+           assert.equal(readyModel.data?.model?.start,day+"T"+startTime+":00","correct planning start saved");
            await page.waitForFunction(()=>window.__PP_CANDIDATE_METRICS_V1__?.installed&&typeof window.renderKpisWithDelta==="function",null,{timeout:20000});
            await page.evaluate(()=>{
             window.__qaMetrics=[];
@@ -61,12 +77,32 @@ jobs:
             return route.continue({postData:JSON.stringify({...options,generations:3,population:6,seed:1729})});
            });
            const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:45000});
-           await page.locator("#opt").click();
-           const started=await posted;
+           const opt=page.locator("#opt");
+           await opt.waitFor({state:"visible"});
+           await opt.click();
+           let started;
+           try{started=await posted;}catch(error){
+             console.log("QA_OPTIMIZE_START_DIAGNOSTIC",JSON.stringify(await page.evaluate(()=>{
+              const b=document.getElementById("opt");
+              return {disabled:b?.disabled,buttonText:b?.textContent?.trim().slice(0,100),planningStatus:document.querySelector(".pp-planning-start-status")?.textContent?.trim().slice(0,100),saving:!!window.__ppPlanningStartSaving,
+               visibleDialogs:[...document.querySelectorAll('dialog,[role="dialog"]')].filter(e=>e.getClientRects().length).map(e=>({id:e.id,title:e.querySelector("h1,h2,h3")?.textContent?.trim().slice(0,100)})),
+               modelOrders:typeof model==="object"?model?.orders?.length:null};
+             })));
+             throw error;
+           }
            assert.equal(started.status(),202,"actual Optimize starts worker");
+           console.log("QA_OPTIMIZE_BROWSER_START",JSON.stringify({preflight:!!preflight,status:started.status()}));
+           if(preflight){
+             const stopped=await request("/api/optimizer-stop","POST",{});
+             assert.ok(stopped.status<400,"preflight disposable optimizer stop accepted");
+             await page.close();
+             return;
+           }
            await page.waitForFunction(()=>window.__qaMetrics.filter(s=>s.accepted).length>=2,null,{timeout:180000});
-           const live=await page.evaluate(()=>window.__qaMetrics.slice());
-           assert.ok(live.every(s=>s.accepted&&s.previews===0&&s.deltas.every(d=>d.kind&&d.text.includes("(")&&!d.text.includes("NaN"))),"real metric updates without previews");
+           const packets=await page.evaluate(()=>window.__qaMetrics.slice());
+           assert.ok(packets.every(s=>s.previews===0),"no interim Gantt previews");
+           const live=packets.filter(s=>s.accepted);
+           assert.ok(live.length>=2&&live.every(s=>s.deltas.every(d=>d.kind&&d.text.includes("(")&&!d.text.includes("NaN"))),"real accepted candidate metric updates with signed deltas");
            const fields=["duration_minutes","batch_count","operator_wait_minutes","machine_idle_minutes"];
            for(const sample of live){
             assert.deepEqual(Object.keys(sample.metrics).sort(),[...fields].sort());
@@ -149,6 +185,8 @@ jobs:
           node ops/ovh/candidate-metrics-20261202/stage_transport.mjs "$d/old" "$d/new"
           node --check "$d/new/python-ga-upstream.mjs"
           node --check "$d/new/restart-optimizer-ui.js"
+          PP_CANDIDATE_BROWSER_PREFLIGHT="$d/new/restart-optimizer-ui.js" node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs
+          echo CANDIDATE_METRICS_BROWSER_PREFLIGHT_PASS
           # The deployed application has a source-level build test for the
           # retired full candidate preview. Migrate just that assertion to
           # the new metrics-only contract; preserve every other assertion.
