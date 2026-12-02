@@ -49,8 +49,6 @@ try{
   if(!route.request().isNavigationRequest()||new URL(route.request().url()).pathname!=="/")return route.continue();
   const response=await route.fetch(),old=await response.text(),out=patchPreview(old);
   assert.notEqual(out,old,"Authenticated HTML must receive shared SDK controls");assert.equal(patchPreview(out),out);
-  const sdk=out.match(/<script id="ppEquipmentSDKScript">([\s\S]*?)<\/script>/)?.[1]||"";
-  const from=sdk.indexOf("const close="),to=sdk.indexOf("function enhanceSelect(");if(from>=0&&to>from)console.log("SHARED_SDK_ACTIVE_MENU_IMPLEMENTATION",sdk.slice(from,to).slice(0,8500));
   await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
  });
  const nav=key=>page.locator(".side .item").filter({has:page.locator('[data-pp-solar-holder="'+key+'"]')});
@@ -71,10 +69,10 @@ try{
    return {radius:s.borderRadius,shadow:s.boxShadow,background:s.backgroundColor,innerRadius:i.borderRadius,innerBg:i.backgroundColor,optionFont:o.fontSize,optionWeight:o.fontWeight,optionHeight:item.getBoundingClientRect().height,check:getComputedStyle(row.querySelector(".pp-sdk-OptionCheck")).visibility,rowFont:rr.fontFamily,selected:item.getAttribute("aria-selected"),optionCount:m.querySelectorAll('[role=option]').length};
   });
   assert.equal(opened.selected,"true");assert.equal(opened.check,"visible");assert.ok(opened.optionCount>=2);
-  console.log("SHARED_SELECT_OPENED",await trigger.evaluate(t=>({key:t.dataset.ppSharedSelect||"equipment",id:t.getAttribute("aria-controls"),active:document.activeElement?.outerHTML.slice(0,200),early:!!document.getElementById("ppSharedPlannerSelectKeyboard"),closer:typeof window.__PP_SHARED_SDK_CLOSE__})));
-  await page.evaluate(()=>{window.__ppSdkEscapeSeen=[];window.addEventListener("keydown",e=>window.__ppSdkEscapeSeen.push({key:e.key,target:e.target?.className,phase:e.eventPhase}),true)});
-  await page.keyboard.press("Escape");
-  try{await menu().waitFor({state:"hidden",timeout:3000})}catch(e){console.log("SHARED_SELECT_ESCAPE_DIAGNOSTICS",await page.evaluate(()=>({active:document.activeElement?.outerHTML.slice(0,250),menus:[...document.querySelectorAll(".pp-sdk-MenuList:popover-open")].map(x=>x.id),triggers:[...document.querySelectorAll(".pp-sdk-SelectControl[aria-expanded=true]")].map(x=>({id:x.getAttribute("aria-controls"),key:x.dataset.ppSharedSelect})),errors:window.__PP_SHARED_SDK_CLOSE__?"registered":"missing",seen:window.__ppSdkEscapeSeen,directClose:(()=>{try{return window.__PP_SHARED_SDK_CLOSE__?.()}catch(e){return String(e)}})()})));throw e}
+  const focus=await trigger.evaluate(t=>({key:t.dataset.ppSharedSelect||"equipment",insideLabel:!!t.closest("label"),focusedOption:document.activeElement?.matches(".pp-sdk-Option")===true}));
+  console.log("SHARED_SELECT_POPUP_FOCUS",JSON.stringify(focus));
+  assert.equal(focus.focusedOption,true,"Native label must not steal focus from the SDK listbox");
+  await page.keyboard.press("Escape");await menu().waitFor({state:"hidden",timeout:3000});
   assert.equal(await menu().count(),0);
   assert.equal(await trigger.getAttribute("aria-expanded"),"false");
   return {closed,opened};
