@@ -1,0 +1,175 @@
+;(function(){
+"use strict";
+if(window.__PP_PRIVATE_CHAT_V1__)return;
+const root=document.getElementById("messages"),input=document.getElementById("chatInput"),send=document.getElementById("chatSend");
+if(!root||!input||!send||typeof assistantState==="undefined"||typeof assistantSyncProject!=="function"||typeof assistantBubble!=="function")return;
+const tr=(en,ru)=>String(document.getElementById("ppLanguageSelect")?.value||document.documentElement.lang||"en").startsWith("ru")?ru:en;
+const key=id=>"pp.assistant.chats.v1."+id;
+const ownProject=()=>{try{const id=localStorage.getItem("prodplan.project.active.v2")||"";const rows=JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]");return rows.some(p=>String(p.id)===id)?id:""}catch{return ""}};
+const uuid=()=>crypto.randomUUID();
+const empty=()=>({version:1,active:null,chats:[]});
+function normalize(raw){
+ try{const x=typeof raw==="string"?JSON.parse(raw):raw;
+ if(!x||x.version!==1||!Array.isArray(x.chats))return empty();
+ const chats=x.chats.filter(c=>c&&typeof c.id==="string"&&Array.isArray(c.messages)).map(c=>({id:c.id,title:String(c.title||"").slice(0,100),createdAt:c.createdAt||"",messages:c.messages.filter(m=>m&&["user","assistant","note"].includes(m.role)&&typeof m.content==="string").map(m=>({role:m.role,content:m.content,at:m.at||""}))}));
+ return {version:1,active:chats.some(c=>c.id===x.active)?x.active:null,chats}
+ }catch{return empty()}
+}
+let project="",store=empty(),ready=false,loading=false,rendering=false,epoch=0,dirty=false,saveError=false,identity=null,queue=Promise.resolve(),currentLoad=null;
+let historyMenu,newButton,status;
+const originalSync=assistantSyncProject,originalBubble=assistantBubble;
+const originalSend=sendChat;
+const legacyWelcome=()=>tr("Ask about your production or describe a new production model.","Задайте вопрос о производстве или опишите новую производственную модель.");
+const active=()=>store.chats.find(c=>c.id===store.active)||null;
+function createChat(){const c={id:uuid(),title:"",createdAt:new Date().toISOString(),messages:[]};store.chats.unshift(c);store.active=c.id;return c}
+function modelContext(){
+ const c=active(),recent=c?.messages.filter(m=>m.role==="user"||m.role==="assistant")||[];
+ // Only complete recent user/assistant turns enter the model request.
+ const turns=[];
+ for(const m of recent){if(m.role==="user")turns.push([{role:"user",content:m.content.slice(0,1800)}]);else if(turns.length&&turns.at(-1).length===1)turns.at(-1).push({role:"assistant",content:m.content.slice(0,1800)})}
+ let h=turns.filter(t=>t.length===2).slice(-3).flat();
+ while(h.reduce((n,m)=>n+m.content.length,0)>3600)h=h.slice(2);
+ assistantState.history=h;
+ assistantState.includeProject=true;
+}
+function makeBubble(m){
+ const node=document.createElement("div");node.className="bubble"+(m.role==="user"?" me":"");node.dataset.groqMessage=m.role==="user"?"user":"assistant";node.dataset.ppChatOwned="1";node.style.whiteSpace="pre-wrap";node.style.overflowWrap="anywhere";
+ if(m.role==="note")node.classList.add("pp-chat-note");
+ node.textContent=m.content;return node;
+}
+function draw(){
+ rendering=true;
+ try{root.replaceChildren();const c=active();
+ if(c?.messages.length)for(const m of c.messages)root.append(makeBubble(m));
+ else if(ready){const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=project?legacyWelcome():tr("Open a project to use the assistant.","Откройте проект, чтобы использовать AI-помощник.");root.append(e)}
+ else{const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=tr("Loading conversation…","Загрузка диалога…");root.append(e)}
+ root.scrollTop=root.scrollHeight;modelContext()
+ }finally{rendering=false}
+ updateControls();
+}
+function updateControls(){
+ if(!newButton||!historyMenu)return;
+ const busy=assistantState.busy||window.__ppGroqApplyingEdit||loading||!ready||!project;
+ newButton.disabled=!!busy;historyMenu.disabled=!!busy||!store.chats.length;
+ newButton.textContent=tr("New chat","Новый чат");
+ newButton.title=tr("Start a new chat; previous conversations are kept.","Начать новый диалог; предыдущие сохраняются.");
+ const options=[...store.chats].map((c,i)=>({id:c.id,name:c.title||tr("New conversation","Новый диалог")+(i?" "+(i+1):"")}));
+ const sig=JSON.stringify(options);
+ if(historyMenu.dataset.signature!==sig){historyMenu.replaceChildren();for(const c of options){const o=document.createElement("option");o.value=c.id;o.textContent=c.name;historyMenu.append(o)}historyMenu.dataset.signature=sig}
+ historyMenu.value=store.active||"";
+ historyMenu.title=tr("Chat history for this project","История диалогов этого проекта");
+ if(status)status.textContent=saveError?tr("History not saved. Retry before leaving.","История не сохранена. Повторите попытку перед выходом."):dirty?tr("Saving…","Сохранение…"):"";
+}
+async function request(method,id,data){
+ const r=await fetch("/api/assistant-history",{method,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json","X-PP-Chat-Session":SESSION},...(method==="POST"?{body:JSON.stringify({projectId:id,history:data})}:{}) ,signal:AbortSignal.timeout(20000)});
+ if(!r.ok)throw Error("chat_history_"+r.status);
+ const d=await r.json();if(!d.ok)throw Error("chat_history_rejected");return d;
+}
+function persist(){
+ if(!ready||!project)return;
+ const id=project,at=epoch,snapshot=JSON.stringify(store);dirty=true;saveError=false;updateControls();
+ queue=queue.catch(()=>{}).then(async()=>{
+  try{
+   await request("POST",id,snapshot);
+   if(project===id&&epoch===at&&JSON.stringify(store)===snapshot){dirty=false;saveError=false;updateControls()}
+  }catch(e){if(project===id&&epoch===at){dirty=true;saveError=true;updateControls()}console.warn("PP_CHAT_SAVE_FAILED",String(e));throw e}
+ });
+ // Keep rejection observable without an unhandled promise; the next edit or
+ // retry resends the complete conversation snapshot.
+ queue.catch(()=>{});
+}
+function importLegacy(html){
+ if(typeof html!=="string"||!html||html.length>2000000)return;
+ const doc=new DOMParser().parseFromString(html,"text/html"),nodes=Array.from(doc.querySelectorAll(".bubble"));
+ const ms=nodes.filter(n=>n.dataset.groqMessage||n.dataset.groqAction||n.classList.contains("me")||n.classList.contains("user")).map(n=>({role:n.dataset.groqMessage==="user"||n.classList.contains("me")||n.classList.contains("user")?"user":"assistant",content:(n.textContent||"").trim(),at:""})).filter(m=>m.content);
+ if(!ms.length)return;
+ const c=createChat();c.messages=ms;c.title=ms.find(m=>m.role==="user")?.content.slice(0,70)||tr("Previous conversation","Предыдущий диалог");
+}
+async function load(id){
+ const version=++epoch;project=id;store=empty();ready=false;loading=true;dirty=false;saveError=false;assistantState.sequence++;assistantState.history=[];draw();
+ try{
+  await queue.catch(()=>{});
+  if(epoch!==version||project!==id)return;
+  if(!id){ready=true;loading=false;draw();return}
+  const d=await request("GET",id);
+  if(epoch!==version||project!==id||ownProject()!==id)return;
+  store=normalize(d.history);if(!d.history&&d.legacy)importLegacy(d.legacy);
+  ready=true;loading=false;draw();if(!d.history&&store.chats.length)persist();
+ }catch(e){if(epoch===version&&project===id){loading=false;ready=false;saveError=true;draw();console.warn("PP_CHAT_LOAD_FAILED",String(e))}}
+}
+function sync(){
+ const id=ownProject();
+ if(id!==project||!ready&&!loading&&!saveError){currentLoad=load(id)}
+ return id;
+}
+assistantSyncProject=function(){const id=originalSync.apply(this,arguments);sync();if(ready)modelContext();return id};
+function append(role,content){
+ if(!ready||!project||ownProject()!==project)return;
+ let c=active();if(!c)c=createChat();
+ if(role==="user"&&!c.title)c.title=String(content).trim().replace(/\s+/g," ").slice(0,70);
+ c.messages.push({role,content:String(content),at:new Date().toISOString()});
+ persist();
+}
+assistantBubble=function(text,user=false){
+ sync();if(!ready||!project||ownProject()!==project)return;
+ const c=active();if(!c?.messages.length&&root.querySelector(".pp-chat-empty"))root.replaceChildren();
+ const out=originalBubble.apply(this,arguments);
+ const node=root.lastElementChild;if(node)node.dataset.ppChatOwned="1";
+ append(user?"user":"assistant",text);
+ return out;
+};
+// Preserve native proposals and their click handlers while this conversation
+// is open. Persist only their final text, never executable markup or handlers.
+if(typeof ppGroqShowProposal==="function"){
+ const originalProposal=ppGroqShowProposal;
+ ppGroqShowProposal=function(){
+  sync();if(!ready||!project)return;
+  const before=root.lastElementChild,c=active(),id=project,chatId=c?.id;
+  const out=originalProposal.apply(this,arguments);
+  const n=root.lastElementChild;
+  if(n&&n!==before&&n.dataset.groqAction){
+   n.dataset.ppChatOwned="1";
+   const capture=()=>{if(!n.isConnected||project!==id||active()?.id!==chatId)return;
+    const state=n.dataset.groqAction||"";if(state==="pending")return;
+    if(n.dataset.ppChatRecorded)return;n.dataset.ppChatRecorded="1";
+    append("note",n.textContent.trim());observer.disconnect()};
+   const observer=new MutationObserver(capture);observer.observe(n,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["data-groq-action"]});capture()
+  }
+  return out;
+ };
+}
+sendChat=async function(){
+ sync();if(!ready||!project){if(saveError&&!loading){saveError=false;currentLoad=load(ownProject())}return}
+ modelContext();return originalSend.apply(this,arguments)
+};
+send.onclick=sendChat;
+function startNew(){
+ if(!ready||!project||assistantState.busy||window.__ppGroqApplyingEdit)return;
+ if(active()&&!active().messages.length)return;
+ createChat();assistantState.sequence++;assistantState.history=[];draw();persist();input.focus()
+}
+function mount(){
+ const head=document.querySelector(".assist .hrow");if(!head)return;
+ const tools=document.createElement("div");tools.className="pp-chat-tools";
+ newButton=document.createElement("button");newButton.id="ppAssistantNewChat";newButton.type="button";newButton.className="pp-chat-new";newButton.addEventListener("click",startNew);
+ historyMenu=document.createElement("select");historyMenu.id="ppAssistantChatHistory";historyMenu.setAttribute("aria-label",tr("Chat history","История чатов"));
+ historyMenu.addEventListener("change",()=>{if(!ready||assistantState.busy)return;store.active=historyMenu.value;assistantState.sequence++;draw();persist()});
+ status=document.createElement("button");status.type="button";status.className="pp-chat-status";status.addEventListener("click",()=>{if(ready&&saveError)persist();else if(!ready&&!loading){saveError=false;currentLoad=load(ownProject())}});
+ tools.append(historyMenu,newButton,status);head.insertAdjacentElement("afterend",tools);
+ const style=document.createElement("style");style.textContent=".assist .pp-chat-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px;flex-shrink:0}.assist .pp-chat-tools select,.assist .pp-chat-new{height:30px;border:1px solid var(--color-border,#d9d9d9);background:var(--color-surface,#fff);color:var(--color-text,#0d0d0d);border-radius:9999px;padding:0 10px;font:inherit;font-size:12px;min-width:0}.assist .pp-chat-tools select{flex:1;max-width:100%;text-overflow:ellipsis}.assist .pp-chat-new{flex:none;cursor:pointer}.assist .pp-chat-new:hover:not(:disabled){background:var(--color-background-primary-soft,#ededed)}.assist .pp-chat-tools :disabled{opacity:.5;cursor:not-allowed}.assist .pp-chat-status{border:0;background:none;color:var(--color-text-secondary,#666);padding:0;text-align:left;font:inherit;font-size:11px;width:100%;cursor:pointer}.assist .pp-chat-status:empty{display:none}.assist .pp-chat-empty{color:var(--color-text-secondary,#666);font-size:13px;line-height:1.55;padding:6px 0}.assist .pp-chat-note{color:var(--color-text-secondary,#666)}";document.head.append(style);
+ // Native project opening may restore a stale legacy DOM. Do not copy it
+ // into another conversation. The account-scoped store is authoritative.
+ new MutationObserver(()=>{
+  if(rendering)return;
+  const id=ownProject();
+  if(id!==project){sync();return}
+  if([...root.children].some(n=>!n.dataset.ppChatOwned)){if(ready||loading)draw()}
+ }).observe(root,{childList:true});
+ window.addEventListener("storage",()=>sync());
+ setInterval(()=>{sync();updateControls()},500);
+ window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+ draw();sync()
+}
+window.__PP_PRIVATE_CHAT_V1__={version:1,ready:()=>ready,project:()=>project,flush:()=>queue,chat:()=>active()?.id||null};
+mount();
+})();
