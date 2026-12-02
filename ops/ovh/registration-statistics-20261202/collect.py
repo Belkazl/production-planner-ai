@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import urllib.request
+import urllib.error
 from urllib.parse import urlsplit, unquote
 from zoneinfo import ZoneInfo
 
@@ -139,32 +140,71 @@ def save(data):
     tmp.chmod(0o600)
     tmp.replace(name)
 
+def report_day():
+    return dt.datetime.now(LOCAL).date().isoformat()
+
+def atomic_private(path, value):
+    tmp = path.with_name("." + path.name + "-" + str(os.getpid()))
+    tmp.write_text(value)
+    tmp.chmod(0o600)
+    tmp.replace(path)
+
 def email_report(data):
+    day = report_day()
+    sent = STATE / ("mail-accepted-" + day)
+    frozen = STATE / ("mail-pending-" + day + ".json")
+    if sent.exists():
+        print("REGISTRATION_EMAIL_ALREADY_ACCEPTED")
+        return
+    if frozen.exists():
+        body = frozen.read_text()
+    else:
+        body = json.dumps(data,ensure_ascii=True,indent=2)
+        atomic_private(frozen,body)
     cfg = json.loads(pathlib.Path("/opt/liftorbit/secrets/auth.json").read_text())
     key = str(cfg.get("RESEND_API_KEY","")).strip()
     sender = str(cfg.get("PP_PASSWORD_RESET_FROM","")).strip()
     if not key or not sender:
-        raise RuntimeError("Mail configuration unavailable; aggregate saved privately on OVH.")
-    # Only the existing owner mailbox receives aggregate figures.
-    body = json.dumps(data,ensure_ascii=True,indent=2)
-    day = dt.datetime.now(LOCAL).date().isoformat()
+        raise RuntimeError("REGISTRATION_EMAIL_CONFIG_MISSING: " + ("RESEND_API_KEY " if not key else "") + ("PP_PASSWORD_RESET_FROM" if not sender else ""))
     payload = json.dumps({"from":sender,"to":[RECIPIENT],"subject":"LiftOrbit registration statistics | "+day,"text":body}).encode()
     req = urllib.request.Request("https://api.resend.com/emails", data=payload,
-        headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Idempotency-Key":"liftorbit-registration-stats-"+day},
+        headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"application/json","User-Agent":"LiftOrbit-Registration-Report/1.1","Idempotency-Key":"liftorbit-registration-stats-"+day},
         method="POST")
     try:
         with urllib.request.urlopen(req,timeout=20) as res:
-            if res.status not in (200,201,202): raise RuntimeError("Mail delivery not accepted.")
-    except Exception:
-        raise RuntimeError("Mail delivery failed; aggregate saved privately on OVH.") from None
+            if res.status not in (200,201,202): raise RuntimeError("REGISTRATION_EMAIL_UNEXPECTED_HTTP_"+str(res.status))
+    except urllib.error.HTTPError as exc:
+        # Never log provider response content or credentials. Only the HTTP status
+        # and a simple allowlisted diagnostic name are exposed.
+        try:
+            response = json.loads(exc.read(4096))
+            code = str(response.get("name",""))
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",code):
+                code = "unknown"
+        except Exception:
+            code = "unknown"
+        raise RuntimeError("REGISTRATION_EMAIL_HTTP_"+str(exc.code)+" "+code) from None
+    except urllib.error.URLError as exc:
+        reason = type(exc.reason).__name__
+        raise RuntimeError("REGISTRATION_EMAIL_NETWORK_ERROR "+reason) from None
+    except TimeoutError:
+        raise RuntimeError("REGISTRATION_EMAIL_TIMEOUT") from None
+    atomic_private(sent,dt.datetime.now(dt.timezone.utc).isoformat()+"\n")
 
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        data = collect()
-        save(data)
-        if "--email" in sys.argv: email_report(data)
-        print("REGISTRATION_STATS_SAVED" + ("_AND_EMAIL_ACCEPTED" if "--email" in sys.argv else ""))
+        if "--retry-email" in sys.argv:
+            data = json.loads((STATE / (report_day()+".json")).read_text())
+            email_report(data)
+            print("REGISTRATION_STATS_SAVED_AND_EMAIL_ACCEPTED")
+        else:
+            data = collect()
+            save(data)
+            print("REGISTRATION_STATS_SAVED",flush=True)
+            if "--email" in sys.argv:
+                email_report(data)
+                print("REGISTRATION_EMAIL_ACCEPTED")
     except Exception as exc:
-        print(str(exc) if isinstance(exc,RuntimeError) else "REGISTRATION_STATS_FAILED",file=sys.stderr)
+        print(str(exc) if isinstance(exc,RuntimeError) else "REGISTRATION_STATS_FAILED "+type(exc).__name__,file=sys.stderr)
         sys.exit(1)
