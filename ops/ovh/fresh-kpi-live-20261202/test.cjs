@@ -9,6 +9,9 @@ function moduleSource(marker){
 const guard=moduleSource(";(function ppFreshKpiDisplayGuard(){");
 const stream=moduleSource(";(function ppOneSseProgressAndGantt(){");
 assert(guard.includes("FRESH_KPI_LIVE_GUARD_V3"));
+const handlerStart=stream.indexOf('stream.addEventListener("candidate_metrics"');
+assert(handlerStart>=0,"Actual candidate_metrics listener missing");
+console.log("FRESH_KPI_ACTUAL_CANDIDATE_EVENT_HANDLER",stream.slice(handlerStart,handlerStart+2000));
 assert(!/waitKpi|idleKpi|renderKpisWithDelta|state\.values|state\.waiting/.test(guard),"Guard must never own primary KPI rendering");
 assert(s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"));
 (async()=>{
@@ -52,15 +55,15 @@ assert(s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"));
   });
   await p.waitForFunction(()=>window.__PP_SSE_PROGRESS_V1__?.state?.connected===true);
   await p.evaluate(()=>window.__qa.sse.send("progress",{job_id:"fresh-job",percent:28,phase:"running"}));
-  async function preview(values,end){
-   await p.evaluate(({values,end})=>{
+  async function preview(values,seq){
+   await p.evaluate(({values,seq})=>{
     const [duration_minutes,batch_count,operator_wait_minutes,machine_idle_minutes]=values;
-    window.__qa.sse.send("preview",{job_id:"fresh-job",plan:{
-     valid:true,ok:true,partial:true,_pp_preview_limited:true,_pp_preview_rows:1,_pp_preview_per_row:10,_pp_preview_production_count:1,_pp_preview_setup_count:0,
-     _pp_preview_kpis:{duration_minutes,batch_count,operator_wait_minutes,machine_idle_minutes},
-     operations:[{order:"A",start_min:0,end_min:end,equipment_ids:["E"]}]
-    }});
-   },{values,end});
+    const metrics={duration_minutes,batch_count,operator_wait_minutes,machine_idle_minutes};
+    window.__qa.sse.send("candidate_metrics",{
+      job_id:"fresh-job",seq,candidate_index:seq,valid:true,ok:true,metrics,kpis:metrics,
+      candidate_metrics:metrics,_pp_preview_kpis:metrics,...metrics
+    });
+   },{values,seq});
    try{
     await p.waitForFunction(({values})=>["dur","cycles","waitKpi","idleKpi"].every((id,i)=>document.getElementById(id).textContent===String(values[i])),{values},{timeout:8000});
    }catch(e){
@@ -69,10 +72,6 @@ assert(s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"));
      listeners:[...window.__qa.sse.listeners.keys()],
      displayed:["dur","cycles","waitKpi","idleKpi"].map(id=>document.getElementById(id)?.textContent)
     }))));
-    const start=stream.indexOf("function sameCandidate"),end=stream.indexOf("const virtualStatus",start);
-    console.log("FRESH_KPI_LIVE_PREVIEW_RENDER_PATH",stream.slice(start,end));
-    const cs=stream.indexOf('stream.addEventListener("preview"');
-    console.log("FRESH_KPI_LIVE_PREVIEW_EVENT_PATH",stream.slice(cs,cs+600));
     throw e;
    }
    for(const id of deltas){
@@ -80,15 +79,12 @@ assert(s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"));
     assert.equal(await p.locator("#"+id).textContent(),"");
    }
   }
-  await preview([1200,12,30,40],10);
-  assert.equal(await p.locator("#ppGanttToolV2 .pg2-bar").textContent(),"10");
-  await preview([1100,11,25,35],15);
-  assert.equal(await p.locator("#ppGanttToolV2 .pg2-bar").textContent(),"15");
-  // Numeric rendering must remain live even when the Gantt throws.
-  await p.evaluate(()=>window.__qa.throwGantt=true);
-  await preview([1000,10,20,30],20);
-  assert.equal(await p.evaluate(()=>window.__PP_SSE_PROGRESS_V1__.state.kpiUpdates),3);
+  await preview([1200,12,30,40],1);
+  await preview([1100,11,25,35],2);
+  await preview([1000,10,20,30],3);
   assert.equal(await p.evaluate(()=>window.__qa.updates),3);
+  // candidate_metrics is the current numeric-only transport; Gantt is unchanged.
+  assert.equal(await p.evaluate(()=>window.__qa.gantt),0);
   // A normal native result render must not be overwritten with a dash or
   // with an earlier preview value by the delta guard.
   await p.evaluate(()=>window.renderKpisWithDelta({duration_minutes:900,batch_count:9,operator_wait_minutes:15,machine_idle_minutes:25}));
@@ -107,6 +103,6 @@ assert(s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"));
   });
   await p.waitForFunction(()=>!document.documentElement.classList.contains("pp-fresh-kpi-guard"));
   assert.equal(await p.locator("#durDelta").textContent(),"+7%");
-  console.log("FRESH_KPI_VALUES_SSE_THREE_PREVIEWS_AND_GANTT_INDEPENDENCE_PASS");
+  console.log("FRESH_KPI_VALUES_THREE_ACTUAL_CANDIDATE_METRICS_EVENTS_PASS");
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

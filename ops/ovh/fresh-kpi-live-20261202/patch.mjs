@@ -57,10 +57,6 @@ if(s.includes(installed)){
  const continuation='  save(p,base,true,selectedByUser?record.selectedSource:"latest_accepted");';
  one(continuation,'  if(save(p,base,true,selectedByUser?record.selectedSource:"latest_accepted"))window.__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun();');
 }
-// A Gantt redraw or its fog overlay must never block the numeric KPI stream.
-const before='   // Text-only KPIs remain current even when another Gantt tab is selected.\n   updatePreviewKpis(preview);\n   previews++;lastPaint=Math.round(performance.now()-now);\n  }catch(e){errors++}';
-const after='  }catch(e){errors++}\n  // KPI updates are independent of any Gantt painting failure.\n  try{updatePreviewKpis(preview)}catch(e){errors++}\n  previews++;lastPaint=Math.round(performance.now()-now);';
-one(before,after);
 assert(!s.includes("FRESH_KPI_LIVE_GUARD_V2")&&!s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.capture()"));
 s+="\n;("+addon.toString()+")();\n";
 writeFileSync(to,s);

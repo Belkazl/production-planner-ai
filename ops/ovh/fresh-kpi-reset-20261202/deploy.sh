@@ -23,7 +23,7 @@ node ops/ovh/fresh-kpi-live-20261202/patch.mjs "$tmp/old.js" "$tmp/new.js"
 node --check "$tmp/new.js"
 npm install --no-save --no-package-lock playwright-core@1.57.0
 node ops/ovh/fresh-kpi-reset-20261202/test.cjs "$tmp/new.js"
-echo FRESH_KPI_VALUES_TESTING_ACTUAL_SSE_PREVIEW_MODULE
+echo FRESH_KPI_VALUES_TESTING_ACTUAL_CANDIDATE_METRICS_MODULE
 node ops/ovh/fresh-kpi-live-20261202/test.cjs "$tmp/new.js"
 old_sha=$(sha "$tmp/old.js")
 new_sha=$(sha "$tmp/new.js")
