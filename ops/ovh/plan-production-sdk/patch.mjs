@@ -73,6 +73,8 @@ export function patchPreview(html){
   }
   s=s.replace(chooseAnchor,m=>m+"if(s.disabled||!s.isConnected){close();return}");
   const watch=`
+  // Close the shared popup before the planner\u0027s global keyboard shortcuts.
+  window.addEventListener("keydown",e=>{if(open&&e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();close(true)}},true);
   new MutationObserver(ms=>{
    const current=sharedSelects().map(([s])=>s);
    const selector="#ppLanguageSelect,#ppOptimizerDepthSelect,#planView select";

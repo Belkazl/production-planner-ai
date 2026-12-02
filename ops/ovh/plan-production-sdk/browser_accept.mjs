@@ -67,7 +67,7 @@ try{
    return {radius:s.borderRadius,shadow:s.boxShadow,background:s.backgroundColor,innerRadius:i.borderRadius,innerBg:i.backgroundColor,optionFont:o.fontSize,optionWeight:o.fontWeight,optionHeight:item.getBoundingClientRect().height,check:getComputedStyle(row.querySelector(".pp-sdk-OptionCheck")).visibility,rowFont:rr.fontFamily,selected:item.getAttribute("aria-selected"),optionCount:m.querySelectorAll('[role=option]').length};
   });
   assert.equal(opened.selected,"true");assert.equal(opened.check,"visible");assert.ok(opened.optionCount>=2);
-  await page.keyboard.press("Escape");assert.equal(await menu().count(),0);
+  await page.keyboard.press("Escape");await menu().waitFor({state:"hidden",timeout:3000});assert.equal(await menu().count(),0);
   assert.equal(await trigger.getAttribute("aria-expanded"),"false");
   return {closed,opened};
  };
@@ -92,7 +92,7 @@ try{
  await choose("objective",origObjective);
  await choose("depth","quick");await choose("depth","standard");await choose("depth",origDepth);
  await selectTrigger("objective").focus();await page.keyboard.press("Enter");
- await menu().waitFor({state:"visible"});await page.keyboard.press("ArrowDown");await page.keyboard.press("Enter");assert.equal(await menu().count(),0);
+ await menu().waitFor({state:"visible"});await page.keyboard.press("ArrowDown");await page.keyboard.press("Enter");await menu().waitFor({state:"hidden",timeout:3000});assert.equal(await menu().count(),0);
  await choose("objective",origObjective);
  // Native disable changes must reach the visible SDK control immediately.
  await selectTrigger("depth").click();await menu().waitFor({state:"visible"});
