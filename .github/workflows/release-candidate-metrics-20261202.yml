@@ -156,7 +156,13 @@ jobs:
            page.on("response",r=>{if(relevant(r)&&traffic.length<80)traffic.push({event:"response",path:new URL(r.url()).pathname,status:r.status()})});
            page.on("requestfailed",r=>{if(relevant(r)&&traffic.length<80)traffic.push({event:"failed",path:new URL(r.url()).pathname})});
            page.on("pageerror",e=>{if(traffic.length<80)traffic.push({event:"pageerror",type:e.name})});
-           const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:45000});
+           const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST"&&r.status()===202,{timeout:60000});
+           page.on("response",async r=>{
+            if(new URL(r.url()).pathname!=="/api/plan"||r.request().method()!=="POST"||r.status()===202)return;
+            let data=null;try{data=await r.json()}catch{}
+            const code=typeof data?.error==="string"&&/^[a-z][a-z0-9_]{2,100}$/.test(data.error)?data.error:"unclassified";
+            console.log("QA_OPTIMIZE_START_HTTP_ERROR",JSON.stringify({status:r.status(),code}));
+           });
            const opt=page.locator("#opt");
            await opt.waitFor({state:"visible"});
            await opt.click();
@@ -174,6 +180,9 @@ jobs:
              throw error;
            }
            assert.equal(started.status(),202,"actual Optimize starts worker");
+           const receipt=await started.json();
+           assert.equal(receipt.started,true);
+           assert.match(receipt.job_id,/^[a-f0-9]{32}$/);
            console.log("QA_OPTIMIZE_BROWSER_START",JSON.stringify({preflight:!!preflight,status:started.status()}));
            if(preflight){
              const stopped=await request("/api/optimizer-stop","POST",{});
@@ -182,6 +191,23 @@ jobs:
              return;
            }
            await page.waitForFunction(()=>window.__qaMetrics.filter(s=>s.accepted).length>=2,null,{timeout:180000});
+           // Use the very same browser-started job for REST acceptance.
+           // A separate stopped job can still occupy a process slot while
+           // cancellation finishes; never create a second competing fixture.
+           const statusResponse=await page.request.get(base+"/api/plan-progress?ppNoCache=1",{timeout:20000});
+           assert.ok(statusResponse.ok(),"real REST status");
+           const statusPayload=await statusResponse.json();
+           if(statusPayload.running){
+            assert.equal(statusPayload.candidate_preview,null);
+            assert.equal(statusPayload.best_preview,null);
+            assert.equal(statusPayload.result,null);
+            assert.equal(statusPayload.candidate_metrics.job_id,receipt.job_id);
+            assert.equal(Object.keys(statusPayload.candidate_metrics.metrics).length,4);
+            console.log("QA_DIRECT_API_METRICS_PASS");
+           }else{
+            assert.equal(statusPayload.phase,"completed","same job completed during browser telemetry sampling");
+            assert.ok(statusPayload.result?.valid);
+           }
            const packets=await page.evaluate(()=>window.__qaMetrics.slice());
            assert.ok(packets.every(s=>s.previews===0),"no interim Gantt previews");
            const live=packets.filter(s=>s.accepted);
@@ -214,7 +240,18 @@ jobs:
           assert s.count(needle)==1
           s=s.replace(needle,needle+'''
            await page.unroute("**/api/plan");
-           const second=await request("/api/plan","POST",{generations:10,population:6,objective:"duration",seed:1730,__pp_async_start:true});
+           let second;
+           for(let attempt=0;attempt<10;attempt++){
+            second=await request("/api/plan","POST",{generations:10,population:6,objective:"duration",seed:1730,__pp_async_start:true});
+            if(second.status===202)break;
+            const code=typeof second.data?.error==="string"&&/^[a-z][a-z0-9_]{2,100}$/.test(second.data.error)?second.data.error:"unclassified";
+            console.log("QA_SECOND_START_HTTP_ERROR",JSON.stringify({status:second.status,code}));
+            assert.ok([409,429,503].includes(second.status),"only bounded retry of transient capacity errors");
+            const status=await page.request.get(base+"/api/plan-progress?ppForce=1");
+            const current=await status.json();
+            assert.notEqual(current.running,true,"do not create another job if a run already started");
+            await page.waitForTimeout(1000);
+           }
            assert.equal(second.status,202,"second isolated run starts");
            try{
             const metric=await page.evaluate(async()=>{
@@ -436,7 +473,6 @@ jobs:
           APPLY
           REMOTE
           if remote "cd '$stage' && bash apply-files.sh install" &&
-             PP_CANDIDATE_API_ONLY=1 node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs &&
              node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs &&
              PYTHONPATH=ops/ovh/native-setup-calendar-20261201 python3 -c 'import json,os; from audit_ceramic import audit; d=json.load(open(os.environ["RUNNER_TEMP"]+"/candidate-metrics-final.json")); r=audit(d["model"],d["plan"]); print("LIVE_CANDIDATE_METRICS_SCHEDULE_AUDIT",json.dumps(r)); assert r["ok"]'; then
             echo CANDIDATE_METRICS_RELEASE_ACCEPTED
