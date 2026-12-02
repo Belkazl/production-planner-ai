@@ -59,22 +59,30 @@ try{
     assert(matched);
     console.log("REGISTRATION_FORM_PREVIEW_PASS");
   }else{
-    const registration=page.waitForResponse(r=>r.url()===base+"/api/auth/register"&&r.request().method()==="POST",{timeout:30000});
-    await go.click();
-    assert.equal((await registration).status(),200);
-    await page.waitForFunction(async()=>{try{return (await fetch("/api/auth/me",{cache:"no-store"})).ok}catch{return false}},{},{timeout:30000});
-    // Verify that the normal login page and existing authenticated session machinery are preserved.
-    const loggedOut=await page.evaluate(async()=>{const r=await fetch("/api/auth/logout",{method:"POST",credentials:"same-origin"});return r.status});
-    assert.equal(loggedOut,200);
+    // The form replaces the current document at the same URL after the session check.
+    // Wait for that navigation explicitly; never evaluate JavaScript in the old document.
+    const context=page.context();
+    async function submitAndVerifySession(action){
+      const response=page.waitForResponse(r=>r.url()===base+"/api/auth/"+action&&r.request().method()==="POST",{timeout:30000});
+      const navigation=page.waitForEvent("framenavigated",{predicate:frame=>frame===page.mainFrame(),timeout:45000});
+      const [result]=await Promise.all([response,navigation,go.click()]);
+      assert.equal(result.status(),200,action+" API response");
+      await page.waitForLoadState("domcontentloaded",{timeout:45000});
+      await page.locator("#loginPanel").waitFor({state:"detached",timeout:30000});
+      const session=await context.request.get(base+"/api/auth/me",{headers:{"Cache-Control":"no-store"}});
+      assert.equal(session.status(),200,action+" authenticated session");
+      console.log("PUBLIC_REGISTRATION_"+action.toUpperCase()+"_PASS");
+    }
+    await submitAndVerifySession("register");
+    const loggedOut=await context.request.post(base+"/api/auth/logout",{headers:{"Origin":base,"Referer":base+"/","Sec-Fetch-Site":"same-origin"}});
+    assert.equal(loggedOut.status(),200,"Logout API response");
+    assert.equal((await context.request.get(base+"/api/auth/me",{headers:{"Cache-Control":"no-store"}})).status(),401,"Session must be cleared");
     await page.goto(base+"/",{waitUntil:"domcontentloaded",timeout:45000});
     await login.waitFor({state:"visible"});
     await reg.waitFor({state:"visible"});
     await page.locator("#email").fill(email);
     await page.locator("#password").fill(password);
-    const signedIn=page.waitForResponse(r=>r.url()===base+"/api/auth/login"&&r.request().method()==="POST",{timeout:30000});
-    await go.click();
-    assert.equal((await signedIn).status(),200);
-    await page.waitForFunction(async()=>{try{return (await fetch("/api/auth/me",{cache:"no-store"})).ok}catch{return false}},{},{timeout:30000});
+    await submitAndVerifySession("login");
     assert.equal(errors.length,0,"Unexpected browser script error");
     console.log("PUBLIC_REGISTRATION_LOGIN_LOGOUT_VERIFIED");
   }
