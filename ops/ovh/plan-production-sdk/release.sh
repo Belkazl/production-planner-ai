@@ -17,7 +17,7 @@ scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictH
 target="$DEPLOY_USER@$DEPLOY_HOST"
 root=/home/liftorbit-ci/liftorbit-migration
 app="$root/sources/ovh-app/current"
-stage="$root/sources/ovh-app/optimizer-settings-sdk-$GITHUB_RUN_ID-$attempt"
+stage="$root/sources/ovh-app/shared-planner-selects-$GITHUB_RUN_ID-$attempt"
 unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
 deployed=no
 accepted=no
@@ -25,25 +25,25 @@ cleanup(){
  rc=$?
  trap - EXIT
  if test "$deployed" = yes && test "$accepted" != yes;then
-   echo OPTIMIZER_SETTINGS_SDK_ACCEPTANCE_FAILED_ROLLBACK
+   echo SHARED_PLANNER_SELECTS_ACCEPTANCE_FAILED_ROLLBACK
    if ! ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" "$old_sha" "$new_sha" <<'REMOTE'
 set -Eeuo pipefail
 [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
 root=/home/liftorbit-ci/liftorbit-migration
 app="$root/sources/ovh-app/current"
-backup="$root/patch-backups/optimizer-settings-sdk/$1-$2"
+backup="$root/patch-backups/shared-planner-selects/$1-$2"
 sha(){ sha256sum "$1" | cut -d' ' -f1; }
 test "$(sha "$backup/auth-runtime.js")" = "$3"
 test "$(sha "$app/auth-runtime.js")" = "$4"
 cp -p "$backup/auth-runtime.js" "$app/auth-runtime.js"
 sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
 for n in $(seq 1 36);do
- if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo OPTIMIZER_SETTINGS_SDK_ROLLBACK_HEALTH_PASS;exit 0;fi
+ if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo SHARED_PLANNER_SELECTS_ROLLBACK_HEALTH_PASS;exit 0;fi
  sleep 5
 done
 exit 6
 REMOTE
-   then echo OPTIMIZER_SETTINGS_SDK_ROLLBACK_UNCONFIRMED;rc=6;fi
+   then echo SHARED_PLANNER_SELECTS_ROLLBACK_UNCONFIRMED;rc=6;fi
  fi
  rm -rf -- "$d"
  exit "$rc"
@@ -58,7 +58,7 @@ ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" <<'REMOTE'
 set -euo pipefail
 umask 077
 [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ ]]
-stage="/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/optimizer-settings-sdk-$1-$2"
+stage="/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/shared-planner-selects-$1-$2"
 test ! -e "$stage" && test ! -L "$stage"
 mkdir -m 700 "$stage"
 REMOTE
@@ -69,8 +69,8 @@ umask 077
 [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
 root=/home/liftorbit-ci/liftorbit-migration
 app="$root/sources/ovh-app/current"
-stage="$root/sources/ovh-app/optimizer-settings-sdk-$1-$2"
-backup="$root/patch-backups/optimizer-settings-sdk/$1-$2"
+stage="$root/sources/ovh-app/shared-planner-selects-$1-$2"
+backup="$root/patch-backups/shared-planner-selects/$1-$2"
 sha(){ sha256sum "$1" | cut -d' ' -f1; }
 test -f "$app/auth-runtime.js" && test ! -L "$app/auth-runtime.js"
 test -f "$stage/auth-runtime.js" && test ! -L "$stage/auth-runtime.js"
@@ -95,11 +95,11 @@ rollback(){
  set +e
  cp -p "$backup/auth-runtime.js" "$app/auth-runtime.js"
  sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
- if test $? -eq 0 && wait_smoke;then echo OPTIMIZER_SETTINGS_SDK_ROLLBACK_HEALTH_PASS;else echo OPTIMIZER_SETTINGS_SDK_ROLLBACK_UNCONFIRMED;fi
+ if test $? -eq 0 && wait_smoke;then echo SHARED_PLANNER_SELECTS_ROLLBACK_HEALTH_PASS;else echo SHARED_PLANNER_SELECTS_ROLLBACK_UNCONFIRMED;fi
  exit "$rc"
 }
 trap rollback ERR
-echo OPTIMIZER_SETTINGS_SDK_INSTALLING
+echo SHARED_PLANNER_SELECTS_INSTALLING
 cp "$stage/auth-runtime.js" "$app/auth-runtime.js"
 test "$(sha "$app/auth-runtime.js")" = "$4"
 sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1
@@ -108,7 +108,7 @@ test "$(sha "$app/auth-runtime.js")" = "$4"
 test "$(sha "$app/tenant-model-runtime.js")" = "$tenant"
 test "$(sha "$app/python-ga-upstream.mjs")" = "$native"
 trap - ERR
-echo OPTIMIZER_SETTINGS_SDK_SERVICE_HEALTH_PASS
+echo SHARED_PLANNER_SELECTS_SERVICE_HEALTH_PASS
 REMOTE
 deployed=yes
 stable=0
@@ -123,4 +123,4 @@ done
 test "$stable" -ge 3
 PP_PLAN_PRODUCTION_SDK_LIVE=1 node ops/ovh/plan-production-sdk/browser_accept.mjs
 accepted=yes
-echo OPTIMIZER_SETTINGS_SDK_DEPLOYED_AND_VERIFIED
+echo SHARED_PLANNER_SELECTS_DEPLOYED_AND_VERIFIED

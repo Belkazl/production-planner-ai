@@ -26,57 +26,91 @@ try{
  },id);
  assert.equal(seeded,200);
  const errors=[];page.on("pageerror",e=>errors.push(String(e.stack||e).split("\n").slice(0,4).join("\n").slice(0,1000)));
- const ready=async()=>{await page.reload({waitUntil:"domcontentloaded",timeout:45000});await page.waitForFunction(()=>window.__PP_LANGUAGE__?.installed&&window.__PP_PLAN_PRODUCTION_SDK_V1__&&typeof model==="object"&&model?.orders?.length>=1,null,{timeout:30000});await page.locator("#ppLanguageSelect").selectOption("en");if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click()};
- const analytics=()=>page.locator(".side .item").filter({hasText:/^(Analytics|Аналитика)$/});
- const scenarios=()=>page.locator(".side .item").filter({hasText:/^(Scenarios|Сценарии)$/});
- if(!live)await page.route("**/",async route=>{
-   if(!route.request().isNavigationRequest()||new URL(route.request().url()).pathname!=="/")return route.continue();
-   const response=await route.fetch(),old=await response.text(),out=patchPreview(old);
-   assert.notEqual(out,old,"authenticated Plan and Production must receive SDK styles");assert.equal(patchPreview(out),out);
-   await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
- });
- await ready();
- await page.locator('.side .item').filter({has:page.locator('[data-pp-solar-holder="plan"]')}).click();
- await page.waitForFunction(()=>document.querySelectorAll("#planView select.pp-sdk-optimizer-select").length===2,null,{timeout:20000});
- const inspect=async(label)=>{
-  const d=await page.evaluate(()=>{
-   const depth=document.getElementById("ppOptimizerDepthSelect");
-   const fields=[...document.querySelectorAll("#planView select.pp-sdk-optimizer-select")];
-   const r=e=>{const s=getComputedStyle(e),b=e.getBoundingClientRect();return {id:e.id,tag:e.tagName,text:e.textContent.trim().slice(0,200),width:b.width,height:b.height,y:b.y,font:s.fontFamily,size:s.fontSize,weight:s.fontWeight,radius:s.borderRadius,border:s.borderTopColor,borderWidth:s.borderTopWidth,bg:s.backgroundColor,color:s.color,padding:s.padding,display:s.display,gap:s.gap,html:e.outerHTML.slice(0,500)}};
-   return {style:!!document.getElementById("ppOptimizerSettingsSdkStyle"),fields:fields.map(s=>({...r(s),value:s.value,options:[...s.options].map(o=>({value:o.value,text:o.textContent})),group:s.closest(".pp-sdk-optimizer-setting")?r(s.closest(".pp-sdk-optimizer-setting")):null,labels:[...s.closest(".pp-sdk-optimizer-setting")?.querySelectorAll(".pp-sdk-optimizer-setting-label")||[]].map(r)})),depth:depth?.id};
-  });
-  console.log("OPTIMIZER_SETTINGS_"+label,JSON.stringify(d));
-  assert.equal(d.style,true);assert.equal(d.fields.length,2);
-  const [a,b]=d.fields;
-  for(const p of d.fields){
-   assert.ok(p.group&&["inline-flex","flex"].includes(p.group.display),JSON.stringify(p));
-   assert.ok(Math.abs(p.height-40)<1&&p.size==="14px"&&p.weight==="400"&&parseFloat(p.radius)>=20,JSON.stringify(p));
-   assert.equal(p.group.bg,"rgba(0, 0, 0, 0)");
-   assert.equal(p.group.borderWidth,"0px");
-   assert.equal(p.group.size,"14px");
-   assert.ok(p.width>=240);
-  }
-  for(const k of ["width","height","font","size","weight","radius","border","borderWidth","bg","color","padding"])assert.equal(a[k],b[k],"Shared SDK control "+k);
-  assert.ok(Math.abs(a.y-b.y)<2,"Same row alignment");
-  return d;
+ const selectTrigger=key=>page.locator('.pp-sdk-SelectControl[data-pp-shared-select="'+key+'"]');
+ const menu=()=>page.locator('.pp-sdk-MenuList:popover-open');
+ const native=key=>key==="language"?page.locator("#ppLanguageSelect"):key==="depth"?page.locator("#ppOptimizerDepthSelect"):page.locator("#planView select.pp-sdk-optimizer-select").filter({has:page.locator('option[value="duration"]')});
+ const choose=async(key,value)=>{
+  const source=native(key),trigger=selectTrigger(key);
+  await trigger.waitFor({state:"visible"});
+  const info=await source.evaluate((s,value)=>[...s.options].filter(o=>!o.disabled&&!o.hidden).map(o=>o.value).indexOf(value),value);
+  assert.ok(info>=0,"Missing native option "+value);
+  if(await trigger.getAttribute("aria-expanded")!=="true")await trigger.click();
+  await menu().getByRole("option").nth(info).click();
+  await page.waitForFunction(({key,value})=>document.querySelector('[data-pp-shared-select="'+key+'"]')?.previousElementSibling?.value===value,{key,value});
+  assert.equal(await source.inputValue(),value);
  };
- const en=await inspect("EN");
- const objective=page.locator("#planView select.pp-sdk-optimizer-select").filter({has:page.locator('option[value="duration"]')});
- const depth=page.locator("#ppOptimizerDepthSelect");
- const originalObjective=await objective.inputValue(),originalDepth=await depth.inputValue();
- const objectiveChoice=en.fields.find(x=>x.id!=="ppOptimizerDepthSelect").options.find(x=>x.value!==originalObjective);
- if(objectiveChoice){await objective.selectOption(objectiveChoice.value);assert.equal(await objective.inputValue(),objectiveChoice.value);}
- await depth.selectOption("quick");assert.equal(await depth.inputValue(),"quick");
- await depth.selectOption("standard");assert.equal(await depth.inputValue(),"standard");
- await inspect("STANDARD");
- await objective.selectOption(originalObjective);await depth.selectOption(originalDepth);
- await page.locator("#ppLanguageSelect").selectOption("ru");
- await page.waitForFunction(()=>document.getElementById("ppOptimizerDepthLabel")?.textContent?.trim()==="Тщательность оптимизации",null,{timeout:15000});
- await inspect("RU");
- await page.locator("#ppLanguageSelect").selectOption("en");
+ const ready=async()=>{
+  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+  await page.waitForFunction(()=>window.__PP_LANGUAGE__?.installed&&window.__PP_PLAN_PRODUCTION_SDK_V1__&&typeof model==="object"&&model?.orders?.length>=1&&document.querySelector('[data-pp-shared-select="language"]'),null,{timeout:30000});
+  if(await native("language").inputValue()!=="en")await choose("language","en");
+  if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+ };
+ if(!live)await page.route("**/",async route=>{
+  if(!route.request().isNavigationRequest()||new URL(route.request().url()).pathname!=="/")return route.continue();
+  const response=await route.fetch(),old=await response.text(),out=patchPreview(old);
+  assert.notEqual(out,old,"Authenticated HTML must receive shared SDK controls");assert.equal(patchPreview(out),out);
+  await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
+ });
+ const nav=key=>page.locator(".side .item").filter({has:page.locator('[data-pp-solar-holder="'+key+'"]')});
+ const look=async trigger=>{
+  await trigger.waitFor({state:"visible"});
+  const closed=await trigger.evaluate(t=>{
+   const s=getComputedStyle(t),before=getComputedStyle(t,"::before"),r=t.getBoundingClientRect();
+   const native=t.previousElementSibling,ns=getComputedStyle(native);
+   return {height:r.height,width:r.width,font:s.fontFamily,size:s.fontSize,weight:s.fontWeight,radius:s.borderRadius,color:s.color,background:before.backgroundColor,shadow:before.boxShadow,variant:t.dataset.variant,sizeAttr:t.dataset.size,pill:t.hasAttribute("data-pill"),hiddenNative:ns.opacity==="0"&&ns.pointerEvents==="none"&&native.tabIndex===-1,chevron:!!t.querySelector(".pp-sdk-DropdownIconChevron")};
+  });
+  assert.equal(closed.height,40);assert.equal(closed.weight,"400");assert.equal(closed.size,"14px");assert.equal(closed.variant,"outline");assert.equal(closed.sizeAttr,"xl");assert.equal(closed.pill,true);assert.equal(closed.hiddenNative,true);assert.equal(closed.chevron,true);
+  await trigger.click();
+  const opened=await menu().evaluate(m=>{
+   const item=m.querySelector('[role=option][data-selected]'),inner=m.querySelector(".pp-sdk-MenuInner"),row=item?.querySelector(".pp-sdk-OptionInner");
+   const s=getComputedStyle(m),i=getComputedStyle(inner),o=getComputedStyle(item),rr=getComputedStyle(row);
+   return {radius:s.borderRadius,shadow:s.boxShadow,background:s.backgroundColor,innerRadius:i.borderRadius,innerBg:i.backgroundColor,optionFont:o.fontSize,optionWeight:o.fontWeight,optionHeight:item.getBoundingClientRect().height,check:getComputedStyle(row.querySelector(".pp-sdk-OptionCheck")).visibility,rowFont:rr.fontFamily,selected:item.getAttribute("aria-selected"),optionCount:m.querySelectorAll('[role=option]').length};
+  });
+  assert.equal(opened.selected,"true");assert.equal(opened.check,"visible");assert.ok(opened.optionCount>=2);
+  await page.keyboard.press("Escape");assert.equal(await menu().count(),0);
+  assert.equal(await trigger.getAttribute("aria-expanded"),"false");
+  return {closed,opened};
+ };
+ const compare=(a,b,key)=>{
+  for(const k of Object.keys(a.closed).filter(k=>k!=="width"))assert.equal(a.closed[k],b.closed[k],key+" trigger "+k);
+  for(const k of Object.keys(a.opened).filter(k=>k!=="optionCount"))assert.equal(a.opened[k],b.opened[k],key+" menu "+k);
+ };
  await ready();
- await page.waitForFunction(()=>document.querySelectorAll("#planView select.pp-sdk-optimizer-select").length===2,null,{timeout:20000});
- await inspect("RELOAD");
+ await nav("equipment").click();
+ const equipment=page.locator("#sectionView .pp-sdk-equipment-table .pp-sdk-SelectControl").first();
+ const baseline=await look(equipment);
+ console.log("EQUIPMENT_SHARED_SELECT",JSON.stringify(baseline));
+ await nav("plan").click();
+ const origObjective=await native("objective").inputValue(),origDepth=await native("depth").inputValue();
+ for(const key of ["objective","depth","language"]){
+  const actual=await look(selectTrigger(key));
+  console.log("SHARED_SELECT_"+key,JSON.stringify(actual));compare(baseline,actual,key);
+ }
+ assert.equal(await selectTrigger("objective").evaluate(e=>e.getBoundingClientRect().width),await selectTrigger("depth").evaluate(e=>e.getBoundingClientRect().width));
+ // Actual popup and keyboard controls, not selectOption on a native picker.
+ await choose("objective",origObjective==="duration"?"cycles":"duration");
+ await choose("objective",origObjective);
+ await choose("depth","quick");await choose("depth","standard");await choose("depth",origDepth);
+ await selectTrigger("objective").focus();await page.keyboard.press("Enter");
+ await menu().waitFor({state:"visible"});await page.keyboard.press("ArrowDown");await page.keyboard.press("Enter");assert.equal(await menu().count(),0);
+ await choose("objective",origObjective);
+ // Native disable changes must reach the visible SDK control immediately.
+ await selectTrigger("depth").click();await menu().waitFor({state:"visible"});
+ await native("depth").evaluate(s=>s.disabled=true);
+ await page.waitForFunction(()=>document.querySelector('[data-pp-shared-select="depth"]')?.getAttribute("aria-disabled")==="true"&&!document.querySelector(".pp-sdk-MenuList:popover-open"));
+ await selectTrigger("depth").click();assert.equal(await menu().count(),0);assert.equal(await native("depth").inputValue(),origDepth);
+ await native("depth").evaluate(s=>s.disabled=false);
+ await page.waitForFunction(()=>document.querySelector('[data-pp-shared-select="depth"]')?.getAttribute("aria-disabled")==="false");
+ await choose("language","ru");
+ await page.waitForFunction(()=>document.getElementById("ppOptimizerDepthLabel")?.textContent?.trim()==="Тщательность оптимизации",null,{timeout:15000});
+ for(const key of ["objective","depth","language"]){
+  const actual=await look(selectTrigger(key));compare(baseline,actual,key+" RU");
+  assert.equal(await selectTrigger(key).locator(".pp-sdk-TriggerText").textContent(),await native(key).evaluate(s=>s.selectedOptions[0].textContent.trim()));
+ }
+ await choose("language","en");
+ await ready();await nav("plan").click();
+ for(const key of ["objective","depth","language"])await selectTrigger(key).waitFor({state:"visible"});
+ assert.equal(await page.locator("[data-pp-shared-select]").count(),3);
  assert.deepEqual(errors,[],"No uncaught page errors");
- console.log("OPTIMIZER_SETTINGS_SDK_"+(live?"LIVE":"CANDIDATE")+"_PASS");
+ console.log("SHARED_PLANNER_SELECTS_"+(live?"LIVE":"CANDIDATE")+"_PASS");
 }finally{await browser.close()}
