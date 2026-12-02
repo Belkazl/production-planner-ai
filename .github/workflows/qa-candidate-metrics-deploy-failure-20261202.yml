@@ -54,6 +54,33 @@ jobs:
                   code=re.findall(r'(?:exit code|non-zero code|exited with code)[: ]+(\d+)',line,re.I)
                   print(json.dumps({'log':filename,'line':i+1,'category':found,'services':services[:5],'exception':exception[:3],'exit':code}))
               if filename=='install-update.log':
+                  # Read only the failed Docker build command's Python assertions.
+                  # No environment values, runtime source, account records, or raw logs.
+                  import ast
+                  def inspect_assertions(command):
+                      try:tree=ast.parse(command)
+                      except SyntaxError:return
+                      for node in ast.walk(tree):
+                          if not isinstance(node,ast.Assert):continue
+                          # Report only the AST's shape, function/attribute names,
+                          # and test contract strings, not arbitrary constants.
+                          names=sorted({n.id for n in ast.walk(node.test) if isinstance(n,ast.Name)})
+                          attrs=sorted({n.attr for n in ast.walk(node.test) if isinstance(n,ast.Attribute)})
+                          markers=[n.value for n in ast.walk(node.test) if isinstance(n,ast.Constant) and isinstance(n.value,str) and re.fullmatch(r'(?:[a-zA-Z_][a-zA-Z0-9_]{0,80}|[a-zA-Z_][a-zA-Z0-9_.]{0,80}\.py)',n.value)]
+                          print(json.dumps({'build_assertion':{'line':node.lineno,'names':names,'attributes':attrs,'markers':markers[:12],'shape':type(node.test).__name__}}))
+                  docker=Path.home()/'liftorbit-migration/sources/current/ga/Dockerfile'
+                  if docker.is_file():
+                      import shlex
+                      for line in docker.read_text(errors='replace').replace('\\\n',' ').splitlines():
+                          if not line.lstrip().startswith('RUN '):continue
+                          try:args=shlex.split(line)
+                          except ValueError:continue
+                          for j,arg in enumerate(args[:-1]):
+                              if arg=='-c' and 'assert' in args[j+1]:inspect_assertions(args[j+1])
+                  for line in data:
+                      if re.search(r'File "<string>", line \d+',line):
+                          print(json.dumps({'inline_python_frame':int(re.search(r'File "<string>", line (\d+)',line)[1])}))
+
                   for i,line in enumerate(data):
                       frame=re.search(r'File "([^"\r\n]+\.py)", line (\d+)(?:, in ([A-Za-z_][A-Za-z0-9_<>.]*))?',line)
                       if frame:
