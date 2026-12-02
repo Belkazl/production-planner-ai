@@ -1,0 +1,44 @@
+name: Apply and verify the shared SDK style on Projects
+on:
+  push:
+    branches: [qa/operation-level-split-20261128]
+    paths:
+      - ops/ovh/projects-sdk/**
+      - .github/workflows/release-projects-sdk-20261202.yml
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          bash -n ops/ovh/projects-sdk/release.sh
+          node --check ops/ovh/projects-sdk/patch.mjs
+          node --check ops/ovh/projects-sdk/browser_accept.mjs
+          npm install --prefix /tmp/liftorbit-equipment-sdk-toolbar-test --no-save --ignore-scripts playwright-core@1.58.2
+          node ops/ovh/projects-sdk/browser_accept.mjs
+  release:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --prefix /tmp/liftorbit-equipment-sdk-toolbar-test --no-save --ignore-scripts playwright-core@1.58.2
+      - name: Install Projects styling and verify the real site
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/projects-sdk/release.sh
