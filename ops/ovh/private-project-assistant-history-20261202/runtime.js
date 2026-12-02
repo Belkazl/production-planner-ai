@@ -14,7 +14,7 @@ function normalize(raw){
  return {version:1,active:chats.some(c=>c.id===x.active)?x.active:null,chats}
  }catch{return empty()}
 }
-let project="",store=empty(),ready=false,loading=false,rendering=false,epoch=0,dirty=false,saveError=false,queue=Promise.resolve(),currentLoad=null;
+let project="",store=empty(),ready=false,loading=false,rendering=false,epoch=0,dirty=false,saveError=false,sessionInvalid=false,queue=Promise.resolve(),currentLoad=null;
 const pending=new Map(),versions=new Map();
 let historyMenu,newButton,status;
 const originalSync=assistantSyncProject,originalBubble=assistantBubble;
@@ -42,7 +42,7 @@ function draw(){
  try{root.replaceChildren();const c=active();
  if(c?.messages.length)for(const m of c.messages)root.append(makeBubble(m));
  else if(ready){const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=project?legacyWelcome():tr("Open a project to use the assistant.","Откройте проект, чтобы использовать AI-помощник.");root.append(e)}
- else{const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=saveError?tr("Could not load conversation. Click Retry.","Не удалось загрузить диалог. Повторите попытку."):tr("Loading conversation…","Загрузка диалога…");root.append(e)}
+ else{const e=document.createElement("div");e.className="pp-chat-empty";e.dataset.ppChatOwned="1";e.textContent=sessionInvalid?tr("Session changed. Reload this page.","Сессия изменена. Обновите страницу."):saveError?tr("Could not load conversation. Click Retry.","Не удалось загрузить диалог. Повторите попытку."):tr("Loading conversation…","Загрузка диалога…");root.append(e)}
  root.scrollTop=root.scrollHeight;modelContext()
  }finally{rendering=false}
  updateControls();
@@ -58,11 +58,24 @@ function updateControls(){
  if(historyMenu.dataset.signature!==sig){historyMenu.replaceChildren();for(const c of options){const o=document.createElement("option");o.value=c.id;o.textContent=c.name;historyMenu.append(o)}historyMenu.dataset.signature=sig}
  historyMenu.value=store.active||"";
  historyMenu.title=tr("Chat history for this project","История диалогов этого проекта");
- if(status)status.textContent=saveError?(ready?tr("History not saved. Retry before leaving.","История не сохранена. Повторите попытку перед выходом."):tr("Retry loading history","Повторить загрузку истории")):dirty?tr("Saving…","Сохранение…"):"";
+ if(status)status.textContent=sessionInvalid?tr("Session changed. Reload this page.","Сессия изменена. Обновите страницу."):saveError?(ready?tr("History not saved. Retry before leaving.","История не сохранена. Повторите попытку перед выходом."):tr("Retry loading history","Повторить загрузку истории")):dirty?tr("Saving…","Сохранение…"):"";
+}
+function invalidateSession(){
+ if(sessionInvalid)return;
+ sessionInvalid=true;epoch++;ready=false;loading=false;saveError=true;store=empty();
+ assistantState.sequence++;assistantState.history=[];draw()
+}
+async function checkSession(){
+ if(sessionInvalid)return false;
+ try{
+  const r=await fetch("/api/assistant-history?session=1",{credentials:"same-origin",cache:"no-store",headers:{"X-PP-Chat-Session":SESSION},signal:AbortSignal.timeout(10000)});
+  if(r.status===401||r.status===403){invalidateSession();return false}
+  return r.ok
+ }catch{return false}
 }
 async function request(method,id,data){
  const r=await fetch("/api/assistant-history?projectId="+encodeURIComponent(id),{method,credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","Accept":"application/json","X-PP-Chat-Session":SESSION},...(method==="POST"?{body:JSON.stringify({projectId:id,history:data,expected:versions.get(id)})}:{}) ,signal:AbortSignal.timeout(20000)});
- if(!r.ok){const e=Error("chat_history_"+r.status);e.status=r.status;throw e}
+ if(!r.ok){if(r.status===401||r.status===403)invalidateSession();const e=Error("chat_history_"+r.status);e.status=r.status;throw e}
  const d=await r.json();if(!d.ok||typeof d.etag!=="string")throw Error("chat_history_rejected");return d;
 }
 function persist(){
@@ -82,7 +95,8 @@ function persist(){
 function importLegacy(html){
  if(typeof html!=="string"||!html||html.length>2000000)return;
  const doc=new DOMParser().parseFromString(html,"text/html"),nodes=Array.from(doc.querySelectorAll(".bubble"));
- const ms=nodes.filter(n=>n.dataset.groqMessage||n.dataset.groqAction||n.classList.contains("me")||n.classList.contains("user")).map(n=>({role:n.dataset.groqMessage==="user"||n.classList.contains("me")||n.classList.contains("user")?"user":"assistant",content:(n.textContent||"").trim(),at:""})).filter(m=>m.content);
+ let seenUser=false;
+ const ms=nodes.filter(n=>{const user=n.dataset.groqMessage==="user"||n.classList.contains("me")||n.classList.contains("user");if(user)seenUser=true;return seenUser||n.dataset.groqMessage||n.dataset.groqAction}).map(n=>({role:n.dataset.groqMessage==="user"||n.classList.contains("me")||n.classList.contains("user")?"user":"assistant",content:(n.textContent||"").trim(),at:""})).filter(m=>m.content);
  if(!ms.length)return;
  const c=createChat();c.messages=ms;c.title=ms.find(m=>m.role==="user")?.content.slice(0,70)||tr("Previous conversation","Предыдущий диалог");
 }
@@ -102,6 +116,7 @@ async function load(id){
  }catch(e){if(epoch===version&&project===id){loading=false;ready=false;saveError=true;draw();console.warn("PP_CHAT_LOAD_FAILED",String(e))}}
 }
 function sync(){
+ if(sessionInvalid)return "";
  const id=ownProject();
  if(id!==project||!ready&&!loading&&!saveError){currentLoad=load(id)}
  return id;
@@ -143,6 +158,7 @@ if(typeof ppGroqShowProposal==="function"){
  };
 }
 sendChat=async function(){
+ if(!await checkSession())return;
  sync();if(!ready||!project){if(saveError&&!loading){saveError=false;currentLoad=load(ownProject())}return}
  modelContext();return originalSend.apply(this,arguments)
 };
@@ -158,7 +174,7 @@ function mount(){
  newButton=document.createElement("button");newButton.id="ppAssistantNewChat";newButton.type="button";newButton.className="pp-chat-new";newButton.addEventListener("click",startNew);
  historyMenu=document.createElement("select");historyMenu.id="ppAssistantChatHistory";historyMenu.setAttribute("aria-label",tr("Chat history","История чатов"));
  historyMenu.addEventListener("change",()=>{if(!ready||assistantState.busy)return;store.active=historyMenu.value;assistantState.sequence++;draw();persist()});
- status=document.createElement("button");status.type="button";status.className="pp-chat-status";status.addEventListener("click",()=>{if(ready&&saveError)persist();else if(!ready&&!loading){saveError=false;currentLoad=load(ownProject())}});
+ status=document.createElement("button");status.type="button";status.className="pp-chat-status";status.addEventListener("click",()=>{if(sessionInvalid){location.reload();return}if(ready&&saveError)persist();else if(!ready&&!loading){saveError=false;currentLoad=load(ownProject())}});
  tools.append(historyMenu,newButton,status);head.insertAdjacentElement("afterend",tools);
  const style=document.createElement("style");style.textContent=".assist .pp-chat-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px;flex-shrink:0}.assist .pp-chat-tools select,.assist .pp-chat-new{height:30px;border:1px solid var(--color-border,#d9d9d9);background:var(--color-surface,#fff);color:var(--color-text,#0d0d0d);border-radius:9999px;padding:0 10px;font:inherit;font-size:12px;min-width:0}.assist .pp-chat-tools select{flex:1;max-width:100%;text-overflow:ellipsis}.assist .pp-chat-new{flex:none;cursor:pointer}.assist .pp-chat-new:hover:not(:disabled){background:var(--color-background-primary-soft,#ededed)}.assist .pp-chat-tools :disabled{opacity:.5;cursor:not-allowed}.assist .pp-chat-status{border:0;background:none;color:var(--color-text-secondary,#666);padding:0;text-align:left;font:inherit;font-size:11px;width:100%;cursor:pointer}.assist .pp-chat-status:empty{display:none}.assist .pp-chat-empty{color:var(--color-text-secondary,#666);font-size:13px;line-height:1.55;padding:6px 0}.assist .pp-chat-note{color:var(--color-text-secondary,#666)}";document.head.append(style);
  // Native project opening may restore a stale legacy DOM. Do not copy it
@@ -170,6 +186,8 @@ function mount(){
   if([...root.children].some(n=>!n.dataset.ppChatOwned)){if(ready||loading)draw()}
  }).observe(root,{childList:true});
  window.addEventListener("storage",()=>sync());
+ window.addEventListener("focus",()=>{void checkSession()});
+ document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void checkSession()});
  setInterval(()=>{sync();updateControls()},500);
  window.addEventListener("beforeunload",e=>{if(pending.size){e.preventDefault();e.returnValue=""}});
  draw();sync()
