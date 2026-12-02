@@ -1,40 +1,15 @@
 import {createPythonGAUpstream} from "../../../new/python-ga-upstream.mjs";
 import assert from "node:assert/strict";
 const jobId="a".repeat(32),principal="one-account";
-const simulateMissing=false;
-const first={sequence:1,duration_minutes:270,batch_count:7,operator_wait_minutes:1200,machine_idle_minutes:1400};
-const worse={sequence:2,duration_minutes:300,batch_count:8,operator_wait_minutes:1400,machine_idle_minutes:1600};
-const model={
- orders:[{id:"A"}],
- equipment:Array.from({length:14},(_,i)=>({id:"E"+i})),
- employees:[],materials:[],setup_rules:[]
-};
-const operations=model.equipment.flatMap(eq=>Array.from({length:12},(_,i)=>({
- order:"A",operation_id:"job-"+eq.id+"-"+i,
- equipment_ids:[eq.id],employee_ids:[],material_ids:[],
- start_min:i*20+10,end_min:i*20+19
-})));
-const setups=model.equipment.flatMap(eq=>Array.from({length:12},(_,i)=>({
- order:i%2===0?null:"A",operation_id:"setup-"+eq.id+"-"+i,
- is_setup:true,phase:"setup",
- // Some changeovers reference equipment only through resources. They must
- // still be displayed before their job.
- equipment_ids:i%3===0?[]:[eq.id],
- resources:i%3===0?[{resource_type:"equipment",id:eq.id}]:[],
- employee_ids:[],material_ids:[],
- start_min:i*20+4,end_min:i*20+9
-})));
-const genericOperations=[...setups,...operations].sort((a,b)=>a.start_min-b.start_min);
-const plan={ok:true,valid:true,partial:false,operations,
- generic_operations:genericOperations,setup_operations:setups,
- setup_operation_count:setups.length,
- order_sequence:["A"],duration_minutes:270,
- batch_count:7,operator_wait_minutes:1200,machine_idle_minutes:1400,
- resume_state:{version:0,order_sequence:["A"]}};
-// Match the real GA worker: interim `candidate_preview` has separate
-// setup_operations, while operations/generic_operations contain only jobs.
-const liveCandidate={...plan,operations,generic_operations:operations,
- setup_operations:simulateMissing?[]:setups};
+import {readFileSync} from "node:fs";
+const fixture=JSON.parse(readFileSync(process.env.RUNNER_TEMP+"/candidate-metrics-fixture.json","utf8"));
+const {model,plan}=fixture;
+assert.equal(plan.valid,true);
+assert.ok(model.orders.length===2);
+const fields=["duration_minutes","batch_count","operator_wait_minutes","machine_idle_minutes"];
+const first={sequence:1,...Object.fromEntries(fields.map(k=>[k,Number(plan[k])]))};
+assert.ok(fields.every(k=>Number.isFinite(first[k])&&first[k]>=0));
+const worse={...first,sequence:2,duration_minutes:first.duration_minutes+30,batch_count:first.batch_count+1,operator_wait_minutes:first.operator_wait_minutes+20,machine_idle_minutes:first.machine_idle_minutes+40};
 let state="queued", seq=0,controller=null,readStatus=0,starts=0;
 const send=(phase,pct)=>{
  if(!controller)return;
@@ -121,7 +96,7 @@ assert.equal(complete.length,1);
 assert.equal(complete[0].data.verified,true);
 assert.equal(seen.filter(x=>x.type==="preview").length,0,"no intermediate Gantt traffic");
 assert.deepEqual(candidates.map(x=>x.data.sequence),[1,2],"both distinct candidates, including worse");
-assert.deepEqual(candidates.map(x=>x.data.metrics.duration_minutes),[270,300]);
+assert.deepEqual(candidates.map(x=>x.data.metrics.duration_minutes),[first.duration_minutes,worse.duration_minutes]);
 for(const {data} of candidates){
  assert.equal(data.job_id,jobId);
  assert.deepEqual(Object.keys(data).sort(),["job_id","metrics","sequence"]);
@@ -134,8 +109,12 @@ const terminal=await upstream.fetch(new Request(base+"/api/plan-progress",{metho
 assert.equal(terminal.status,200);
 const full=await terminal.json();
 assert.equal(full.success,true);
-assert.equal(full.result.operations.length,336);
-assert.equal(full.result.operations.filter(x=>x.is_setup).length,168,
- "Full candidate must retain all setups after 140-operation preview");
-assert.equal(full.result.generic_operations.length,336);
+const setup=r=>r.is_setup===true||r.phase==="setup"||r.type==="setup";
+const identities=p=>(p.operations||[]).filter(r=>!setup(r)).map(r=>[r.order,r.batch_id??r.batch,r.operation_id,r.start_min,r.end_min]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+assert.deepEqual(identities(full.result),identities(plan),"verified production operations unchanged");
+assert.equal(full.result.duration_minutes,plan.duration_minutes);
+assert.equal(full.result.batch_count,plan.batch_count);
+const transitions=p=>new Set([...(p.operations||[]),...(p.generic_operations||[]),...(p.setup_operations||[])].filter(setup).map(r=>JSON.stringify([r.equipment_ids,r.start_min,r.end_min]))).size;
+assert.ok(transitions(plan)>0);
+assert.equal(transitions(full.result),transitions(plan),"all verified changeovers preserved");
 console.log("CANDIDATE_METRICS_SSE_WORSE_CANDIDATE_AND_VERIFIED_FINAL_PASS",JSON.stringify({types:all,percent:statuses,candidates:candidates.map(x=>x.data.metrics),workerStatusReads:readStatus}));
