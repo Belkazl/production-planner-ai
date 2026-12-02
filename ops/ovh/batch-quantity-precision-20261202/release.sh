@@ -51,7 +51,14 @@ REMOTE
 trap cleanup EXIT
 scp_call "$target:$live" "$d/old.py"
 old_sha=$(sha "$d/old.py")
-python3 "$dir/patch.py" "$d/old.py" "$d/new.py"
+# The previous guarded release may either have installed V1 or rolled back.
+# Apply the new integer generator to either verified starting point.
+if grep -q 'PP_BATCH_QUANTITY_PRECISION_V1' "$d/old.py"; then
+ cp "$d/old.py" "$d/precision.py"
+else
+ python3 "$dir/patch.py" "$d/old.py" "$d/precision.py"
+fi
+python3 "$dir/patch_lattice.py" "$d/precision.py" "$d/new.py"
 python3 -m py_compile "$d/new.py"
 # Run the real patched module with synthetic data before replacing server code.
 for dep in constraints.py continuation.py joint_continuation.py;do
