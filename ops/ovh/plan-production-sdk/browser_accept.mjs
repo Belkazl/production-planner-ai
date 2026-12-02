@@ -98,7 +98,7 @@ try{
  await selectTrigger("depth").click();await menu().waitFor({state:"visible"});
  await native("depth").evaluate(s=>s.disabled=true);
  await page.waitForFunction(()=>document.querySelector('[data-pp-shared-select="depth"]')?.getAttribute("aria-disabled")==="true"&&!document.querySelector(".pp-sdk-MenuList:popover-open"));
- await selectTrigger("depth").click();assert.equal(await menu().count(),0);assert.equal(await native("depth").inputValue(),origDepth);
+ await selectTrigger("depth").click({force:true});assert.equal(await menu().count(),0);assert.equal(await native("depth").inputValue(),origDepth);
  await native("depth").evaluate(s=>s.disabled=false);
  await page.waitForFunction(()=>document.querySelector('[data-pp-shared-select="depth"]')?.getAttribute("aria-disabled")==="false");
  await choose("language","ru");

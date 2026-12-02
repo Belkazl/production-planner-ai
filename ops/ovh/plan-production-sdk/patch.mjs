@@ -16,15 +16,27 @@ export function patchPreview(html){
  };
  const once=(s,a,b)=>{if(s.split(a).length!==2)throw Error("Shared SDK source anchor: "+a.slice(0,120));return s.replace(a,()=>b)};
  let out=block(html,"script","ppEquipmentSDKScript",s=>{
-  const loops=[...s.matchAll(/for\s*\(const s of [^\n]+querySelectorAll\([^\n]*\)\)\s*\{/g)].filter(m=>m[0].includes("select"));
-  if(loops.length!==1)throw Error("Existing shared SDK select loop not unique");
-  const loop=loops[0];
-  const endAnchor="   synchronize(s,t);\n  }\n }\n const schedule=";
-  const end=s.indexOf(endAnchor,loop.index+loop[0].length);
-  if(end<0)throw Error("Existing shared SDK select loop tail");
-  const body=s.slice(loop.index+loop[0].length,end)+"   synchronize(s,t);\n";
-  const loopEnd=end+"   synchronize(s,t);\n  }".length;
-  s=s.slice(0,loop.index)+loop[0]+"\n   enhanceSelect(s);\n  }"+s.slice(loopEnd);
+  const marker="let t=s.nextElementSibling;";
+  const at=s.indexOf(marker);
+  if(at<0||s.indexOf(marker,at+1)>=0){
+   console.log("SDK_SELECT_CONTRACT",s.split("\n").filter(l=>/select|SelectControl|synchronize|enhance|schedule/.test(l)).map(l=>l.slice(0,350)).join("\n").slice(0,9000));
+   throw Error("Existing select trigger marker not unique");
+  }
+  const head=s.lastIndexOf("for(",at);
+  const endHead=s.indexOf("{",head);
+  const header=s.slice(head,endHead+1);
+  if(head<0||endHead>at||!header.includes("querySelectorAll")||!header.includes("select")){
+   console.log("SDK_SELECT_CONTRACT",s.slice(Math.max(0,at-600),at+1000));
+   throw Error("Existing SDK select loop header drift");
+  }
+  const tail=/synchronize\(s,\s*t\);\s*\}\s*\}\s*const schedule\s*=/g;
+  tail.lastIndex=at;
+  const match=tail.exec(s);
+  if(!match){console.log("SDK_SELECT_TAIL",s.slice(at,at+4500));throw Error("Existing shared SDK select loop tail")}
+  const end=match.index;
+  const loopEnd=s.indexOf("}",end)+1;
+  const body=s.slice(endHead+1,end)+"synchronize(s,t);\n";
+  s=s.slice(0,endHead+1)+"\n   enhanceSelect(s);\n  }"+s.slice(loopEnd);
   const shared=`
  function enhanceSelect(s){__EXISTING_SELECT_BODY__}
  function sharedSelects(){
