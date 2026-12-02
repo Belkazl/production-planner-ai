@@ -27,21 +27,23 @@ function reference(p){
   const v=values(Object.fromEntries(keys.map((k,i)=>[k,record.metrics?.[aliases[i]]])));
   if(v)return v;
  }
- const current=[p.lastPlan,window.__ppOptimizerCommittedPlan].find(accepted);
+ const current=[p.lastPlan].find(accepted);
  return current?values(current):null;
 }
 const css=document.createElement("style");
 css.id="ppCandidateMetricsCss";
 css.textContent="#ppLivePreview{display:none!important}html.pp-current-candidate-metrics :is(#durDelta,#cyclesDelta,#waitDelta,#idleDelta){display:block!important}html.pp-current-candidate-metrics .pp-candidate-good{color:var(--color-text-success,#15803d)!important}html.pp-current-candidate-metrics .pp-candidate-bad{color:var(--color-text-danger,#b91c1c)!important}html.pp-current-candidate-metrics .pp-candidate-same{color:var(--color-text-secondary,#6b7280)!important}";
 (document.head||document.documentElement).appendChild(css);
-let active=false,projectScope=null,job=null,seq=0,base=null,last=null,updates=0;
+let active=false,projectScope=null,job=null,seq=0,base=null,last=null,updates=0,closedJob=null,epoch=0;
 function start(){
  const p=project();
  if(!p)return;
- active=true;projectScope=scope(p);job=null;seq=0;base=reference(p);last=null;updates=0;
+ if(job)closedJob=job;
+ epoch++;active=true;projectScope=scope(p);job=null;seq=0;base=reference(p);last=null;updates=0;
 }
 function clear(){
- active=false;projectScope=null;job=null;seq=0;base=null;last=null;
+ if(job)closedJob=job;
+ epoch++;active=false;projectScope=null;job=null;seq=0;base=null;last=null;
  document.documentElement.classList.remove("pp-current-candidate-metrics");
  for(const id of ids)document.getElementById(id)?.classList.remove("pp-candidate-good","pp-candidate-bad","pp-candidate-same");
 }
@@ -73,7 +75,7 @@ function display(m){
  return true;
 }
 function receive(msg){
- if(!msg||!/^[a-f0-9]{32}$/.test(String(msg.job_id||""))||
+ if(!msg||msg.job_id===closedJob||!/^[a-f0-9]{32}$/.test(String(msg.job_id||""))||
    !Number.isSafeInteger(msg.sequence)||msg.sequence<1)return false;
  const m=values(msg.metrics);if(!m)return false;
  const p=project();if(!p)return false;
@@ -92,14 +94,14 @@ window.addEventListener("pp:candidate-metrics",e=>receive(e.detail));
 // unavailable. Do not start another stream or a second polling loop.
 const previousFetch=window.fetch;
 window.fetch=async function ppCandidateMetricsStatus(input,init){
+ const requestScope=scope(project()),requestEpoch=epoch;
  const response=await previousFetch.apply(this,arguments);
  try{
   const url=new URL(typeof input==="string"?input:input?.url,location.href);
   if(url.origin===location.origin&&url.pathname==="/api/plan-progress"&&
      String(init?.method||input?.method||"GET").toUpperCase()==="GET"&&response.ok){
-   const current=scope(project());
    response.clone().json().then(data=>{
-    if(current!==scope(project()))return;
+    if(requestScope!==scope(project())||requestEpoch!==epoch)return;
     if(data?.running&&data.candidate_metrics)receive(data.candidate_metrics);
     else if(!data?.running&&["completed","cancelled","failed","timed_out","invalid","interrupted","stale"].includes(data?.phase))clear();
    }).catch(()=>{});
