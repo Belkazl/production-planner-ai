@@ -49,7 +49,7 @@ try{
 
  const verifyShell=async label=>{
   await page.waitForFunction(()=>document.querySelector(".top.pp-sdk-header .nav>[data-pp-sdk-current]")&&document.querySelector("#ppProtectedAccount.pp-sdk-header-account #ppProtectedLogout .pp-sdk-ButtonInner"),null,{timeout:12000});
-  await page.mouse.move(0,0);await page.waitForTimeout(200);assert.equal(await page.locator("#ppSidebarIconGapStyle").count(),1);
+  await page.mouse.move(0,0);await page.waitForTimeout(200);assert.equal(await page.locator("#ppSidebarIconGapStyle").count(),1);assert.equal(await page.locator("#ppSidebarActiveSolidStyle").count(),1);
   const d=JSON.parse(await page.evaluate(()=>{
    const style=e=>getComputedStyle(e),rect=e=>e.getBoundingClientRect(),visible=e=>rect(e).width>0&&rect(e).height>0;
    const pack=e=>({text:e.textContent.trim().slice(0,80),id:e.id,cls:String(e.className),bg:style(e).backgroundColor,color:style(e).color,border:style(e).borderTopColor,radius:style(e).borderRadius,font:style(e).fontFamily,size:style(e).fontSize,weight:style(e).fontWeight,h:rect(e).height,w:rect(e).width,x:rect(e).left,right:rect(e).right,scroll:e.scrollWidth,client:e.clientWidth});
@@ -62,7 +62,7 @@ try{
     if(label)labelRect=rect(label);
     else{const node=[...e.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(node){const range=document.createRange();range.selectNodeContents(node);labelRect=range.getBoundingClientRect()}}
     const ir=icon&&rect(icon),hr=holder&&rect(holder);
-    return {iconHeight:ir?.height,iconWidth:ir?.width,gap:labelRect&&hr?labelRect.top-hr.bottom:null,labelHeight:labelRect?.height,holderHeight:hr?.height,itemGap:style(e).gap,labelHtml:label?.outerHTML?.slice(0,250)};
+    return {iconColor:icon?style(icon).color:null,labelColor:label?style(label).color:style(e).color,labelAfterColor:label?.classList.contains("pp-i18n-route-label")?getComputedStyle(label,"::after").color:null,iconHeight:ir?.height,iconWidth:ir?.width,gap:labelRect&&hr?labelRect.top-hr.bottom:null,labelHeight:labelRect?.height,holderHeight:hr?.height,itemGap:style(e).gap,labelHtml:label?.outerHTML?.slice(0,250)};
    };
    return JSON.stringify({top:pack(top),side:pack(side),account:pack(account),language:pack(lang),logout:pack(logout),projectMode:document.body.classList.contains("projects-mode"),
    tabs:[...top.querySelectorAll(".nav>span")].filter(visible).map(e=>({...pack(e),active:e.hasAttribute("data-pp-sdk-current")})),
@@ -74,7 +74,7 @@ try{
   assert.equal(d.language.size,"14px");assert.equal(d.language.weight,"400");assert.ok(Math.abs(d.language.h-40)<1&&parseFloat(d.language.radius)>=20);
   assert.ok(Math.abs(d.logout.h-40)<1&&parseFloat(d.logout.radius)>=20);
   assert.equal(d.tabs.filter(t=>t.active).length,1);for(const t of d.tabs){assert.ok(Math.abs(t.h-40)<1&&parseFloat(t.radius)>=20&&t.size==="14px",JSON.stringify(t));assert.equal(t.bg,t.active?"rgb(237, 237, 237)":"rgba(0, 0, 0, 0)")}
-  if(!d.projectMode){assert.equal(d.items.length,expected.length);assert.equal(d.items.filter(i=>i.active).length,1);for(const i of d.items){assert.ok(i.h>=40&&i.h<=80&&parseFloat(i.radius)>=8&&i.icon&&i.size==="12px"&&i.scroll<=i.client+2&&i.gap!==null&&i.gap>=2&&i.gap<=6&&i.iconHeight>=16&&i.iconWidth>=16,JSON.stringify(i));assert.equal(i.bg,i.active?"rgb(237, 237, 237)":"rgba(0, 0, 0, 0)")}}
+  if(!d.projectMode){assert.equal(d.items.length,expected.length);assert.equal(d.items.filter(i=>i.active).length,1);for(const i of d.items){assert.ok(i.h>=40&&i.h<=80&&parseFloat(i.radius)>=8&&i.icon&&i.size==="12px"&&i.scroll<=i.client+2&&i.gap!==null&&i.gap>=2&&i.gap<=6&&i.iconHeight>=16&&i.iconWidth>=16,JSON.stringify(i));assert.equal(i.bg,i.active?"rgb(13, 13, 13)":"rgba(0, 0, 0, 0)");const fg=i.active?"rgb(255, 255, 255)":"rgb(13, 13, 13)";assert.equal(i.color,fg);assert.equal(i.iconColor,fg);if(i.active){assert.equal(i.labelColor,fg);if(i.labelAfterColor)assert.equal(i.labelAfterColor,fg)}}}
   assert.ok(d.account.right<=d.top.right+2,"Account controls remain inside viewport");
   for(const t of d.tabs)assert.ok(t.right<=d.account.x+2,"Navigation must not overlap account controls");
   return d;
@@ -127,5 +127,5 @@ try{
  const logout=page.locator("#ppProtectedLogout");
  const loggedOut=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/auth/logout"&&r.request().method()==="POST",{timeout:15000});
  await logout.click();assert.ok((await loggedOut).ok());await page.locator("#loginTab").waitFor({state:"visible",timeout:20000});
- console.log("SIDEBAR_ICON_GAP_BROWSER_"+(live?"LIVE":"CANDIDATE")+"_PASS");
+ console.log("SIDEBAR_ACTIVE_SOLID_BROWSER_"+(live?"LIVE":"CANDIDATE")+"_PASS");
 }finally{await browser.close()}

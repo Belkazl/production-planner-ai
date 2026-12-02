@@ -17,7 +17,7 @@ scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictH
 target="$DEPLOY_USER@$DEPLOY_HOST"
 root=/home/liftorbit-ci/liftorbit-migration
 app="$root/sources/ovh-app/current"
-stage="$root/sources/ovh-app/sidebar-icon-gap-$GITHUB_RUN_ID-$attempt"
+stage="$root/sources/ovh-app/sidebar-active-solid-$GITHUB_RUN_ID-$attempt"
 unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
 deployed=no
 accepted=no
@@ -25,25 +25,25 @@ cleanup(){
  rc=$?
  trap - EXIT
  if test "$deployed" = yes && test "$accepted" != yes;then
-   echo SIDEBAR_ICON_GAP_ACCEPTANCE_FAILED_ROLLBACK
+   echo SIDEBAR_ACTIVE_SOLID_ACCEPTANCE_FAILED_ROLLBACK
    if ! ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" "$old_sha" "$new_sha" <<'REMOTE'
 set -Eeuo pipefail
 [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
 root=/home/liftorbit-ci/liftorbit-migration
 app="$root/sources/ovh-app/current"
-backup="$root/patch-backups/sidebar-icon-gap/$1-$2"
+backup="$root/patch-backups/sidebar-active-solid/$1-$2"
 sha(){ sha256sum "$1" | cut -d' ' -f1; }
 test "$(sha "$backup/auth-runtime.js")" = "$3"
 test "$(sha "$app/auth-runtime.js")" = "$4"
 cp -p "$backup/auth-runtime.js" "$app/auth-runtime.js"
 sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
 for n in $(seq 1 36);do
- if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo SIDEBAR_ICON_GAP_ROLLBACK_HEALTH_PASS;exit 0;fi
+ if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo SIDEBAR_ACTIVE_SOLID_ROLLBACK_HEALTH_PASS;exit 0;fi
  sleep 5
 done
 exit 6
 REMOTE
-   then echo SIDEBAR_ICON_GAP_ROLLBACK_UNCONFIRMED;rc=6;fi
+   then echo SIDEBAR_ACTIVE_SOLID_ROLLBACK_UNCONFIRMED;rc=6;fi
  fi
  rm -rf -- "$d"
  exit "$rc"
@@ -58,7 +58,7 @@ ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" <<'REMOTE'
 set -euo pipefail
 umask 077
 [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ ]]
-stage="/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/sidebar-icon-gap-$1-$2"
+stage="/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/sidebar-active-solid-$1-$2"
 test ! -e "$stage" && test ! -L "$stage"
 mkdir -m 700 "$stage"
 REMOTE
@@ -69,8 +69,8 @@ umask 077
 [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
 root=/home/liftorbit-ci/liftorbit-migration
 app="$root/sources/ovh-app/current"
-stage="$root/sources/ovh-app/sidebar-icon-gap-$1-$2"
-backup="$root/patch-backups/sidebar-icon-gap/$1-$2"
+stage="$root/sources/ovh-app/sidebar-active-solid-$1-$2"
+backup="$root/patch-backups/sidebar-active-solid/$1-$2"
 sha(){ sha256sum "$1" | cut -d' ' -f1; }
 test -f "$app/auth-runtime.js" && test ! -L "$app/auth-runtime.js"
 test -f "$stage/auth-runtime.js" && test ! -L "$stage/auth-runtime.js"
@@ -95,11 +95,11 @@ rollback(){
  set +e
  cp -p "$backup/auth-runtime.js" "$app/auth-runtime.js"
  sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
- if test $? -eq 0 && wait_smoke;then echo SIDEBAR_ICON_GAP_ROLLBACK_HEALTH_PASS;else echo SIDEBAR_ICON_GAP_ROLLBACK_UNCONFIRMED;fi
+ if test $? -eq 0 && wait_smoke;then echo SIDEBAR_ACTIVE_SOLID_ROLLBACK_HEALTH_PASS;else echo SIDEBAR_ACTIVE_SOLID_ROLLBACK_UNCONFIRMED;fi
  exit "$rc"
 }
 trap rollback ERR
-echo SIDEBAR_ICON_GAP_INSTALLING
+echo SIDEBAR_ACTIVE_SOLID_INSTALLING
 cp "$stage/auth-runtime.js" "$app/auth-runtime.js"
 test "$(sha "$app/auth-runtime.js")" = "$4"
 sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1
@@ -108,7 +108,7 @@ test "$(sha "$app/auth-runtime.js")" = "$4"
 test "$(sha "$app/tenant-model-runtime.js")" = "$tenant"
 test "$(sha "$app/python-ga-upstream.mjs")" = "$native"
 trap - ERR
-echo SIDEBAR_ICON_GAP_SERVICE_HEALTH_PASS
+echo SIDEBAR_ACTIVE_SOLID_SERVICE_HEALTH_PASS
 REMOTE
 deployed=yes
 stable=0
@@ -123,4 +123,4 @@ done
 test "$stable" -ge 3
 PP_SIDEBAR_ICON_GAP_LIVE=1 node ops/ovh/sidebar-icon-gap/browser_accept.mjs
 accepted=yes
-echo SIDEBAR_ICON_GAP_DEPLOYED_AND_VERIFIED
+echo SIDEBAR_ACTIVE_SOLID_DEPLOYED_AND_VERIFIED
