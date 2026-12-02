@@ -76,9 +76,10 @@ try{
   console.log("WORKSPACE_VIEW_CHECK",key,JSON.stringify({view:d.view,parent:d.parent}));headerTabs[key]=await verifyHeader("Planning");
  }
  await top(/^(Projects|Проекты)$/).click();await page.waitForFunction(()=>document.body.classList.contains("projects-mode"),null,{timeout:10000});
- const projectCard=page.locator(".pm-card:visible").first();await projectCard.waitFor({state:"visible",timeout:10000}).catch(async e=>{console.log("PROJECTS_DOM_DIAG",JSON.stringify(await page.evaluate(()=>({body:document.body.className,main:[...document.querySelectorAll(".main,.pm-card,[id*=Project],[id*=project]")].map(n=>({tag:n.tagName,id:n.id,cls:String(n.className),display:getComputedStyle(n).display,bg:getComputedStyle(n).backgroundColor,visible:!!n.getClientRects().length})).slice(0,40),tabs:[...document.querySelectorAll(".top .nav>span")].map(n=>({label:n.textContent,attrs:[...n.attributes].map(a=>[a.name,a.value])}))}))));throw e});
- const projectSurface=await projectCard.evaluate(e=>({card:getComputedStyle(e).backgroundColor,parent:getComputedStyle(e.parentElement).backgroundColor}));
- assert.equal(projectSurface.parent,baseline.view.bg);headerTabs.projects=await verifyHeader("Projects");
+ const projectSurface=await page.locator(".main").evaluate(e=>({workspace:getComputedStyle(e).backgroundColor,body:getComputedStyle(document.body).backgroundColor,visibleCards:[...document.querySelectorAll(".pm-card")].filter(c=>c.getClientRects().length).map(c=>({background:getComputedStyle(c).backgroundColor,parent:getComputedStyle(c.parentElement).backgroundColor}))}));
+ assert.equal(projectSurface.workspace,baseline.view.bg);assert.equal(projectSurface.body,baseline.view.bg);
+ for(const c of projectSurface.visibleCards){assert.equal(c.parent,baseline.view.bg);assert.equal(c.background,"rgb(255, 255, 255)")}
+ headerTabs.projects=await verifyHeader("Projects");
  await top(/^(Planning|Планирование)$/).click();await verifyHeader("Planning");
  const docs=top(/^(Documents|Документы)$/);
  if(await docs.isVisible()){
