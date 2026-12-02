@@ -53,4 +53,16 @@ jobs:
                   exception=re.findall(r'\b(?:SyntaxError|IndentationError|NameError|TypeError|AttributeError|ImportError|ModuleNotFoundError|RuntimeError|ValueError|AssertionError|ReferenceError|ERR_MODULE_NOT_FOUND|ERR_REQUIRE_ESM)\b',line)
                   code=re.findall(r'(?:exit code|non-zero code|exited with code)[: ]+(\d+)',line,re.I)
                   print(json.dumps({'log':filename,'line':i+1,'category':found,'services':services[:5],'exception':exception[:3],'exit':code}))
+              if filename=='install-update.log':
+                  for i,line in enumerate(data):
+                      frame=re.search(r'File "([^"\r\n]+\.py)", line (\d+)(?:, in ([A-Za-z_][A-Za-z0-9_<>.]*))?',line)
+                      if frame:
+                          print(json.dumps({'frame':Path(frame[1]).name,'line':int(frame[2]),'function':frame[3]}))
+                      error=re.search(r'AssertionError:\s*([a-z][a-z0-9_]{2,100})\s*$',line)
+                      if error:print(json.dumps({'assertion_code':error[1]}))
+                      command=re.search(r'python(?:3)?\s+-m\s+([a-zA-Z0-9_.]+)',line)
+                      if command:print(json.dumps({'python_module':command[1]}))
+                      test=re.search(r'\b(test_[a-zA-Z0-9_]+)\s+\(([a-zA-Z0-9_.]+)\)',line)
+                      if test:print(json.dumps({'test':test[1],'class':test[2]}))
+
           PY
