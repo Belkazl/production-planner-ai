@@ -26,12 +26,12 @@ node ops/ovh/fresh-kpi-reset-20261202/test.cjs "$tmp/new.js"
 node ops/ovh/fresh-kpi-live-20261202/test.cjs "$tmp/new.js"
 old_sha=$(sha "$tmp/old.js")
 new_sha=$(sha "$tmp/new.js")
-echo FRESH_KPI_LIVE_CODE_AND_BROWSER_PREFLIGHT_PASS
+echo FRESH_KPI_VALUES_CODE_AND_BROWSER_PREFLIGHT_PASS
 if [ "${FRESH_BASELINE_PREFLIGHT_ONLY:-no}" = yes ];then
- echo FRESH_KPI_LIVE_READONLY_PREFLIGHT_PASS
+ echo FRESH_KPI_VALUES_READONLY_PREFLIGHT_PASS
  exit 0
 fi
-scp_call "$tmp/new.js" "$USER@$HOST:$base/fresh-kpi-live-20261202.next"
+scp_call "$tmp/new.js" "$USER@$HOST:$base/fresh-kpi-values-20261202.next"
 deployed=0
 rollback_if_needed(){
  if [ "$deployed" = 1 ];then
@@ -39,18 +39,18 @@ rollback_if_needed(){
   set -euo pipefail
   root="$HOME/liftorbit-migration"
   base="$root/sources/ovh-app"
-  backup="$root/patch-backups/fresh-kpi-live-20261202/restart-optimizer-ui.js"
+  backup="$root/patch-backups/fresh-kpi-values-20261202/restart-optimizer-ui.js"
   target="$base/current/restart-optimizer-ui.js"
   test -r "$backup"
   cp -p "$backup" "$target"
-  sudo -n /usr/local/sbin/liftorbit-ops update > "$root/patch-backups/fresh-kpi-live-20261202/qa-rollback-private.log" 2>&1 || true
+  sudo -n /usr/local/sbin/liftorbit-ops update > "$root/patch-backups/fresh-kpi-values-20261202/qa-rollback-private.log" 2>&1 || true
   healthy=no
   for attempt in $(seq 1 30);do
    if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then healthy=yes;break;fi
    sleep 5
   done
   test "$healthy" = yes
-  echo FRESH_KPI_LIVE_ROLLBACK_HEALTHY
+  echo FRESH_KPI_VALUES_ROLLBACK_HEALTHY
 REMOTE
  fi
 }
@@ -61,8 +61,8 @@ set -euo pipefail
 root="$HOME/liftorbit-migration"
 base="$root/sources/ovh-app"
 target="$base/current/restart-optimizer-ui.js"
-staged="$base/fresh-kpi-live-20261202.next"
-backup="$root/patch-backups/fresh-kpi-live-20261202"
+staged="$base/fresh-kpi-values-20261202.next"
+backup="$root/patch-backups/fresh-kpi-values-20261202"
 sha(){ sha256sum "$1" | cut -d' ' -f1; }
 test "$#" -eq 2
 test "$(sha "$target")" = "$1"
@@ -75,7 +75,7 @@ restore(){
  trap - ERR
  cp -p "$backup/restart-optimizer-ui.js" "$target" || true
  sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1 || true
- echo FRESH_KPI_LIVE_INTERNAL_ROLLBACK_ATTEMPTED
+ echo FRESH_KPI_VALUES_INTERNAL_ROLLBACK_ATTEMPTED
 }
 trap restore ERR
 mv "$staged" "$target"
@@ -88,7 +88,7 @@ done
 test "$healthy" = yes
 test "$(sha "$target")" = "$2"
 trap - ERR
-echo FRESH_KPI_LIVE_UI_ONLY_DEPLOYED
+echo FRESH_KPI_VALUES_UI_ONLY_DEPLOYED
 REMOTE
 deployed=1
 
@@ -101,12 +101,12 @@ for attempt in $(seq 1 22);do
  sleep 5
 done
 test "$healthy" = yes
-echo FRESH_KPI_LIVE_HTTPS_AUTH_PASS
+echo FRESH_KPI_VALUES_HTTPS_AUTH_PASS
 # Recheck exact deployed byte source after building.
 scp_call "$USER@$HOST:$base/current/restart-optimizer-ui.js" "$tmp/current.js"
 test "$(sha "$tmp/current.js")" = "$new_sha"
 node ops/ovh/fresh-kpi-reset-20261202/test.cjs "$tmp/current.js"
 node ops/ovh/fresh-kpi-live-20261202/test.cjs "$tmp/current.js"
-echo FRESH_KPI_LIVE_DEPLOYED_BROWSER_REGRESSION_PASS
+echo FRESH_KPI_VALUES_DEPLOYED_BROWSER_REGRESSION_PASS
 trap - ERR
-echo FRESH_KPI_LIVE_OVH_COMPLETE
+echo FRESH_KPI_VALUES_OVH_COMPLETE

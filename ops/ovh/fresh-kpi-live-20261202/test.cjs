@@ -1,42 +1,85 @@
 const assert=require("node:assert/strict"),fs=require("node:fs");
 const {chromium}=require("playwright-core");
 const s=fs.readFileSync(process.argv[2],"utf8");
-const i=s.lastIndexOf(";(function ppFreshKpiDisplayGuard()");
-assert(i>0);assert(s.includes("FRESH_KPI_LIVE_GUARD_V2"));
-for(const x of ["__PP_FRESH_KPI_DISPLAY_GUARD__?.preview(metrics)","__PP_FRESH_KPI_DISPLAY_GUARD__?.capture()","__PP_FRESH_KPI_DISPLAY_GUARD__?.complete()","__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"])assert(s.includes(x),x);
+function moduleSource(marker){
+ const i=s.indexOf(marker),end=s.indexOf("\n})();",i);
+ assert(i>=0&&end>i,"Missing module "+marker);
+ return s.slice(i,end+"\n})();".length);
+}
+const guard=moduleSource(";(function ppFreshKpiDisplayGuard(){");
+const stream=moduleSource(";(function ppOneSseProgressAndGantt(){");
+assert(guard.includes("FRESH_KPI_LIVE_GUARD_V3"));
+assert(!/waitKpi|idleKpi|renderKpisWithDelta|state\.values|state\.waiting/.test(guard),"Guard must never own primary KPI rendering");
+assert(s.includes("__PP_FRESH_KPI_DISPLAY_GUARD__?.continueRun()"));
 (async()=>{
  const b=await chromium.launch({channel:"chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
  try{
   const p=await b.newPage();
   const ids=["dur","cycles","waitKpi","idleKpi"],deltas=["durDelta","cyclesDelta","waitDelta","idleDelta"];
-  await p.route("https://unit.liftorbit.test/**",r=>r.fulfill({contentType:"text/html",body:'<button id="ppOptimizerStartOver">Start</button>'+[...ids,...deltas].map(x=>'<div id="'+x+'">OLD</div>').join("")}));
+  await p.route("https://unit.liftorbit.test/**",r=>r.fulfill({contentType:"text/html",body:'<!doctype html><button id="opt">Optimize</button><button id="ppOptimizerStartOver">Start</button><div id="ppGanttToolV2"></div>'+[...ids,...deltas].map(x=>'<div id="'+x+'">OLD</div>').join("")}));
   await p.goto("https://unit.liftorbit.test");
-  await p.evaluate(()=>localStorage.setItem("prodplan.project.active.v2","P"));
-  await p.addScriptTag({content:s.slice(i)});
+  await p.evaluate(()=>{
+   localStorage.setItem("prodplan.project.active.v2","P");
+   window.__qa={updates:0,gantt:0,throwGantt:false};
+   window.__PP_UNIFIED_GANTT_V2__={activeMode:0};
+   window.renderPlan=plan=>{
+    window.__qa.gantt++;
+    if(window.__qa.throwGantt)throw Error("Simulated Gantt repaint failure");
+    const bar=document.createElement("div");bar.className="pg2-bar";bar.textContent=String(plan.operations[0].end_min);
+    document.getElementById("ppGanttToolV2").replaceChildren(bar);
+   };
+   window.renderKpisWithDelta=m=>{
+    window.__qa.updates++;
+    ["duration_minutes","batch_count","operator_wait_minutes","machine_idle_minutes"].forEach((key,i)=>document.getElementById(["dur","cycles","waitKpi","idleKpi"][i]).textContent=String(m[key]));
+    for(const id of ["durDelta","cyclesDelta","waitDelta","idleDelta"])document.getElementById(id).textContent="+20%";
+   };
+   window.EventSource=class{
+    constructor(){this.readyState=1;this.listeners=new Map();window.__qa.sse=this;setTimeout(()=>this.send("open",{}),0)}
+    addEventListener(n,f){const a=this.listeners.get(n)||[];a.push(f);this.listeners.set(n,a)}
+    close(){this.readyState=2}
+    send(n,data){for(const f of this.listeners.get(n)||[])f({type:n,data:JSON.stringify(data)})}
+   };
+  });
+  await p.addScriptTag({content:stream});
+  await p.addScriptTag({content:guard});
   await p.click("#ppOptimizerStartOver");
   assert.equal(await p.locator("#dur").textContent(),"OLD","Cancelled reset must preserve current KPI");
-  await p.evaluate(()=>window.dispatchEvent(new CustomEvent("pp:fresh-gantt-cleared")));
-  const stale=()=>p.evaluate(()=>{for(const id of ["dur","cycles","waitKpi","idleKpi","durDelta","cyclesDelta","waitDelta","idleDelta"])document.getElementById(id).textContent="STALE";});
-  await stale();
-  await p.waitForFunction(()=>["dur","cycles","waitKpi","idleKpi"].every(id=>document.getElementById(id).textContent==="—")&&["durDelta","cyclesDelta","waitDelta","idleDelta"].every(id=>document.getElementById(id).textContent===""));
   await p.evaluate(()=>{
-   const guard=window.__PP_FRESH_KPI_DISPLAY_GUARD__;
-   guard.preview({duration_minutes:100,batch_count:2,operator_wait_minutes:3,machine_idle_minutes:4});
-   ["dur","cycles","waitKpi","idleKpi"].forEach((id,i)=>document.getElementById(id).textContent=String([100,2,3,4][i]));
-   document.getElementById("durDelta").textContent="+20%";
-   guard.capture();
+   for(const id of ["dur","cycles","waitKpi","idleKpi"])document.getElementById(id).textContent="—";
+   window.dispatchEvent(new CustomEvent("pp:fresh-gantt-cleared"));
+   window.dispatchEvent(new Event("pp:optimizer-started"));
   });
-  await stale();
-  await p.waitForFunction(()=>document.getElementById("dur").textContent==="100"&&document.getElementById("durDelta").textContent==="");
-  for(const id of deltas)assert.equal(await p.locator("#"+id).isVisible(),false,"No comparison throughout first run");
-  await p.evaluate(()=>{
-   window.__ppFreshRestartPending=false;
-   window.renderKpisWithDelta=()=>{document.getElementById("dur").textContent="90";document.getElementById("durDelta").textContent="+9%"};
-   window.__ppFreshReferencePlan={duration_minutes:90,batch_count:2,operator_wait_minutes:3,machine_idle_minutes:4};
-   document.getElementById("dur").textContent="STALE";
-  });
-  await p.waitForFunction(()=>document.getElementById("dur").textContent==="90"&&document.getElementById("durDelta").textContent==="");
-  assert.equal(await p.locator("#durDelta").isVisible(),false,"First accepted result has no comparison");
+  await p.waitForFunction(()=>window.__PP_SSE_PROGRESS_V1__?.state?.connected===true);
+  await p.evaluate(()=>window.__qa.sse.send("progress",{job_id:"fresh-job",percent:28,phase:"running"}));
+  async function preview(values,end){
+   await p.evaluate(({values,end})=>{
+    const [duration_minutes,batch_count,operator_wait_minutes,machine_idle_minutes]=values;
+    window.__qa.sse.send("preview",{job_id:"fresh-job",plan:{
+     partial:true,_pp_preview_limited:true,
+     _pp_preview_kpis:{duration_minutes,batch_count,operator_wait_minutes,machine_idle_minutes},
+     operations:[{order:"A",start_min:0,end_min:end,equipment_ids:["E"]}]
+    }});
+   },{values,end});
+   await p.waitForFunction(({values})=>["dur","cycles","waitKpi","idleKpi"].every((id,i)=>document.getElementById(id).textContent===String(values[i])),{values});
+   for(const id of deltas){
+    assert.equal(await p.locator("#"+id).isVisible(),false,"No comparison during a fresh calculation");
+    assert.equal(await p.locator("#"+id).textContent(),"");
+   }
+  }
+  await preview([1200,12,30,40],10);
+  assert.equal(await p.locator("#ppGanttToolV2 .pg2-bar").textContent(),"10");
+  await preview([1100,11,25,35],15);
+  assert.equal(await p.locator("#ppGanttToolV2 .pg2-bar").textContent(),"15");
+  // Numeric rendering must remain live even when the Gantt throws.
+  await p.evaluate(()=>window.__qa.throwGantt=true);
+  await preview([1000,10,20,30],20);
+  assert.equal(await p.evaluate(()=>window.__PP_SSE_PROGRESS_V1__.state.kpiUpdates),3);
+  assert.equal(await p.evaluate(()=>window.__qa.updates),3);
+  // A normal native result render must not be overwritten with a dash or
+  // with an earlier preview value by the delta guard.
+  await p.evaluate(()=>window.renderKpisWithDelta({duration_minutes:900,batch_count:9,operator_wait_minutes:15,machine_idle_minutes:25}));
+  await p.waitForFunction(()=>document.getElementById("dur").textContent==="900"&&document.getElementById("durDelta").textContent==="");
+  assert.equal(await p.locator("#durDelta").isVisible(),false);
   await p.evaluate(()=>{
    window.__PP_FRESH_KPI_DISPLAY_GUARD__.continueRun();
    document.getElementById("durDelta").textContent="+5%";
@@ -44,13 +87,12 @@ for(const x of ["__PP_FRESH_KPI_DISPLAY_GUARD__?.preview(metrics)","__PP_FRESH_K
   assert.equal(await p.locator("#durDelta").isVisible(),true,"Explicit Continue restores comparison");
   assert.equal(await p.locator("#durDelta").textContent(),"+5%");
   await p.evaluate(()=>{
-   window.__ppFreshReferencePlan=null;
    window.dispatchEvent(new CustomEvent("pp:fresh-gantt-cleared"));
    localStorage.setItem("prodplan.project.active.v2","Q");
    document.getElementById("durDelta").textContent="+7%";
   });
   await p.waitForFunction(()=>!document.documentElement.classList.contains("pp-fresh-kpi-guard"));
-  assert.equal(await p.locator("#durDelta").textContent(),"+7%","Different project untouched");
-  console.log("FRESH_KPI_LIVE_STALE_REPAINT_REGRESSION_PASS");
+  assert.equal(await p.locator("#durDelta").textContent(),"+7%");
+  console.log("FRESH_KPI_VALUES_SSE_THREE_PREVIEWS_AND_GANTT_INDEPENDENCE_PASS");
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
