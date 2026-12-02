@@ -1,0 +1,82 @@
+name: LiftOrbit verify and release plan Excel export
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ops/ovh/plan-excel-export-20261202/**
+      - .github/workflows/release-plan-excel-export-20261202.yml
+  push:
+    branches: [main]
+    paths:
+      - ops/ovh/plan-excel-export-20261202/**
+      - .github/workflows/release-plan-excel-export-20261202.yml
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('liftorbit-plan-excel-pr-{0}', github.ref) || 'liftorbit-production-etalon-repair' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python3 -m pip install --quiet openpyxl==3.1.5
+      - run: |
+          bash -n ops/ovh/plan-excel-export-20261202/release.sh
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+          node ops/ovh/plan-excel-export-20261202/browser_accept.mjs
+  release:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python3 -m pip install --quiet openpyxl==3.1.5
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Install and verify real Excel downloads on OVH
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/plan-excel-export-20261202/release.sh
+  report:
+    needs: [verify, release]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main}
+      - name: Record actual release outcome
+        env:
+          VERIFY: ${{ needs.verify.result }}
+          RELEASE: ${{ needs.release.result }}
+          RUN: ${{ github.run_id }}
+          SOURCE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p ops/ovh/test-results
+          printf 'workflow_run=%s\nsource=%s\nbrowser_acceptance=%s\nproduction_release=%s\n' "$RUN" "$SOURCE" "$VERIFY" "$RELEASE" > ops/ovh/test-results/plan-excel-export-latest.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add ops/ovh/test-results/plan-excel-export-latest.txt
+          git diff --cached --quiet && exit 0
+          git commit -m 'ci: record Excel export production verification'
+          git pull --rebase origin main
+          git push origin HEAD:main
