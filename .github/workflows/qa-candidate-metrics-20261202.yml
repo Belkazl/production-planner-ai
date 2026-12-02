@@ -23,6 +23,22 @@ jobs:
           node test_ui.mjs
           node --check stage_transport.mjs
           node --check metrics_ui.js
+      - name: Obtain a real verified schedule on an isolated synthetic account
+        run: |
+          npm install --prefix /tmp/liftorbit-operation-split-qa --no-save --ignore-scripts playwright-core@1.58.2
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('ops/ovh/calendar-origin-20261201/live.mjs')
+          s=p.read_text()
+          a=' assert.ok(final,"valid native optimization completed");'
+          assert s.count(a)==1
+          s=s.replace(a,a+'\n await import("node:fs/promises").then(fs=>fs.writeFile(process.env.RUNNER_TEMP+"/candidate-metrics-fixture.json",JSON.stringify({model:persisted,plan:final}),{mode:0o600}));')
+          a=s.index(' for(const scenario of [')
+          b=s.index(' ]){',a)
+          s=s[:a]+' for(const scenario of [\n  {name:"daily-20-batches",explicit:true}\n'+s[b:]
+          p.write_text(s)
+          PY
+          node ops/ovh/calendar-origin-20261201/live.mjs
       - name: Stage and test the actual bridge and client without deploying
         shell: bash
         env:
