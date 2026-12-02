@@ -19,15 +19,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          r=$(gh api repos/Belkazl/production-planner-ai/actions/runs/46835478972)
-          test "$(jq -r .head_sha <<< "$r")" = 050ddc281be15b19f6b7a99a6f99f183882a58f3
+          r=$(gh api repos/Belkazl/production-planner-ai/actions/runs/46843133262)
+          test "$(jq -r .head_sha <<< "$r")" = 6eedc3654c2bc526fc30b8aa54e35731d882a669
           test "$(jq -r .path <<< "$r")" = .github/workflows/qa-candidate-metrics-20261202.yml
           test "$(jq -r .status <<< "$r")" = completed
           test "$(jq -r .conclusion <<< "$r")" = success
+          m=$(gh api repos/Belkazl/production-planner-ai/actions/runs/46841761092)
+          test "$(jq -r .head_sha <<< "$m")" = 38027ed155867150ab21a48a0a880c66a1f6fe79
+          test "$(jq -r .status <<< "$m")" = completed
+          test "$(jq -r .conclusion <<< "$m")" = success
           echo CANDIDATE_METRICS_REGRESSION_ACCEPTED
       - uses: actions/checkout@v4
         with:
-          ref: 050ddc281be15b19f6b7a99a6f99f183882a58f3
+          ref: 6eedc3654c2bc526fc30b8aa54e35731d882a669
           persist-credentials: false
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
@@ -40,7 +44,39 @@ jobs:
           s=p.read_text()
           a=s.index(' const started=await request("/api/plan"')
           b=s.index(' let final;',a)
-          s=s[:a]+''' const preflight=process.env.PP_CANDIDATE_BROWSER_PREFLIGHT;
+          s=s[:a]+''' const apiOnly=process.env.PP_CANDIDATE_API_ONLY==="1";
+           if(apiOnly){
+            const launched=await request("/api/plan","POST",{generations:10,population:6,seed:1729,objective:"duration",__pp_async_start:true});
+            assert.equal(launched.status,202,"actual API creates isolated native job");
+            assert.equal(launched.data?.started,true);
+            console.log("QA_DIRECT_API_LAUNCH_PASS");
+            try{
+             let gotMetric=false;
+             for(let n=0;n<160;n++){
+              const res=await page.request.get(base+"/api/plan-progress",{timeout:10000});
+              assert.ok(res.ok(),"real running status available");
+              const p=await res.json();
+              if(p.candidate_metrics){
+               assert.equal(p.candidate_preview,null);
+               assert.equal(p.best_preview,null);
+               assert.equal(p.running,true);
+               assert.equal(p.candidate_metrics.job_id,launched.data.job_id);
+               assert.equal(Object.keys(p.candidate_metrics.metrics).length,4);
+               gotMetric=true;break;
+              }
+              if(p.running===false&&p.phase!=="idle")throw Error("API_JOB_TERMINATED_BEFORE_METRICS_"+p.phase);
+              await page.waitForTimeout(1000);
+             }
+             assert.ok(gotMetric,"actual worker-to-app telemetry received");
+             console.log("QA_DIRECT_API_METRICS_PASS");
+            }finally{
+             const stopped=await request("/api/optimizer-stop","POST",{});
+             assert.ok(stopped.status<400,"isolated API probe stopped");
+            }
+            await page.close();
+            return;
+           }
+           const preflight=process.env.PP_CANDIDATE_BROWSER_PREFLIGHT;
            if(preflight){
             const fs=await import("node:fs/promises");
             const candidate=await fs.readFile(preflight,"utf8");
@@ -108,17 +144,32 @@ jobs:
             const options=route.request().postDataJSON();
             return route.continue({postData:JSON.stringify({...options,generations:3,population:6,seed:1729})});
            });
+           await page.waitForFunction(()=>typeof window.__PP_STOP_DEBUG__!=="function"||window.__PP_STOP_DEBUG__()?.reconnecting===false,null,{timeout:35000});
+           const before=await page.request.get(base+"/api/plan-progress?ppForce=1");
+           assert.ok(before.ok(),"real initial status");
+           const initial=await before.json();
+           assert.equal(initial.running,false,"a new isolated model must not be joined to a phantom running job");
+           console.log("QA_OPTIMIZE_START_BASELINE",JSON.stringify({phase:initial.phase,running:initial.running}));
+           const traffic=[];
+           const relevant=r=>["/api/plan","/api/plan-progress","/api/plan-events","/api/optimizer-stop"].includes(new URL(r.url()).pathname);
+           page.on("request",r=>{if(relevant(r)&&traffic.length<80)traffic.push({event:"request",path:new URL(r.url()).pathname,method:r.method()})});
+           page.on("response",r=>{if(relevant(r)&&traffic.length<80)traffic.push({event:"response",path:new URL(r.url()).pathname,status:r.status()})});
+           page.on("requestfailed",r=>{if(relevant(r)&&traffic.length<80)traffic.push({event:"failed",path:new URL(r.url()).pathname})});
+           page.on("pageerror",e=>{if(traffic.length<80)traffic.push({event:"pageerror",type:e.name})});
            const posted=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:45000});
            const opt=page.locator("#opt");
            await opt.waitFor({state:"visible"});
            await opt.click();
            let started;
            try{started=await posted;}catch(error){
+             console.log("QA_OPTIMIZE_START_TRAFFIC",JSON.stringify(traffic));
              console.log("QA_OPTIMIZE_START_DIAGNOSTIC",JSON.stringify(await page.evaluate(()=>{
               const b=document.getElementById("opt");
               return {disabled:b?.disabled,buttonText:b?.textContent?.trim().slice(0,100),planningStatus:document.querySelector(".pp-planning-start-status")?.textContent?.trim().slice(0,100),saving:!!window.__ppPlanningStartSaving,
                visibleDialogs:[...document.querySelectorAll('dialog,[role="dialog"]')].filter(e=>e.getClientRects().length).map(e=>({id:e.id,title:e.querySelector("h1,h2,h3")?.textContent?.trim().slice(0,100)})),
-               modelOrders:typeof model==="object"?model?.orders?.length:null};
+               modelOrders:typeof model==="object"?model?.orders?.length:null,
+               nativeTransport:window.__PP_ASYNC_PLAN_TRANSPORT_STATUS__?.state||null,
+               sse:window.__PP_SSE_PROGRESS_V1__?.state?{active:window.__PP_SSE_PROGRESS_V1__.state.active,connected:window.__PP_SSE_PROGRESS_V1__.state.connected,events:window.__PP_SSE_PROGRESS_V1__.state.events,phase:window.__PP_SSE_PROGRESS_V1__.state.phase,errors:window.__PP_SSE_PROGRESS_V1__.state.errors}:null};
              })));
              throw error;
            }
@@ -325,6 +376,7 @@ jobs:
           APPLY
           REMOTE
           if remote "cd '$stage' && bash apply-files.sh install" &&
+             PP_CANDIDATE_API_ONLY=1 node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs &&
              node ops/ovh/operation-split-20261129/live_ceramic_setup_gap.mjs &&
              PYTHONPATH=ops/ovh/native-setup-calendar-20261201 python3 -c 'import json,os; from audit_ceramic import audit; d=json.load(open(os.environ["RUNNER_TEMP"]+"/candidate-metrics-final.json")); r=audit(d["model"],d["plan"]); print("LIVE_CANDIDATE_METRICS_SCHEDULE_AUDIT",json.dumps(r)); assert r["ok"]'; then
             echo CANDIDATE_METRICS_RELEASE_ACCEPTED
