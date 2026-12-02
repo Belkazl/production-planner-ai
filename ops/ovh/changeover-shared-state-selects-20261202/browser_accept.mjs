@@ -98,6 +98,19 @@ try{
  const customValue=async(i,key)=>field(i,key).evaluate(s=>[...s.options].at(-1).value);
  const geom=await panel.evaluate(e=>{const r=e.getBoundingClientRect();return {width:r.width,top:r.top,viewport:innerHeight}});
  assert.ok(geom.width>0&&geom.top<geom.viewport,"Equipment rules must be immediately discoverable");
+ const verifySingleEditor=async()=>{
+  const forms=await page.evaluate(()=>{
+   const root=document.getElementById("sectionView"),legacy=root.querySelectorAll(".pp-setup-box:has(#ppSetupBody)"),current=root.querySelectorAll("#ppEquipmentSetupEditor");
+   const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=="hidden";
+   return {legacy:legacy.length,legacyVisible:[...legacy].filter(visible).length,current:current.length,currentVisible:[...current].filter(visible).length};
+  });
+  assert.equal(forms.legacy,1,"Regression fixture must contain the old native form");
+  assert.equal(forms.legacyVisible,0,"Legacy duplicate must be hidden");
+  assert.equal(forms.current,1);assert.equal(forms.currentVisible,1);
+  return forms;
+ };
+ const forms=await verifySingleEditor();
+
  await field(0,"duration_min").fill("-1");
  await panel.locator("[data-pp-save-setup]").click();
  await page.waitForFunction(()=>document.querySelector("#ppEquipmentSetupEditor .pp-setup-status")?.textContent.length>0);
@@ -131,11 +144,11 @@ try{
  await row(1).locator("[data-pp-remove-setup]").click();
  await save();
  await persisted(m=>m.setup_rules?.length===1&&m.setup_rules[0].id==="QA_SETUP"&&m.setup_rules[0].duration_min===25,"Delete");
- await ready();assert.equal(await panel.locator("tr[data-pp-rule-index]").count(),1);
+ await ready();assert.equal(await panel.locator("tr[data-pp-rule-index]").count(),1);await verifySingleEditor();
  await nav("production").click();
  await page.waitForFunction(()=>/^(Production|Производство)$/i.test(document.querySelector("#sectionView .titlebar h1")?.textContent.trim()||""),null,{timeout:15000});
  const operation=await page.evaluate(()=>({field:!!document.querySelector('#sectionView [data-of="setup_parameter"]'),value:model.technical_processes[0].operations[0].setup_parameter}));
  assert.equal(operation.value,"color");
- console.log("SETUP_STATE_SELECTS_VERIFIED",JSON.stringify({added:true,edited:true,deleted:true,reloaded:true,identicalSDKSelects:true,customValueSaved:true,parameterValuesRefreshed:true,operationParameterPreserved:true,nativeOperationControl:operation.field,visible:geom,errors}));
+ console.log("SETUP_STATE_SELECTS_VERIFIED",JSON.stringify({added:true,edited:true,deleted:true,reloaded:true,identicalSDKSelects:true,customValueSaved:true,parameterValuesRefreshed:true,operationParameterPreserved:true,nativeOperationControl:operation.field,visible:geom,forms,errors}));
  assert.equal(errors.filter(e=>/ppEquipmentSetup|setup editor/i.test(e)).length,0);
 }finally{await browser.close()}
