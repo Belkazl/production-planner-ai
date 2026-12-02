@@ -6,9 +6,11 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import urllib.request
+from urllib.parse import urlsplit, unquote
 from zoneinfo import ZoneInfo
 
 STATE = pathlib.Path("/var/lib/liftorbit-registration-stats")
@@ -53,19 +55,68 @@ SELECT json_build_object('periods',json_object_agg(label,json_build_object('tota
 COMMIT;
 """
 
-def collect():
-    ps = subprocess.run(
-        ["docker","compose","-f",COMPOSE,"exec","-T","-u","postgres","postgres-auth",
-         "psql","-X","-qAt","-v","ON_ERROR_STOP=1","-U","postgres","-d","postgres"],
-        input=SQL, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30
-    )
+def auth_database():
+    # Resolve the current OVH database name without exposing the connection URI.
+    try:
+        cfg = json.loads(pathlib.Path("/opt/liftorbit/secrets/auth.json").read_text())
+        uri = urlsplit(cfg["DATABASE_URL"])
+        env = dict(line.split("=", 1) for line in pathlib.Path("/opt/liftorbit/secrets/postgres-auth.env").read_text().splitlines() if "=" in line)
+        db = unquote(uri.path.lstrip("/"))
+        if uri.scheme not in ("postgres", "postgresql") or uri.hostname != "postgres-auth":
+            raise ValueError("unexpected auth database host")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,62}",db) or env.get("POSTGRES_DB") != db or env.get("POSTGRES_USER") != "postgres":
+            raise ValueError("auth database configuration mismatch")
+        return db
+    except Exception:
+        raise RuntimeError("AUTH_DATABASE_CONFIG_UNVERIFIED: check the private OVH configuration.") from None
+
+def query(db, sql, phase):
+    try:
+        ps = subprocess.run(
+            ["docker","compose","-f",COMPOSE,"exec","-T","-u","postgres","postgres-auth",
+             "psql","-X","-qAt","-v","ON_ERROR_STOP=1","-v","VERBOSITY=verbose","-U","postgres","-d",db],
+            input=sql, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("REGISTRATION_QUERY_TIMEOUT: "+phase) from None
     if ps.returncode:
-        # Never publish database errors or account data.
-        raise RuntimeError("Read-only registration query failed; check the auth schema locally.")
-    rows = [s for s in ps.stdout.splitlines() if s.strip().startswith("{")]
+        # Only a SQLSTATE or a fixed diagnostic category can leave this process.
+        state = re.search(r"\b(?:ERROR|FATAL):\s+([0-9A-Z]{5}):",ps.stderr)
+        code = state.group(1) if state else "CONNECTION_OR_COMPOSE_ERROR"
+        raise RuntimeError("REGISTRATION_QUERY_FAILED: "+phase+" "+code)
+    rows = [line for line in ps.stdout.splitlines() if line.strip().startswith(("{","["))]
     if len(rows) != 1:
-        raise RuntimeError("Unexpected aggregate output.")
-    data = json.loads(rows[0])
+        raise RuntimeError("REGISTRATION_QUERY_UNEXPECTED_OUTPUT: "+phase)
+    return json.loads(rows[0])
+
+SCHEMA_SQL = """
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '15s';
+SELECT coalesce(json_agg(table_schema ORDER BY table_schema),'[]'::json)
+FROM (
+  SELECT c.table_schema
+  FROM information_schema.columns c
+  JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name
+  WHERE c.table_name='qa_accounts' AND t.table_type='BASE TABLE'
+  AND c.table_schema NOT IN ('pg_catalog','information_schema')
+  GROUP BY c.table_schema
+  HAVING bool_or(c.column_name='email' AND c.data_type IN ('text','character varying','character'))
+     AND bool_or(c.column_name='created_at' AND c.data_type='timestamp with time zone')
+) s;
+COMMIT;
+"""
+
+def sql_for(schema):
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}",schema):
+        raise RuntimeError("REGISTRATION_SCHEMA_UNSUPPORTED")
+    return SQL.replace("FROM public.qa_accounts", 'FROM "'+schema+'"."qa_accounts"', 1)
+
+def collect():
+    db = auth_database()
+    schemas = query(db, SCHEMA_SQL, "schema")
+    if len(schemas) != 1:
+        raise RuntimeError("REGISTRATION_TABLE_NOT_UNIQUE_OR_MISSING: qa_accounts with email and created_at")
+    data = query(db,sql_for(schemas[0]),"aggregate")
     expected = {"all_time","since_open","today","yesterday","last_7_days","last_30_days"}
     assert set(data["periods"]) == expected
     for p in data["periods"].values():
