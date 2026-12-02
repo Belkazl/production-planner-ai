@@ -1,0 +1,69 @@
+name: LiftOrbit landing geo-index production release
+on:
+  push:
+    branches: [audit/landing-geo-index-20261202]
+    paths:
+      - .github/workflows/liftorbit-landing-geo-index-release-20261202.yml
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-landing-geo-index-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: production
+    steps:
+      - name: Apply exact one-time administrator-authorized landing update
+        env:
+          OVH_HOST: ${{ vars.OVH_HOST }}
+          OVH_USER: ${{ vars.OVH_USER }}
+          OVH_SSH_PRIVATE_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          OVH_SSH_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$OVH_HOST" = 51.255.163.121
+          test "$OVH_USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$OVH_SSH_PRIVATE_KEY" > "$d/key"
+          printf '%s\n' "$OVH_SSH_KNOWN_HOSTS" > "$d/known"
+          unset OVH_SSH_PRIVATE_KEY OVH_SSH_KNOWN_HOSTS
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$OVH_USER@$OVH_HOST" 'sudo -n /usr/local/sbin/liftorbit-landing-geo-index'
+      - name: Verify the public Cloudflare landing and planner authentication
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import urllib.request, urllib.error, time, re
+          def fetch(path,host="liftorbit.app"):
+              req=urllib.request.Request("https://"+host+path,headers={"Cache-Control":"no-cache","User-Agent":"LiftOrbit release acceptance"})
+              with urllib.request.urlopen(req,timeout=20) as r:
+                  return r.status,dict((k.lower(),v) for k,v in r.headers.items()),r.read(400000).decode("utf-8","replace")
+          trace=fetch("/cdn-cgi/trace")[2]
+          country=re.search(r"(?m)^loc=([A-Z]{2})$",trace)
+          assert country and country.group(1)!="SI","Runner country unknown or Slovenia"
+          print("PUBLIC_TEST_COUNTRY",country.group(1))
+          for attempt in range(12):
+              try:
+                  status,h,body=fetch("/")
+                  assert status==200 and "Private preview" not in body and "noindex" not in h.get("x-robots-tag","").lower()
+                  assert "LiftOrbit" in body
+                  for path,match in [("/robots.txt",r"(?m)^Allow: /"),("/sitemap.xml",r"<loc>https://liftorbit.app/")]:
+                      status,headers,content=fetch(path)
+                      assert status==200 and re.search(match,content) and "noindex" not in headers.get("x-robots-tag","").lower(),path
+                  print("PUBLIC_INDEXING_ACCEPTANCE_PASS")
+                  break
+              except Exception as e:
+                  print("PUBLIC_CHECK_RETRY",attempt+1,type(e).__name__,str(e)[:160])
+                  if attempt==11: raise
+                  time.sleep(5)
+          assert fetch("/","app.liftorbit.app")[0]==200
+          try:
+              fetch("/api/auth/me","app.liftorbit.app")
+              raise AssertionError("Authenticated API unexpectedly accessible")
+          except urllib.error.HTTPError as e:
+              assert e.code==401,e.code
+          print("PLANNER_AUTHENTICATION_ACCEPTANCE_PASS")
+          PY
