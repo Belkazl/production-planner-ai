@@ -32,6 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n ops/ovh/landing-geo-index-20261202/install.sh
+          bash -n ops/ovh/landing-geo-index-20261202/grant-once.sh
           script=ops/ovh/landing-geo-index-20261202/patch.py
           python3 "$script" landing landing-fixture/server.ts "$RUNNER_TEMP/server.ts"
           mv "$RUNNER_TEMP/server.ts" landing-fixture/server.ts
