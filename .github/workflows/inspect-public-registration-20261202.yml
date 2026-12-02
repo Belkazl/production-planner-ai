@@ -1,0 +1,46 @@
+name: LiftOrbit inspect public registration form
+on:
+  push:
+    branches: [fix/restore-public-registration-20261202]
+    paths:
+      - .github/workflows/inspect-public-registration-20261202.yml
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Inspect public auth form and relevant source anchors without changes
+        env:
+          OVH_HOST: ${{ vars.OVH_HOST }}
+          OVH_USER: ${{ vars.OVH_USER }}
+          OVH_SSH_PRIVATE_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          OVH_SSH_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$OVH_HOST" = 51.255.163.121
+          test "$OVH_USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$OVH_SSH_PRIVATE_KEY" > "$d/key"
+          printf '%s\n' "$OVH_SSH_KNOWN_HOSTS" > "$d/known"
+          unset OVH_SSH_PRIVATE_KEY OVH_SSH_KNOWN_HOSTS
+          opts=(-i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20)
+          scp -q "${opts[@]}" "$OVH_USER@$OVH_HOST:/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/auth-runtime.js" "$d/runtime.js"
+          curl -fsS --max-time 20 https://app.liftorbit.app/ -o "$d/public.html"
+          python3 - "$d/runtime.js" "$d/public.html" <<'PY'
+          import pathlib,re,sys
+          for name,filename in zip(("runtime","public"),sys.argv[1:]):
+              s=pathlib.Path(filename).read_text()
+              print("SOURCE",name,len(s))
+              for pattern in [r'regTab',r'ppAuthLoginPage',r'ppLoginResponse',r'allowRegistration',r'allowRegister',r'registrationDisabled',r'registrationOpen',r'REGISTRATION',r'SIGNUP',r'Create account',r'Create an account',r'Forgot password',r'setMode\(',r'\.tabs\b']:
+                  matches=list(re.finditer(pattern,s,re.I))
+                  print("ANCHOR",pattern,"COUNT",len(matches))
+                  for m in matches[:5]:
+                      excerpt=s[max(0,m.start()-110):min(len(s),m.end()+150)]
+                      if re.search(r'(?:secret|token|key|password)\s*[:=]\s*["\x27][A-Za-z0-9_-]{20,}',excerpt,re.I): continue
+                      print("EXCERPT",repr(excerpt))
+          PY
