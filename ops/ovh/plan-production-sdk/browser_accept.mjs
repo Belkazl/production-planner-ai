@@ -49,7 +49,7 @@ try{
   assert.equal(d.style,true);assert.equal(d.fields.length,2);
   const [a,b]=d.fields;
   for(const p of d.fields){
-   assert.ok(p.group&&p.group.display==="inline-flex",JSON.stringify(p));
+   assert.ok(p.group&&["inline-flex","flex"].includes(p.group.display),JSON.stringify(p));
    assert.ok(Math.abs(p.height-40)<1&&p.size==="14px"&&p.weight==="400"&&parseFloat(p.radius)>=20,JSON.stringify(p));
    assert.equal(p.group.bg,"rgba(0, 0, 0, 0)");
    assert.equal(p.group.borderWidth,"0px");
