@@ -11,7 +11,7 @@ function transform(html,helper,script,layout){
  if(cut<0)throw Error("SDK Button boundary");
  const buttons=button.slice(0,cut).replaceAll("#sectionView .pp-sdk-equipment-toolbar",".pp-sdk-dialog");
  const input=read("ppEquipmentSDKStyle");
- const tokenMatch=input.match(/#sectionView:has\(\.pp-perf-value-cell\),\s*\.pp-sdk-MenuList\s*\{([^}]+)\}/);
+ const tokenMatch=[...input.matchAll(/\{([^{}]+)\}/g)].find(m=>m[1].includes("--control-size-xl:")&&m[1].includes("--input-outline-border-color:"));
  if(!tokenMatch)throw Error("SDK input token block missing");
  const tokens=".pp-sdk-dialog{"+tokenMatch[1]+"}\n";
  if(html.split("</head>").length!==2||html.split("</body>").length!==2)throw Error("Dialog page anchors");
