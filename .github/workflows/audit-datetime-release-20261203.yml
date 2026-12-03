@@ -1,0 +1,54 @@
+name: Diagnose rolled back date-time SDK installation
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-datetime-release-20261203.yml]
+permissions: {contents: read}
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Read bounded build diagnostics, without modifying production
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
+          from pathlib import Path
+          import re,hashlib
+          root=Path.home()/'liftorbit-migration'
+          backup=root/'patch-backups/openai-datetime-sdk/47086130719-1'
+          safe=re.compile(r'^(?:#[0-9]+ (?:\[[^\]]+\] (?:RUN|COPY|WORKDIR|FROM|exporting)|DONE|CACHED|ERROR|[0-9.]+ (?:error:|Error:|SyntaxError:|ReferenceError:|TypeError:|failed|Bun|bun|Node\.js|[0-9]+ \|))|(?:Error|ERROR|error|failed|FAIL|FATAL|WARN|WARNING|invalid|SyntaxError|ReferenceError|TypeError|RangeError|Traceback|Exception|permission denied|Argument list too long|No space left|Container|Service|[A-Z_]{5,})[: ].*)',re.I)
+          for name in ('update-private.log','rollback-private.log'):
+              p=backup/name
+              print('LOG',name,'exists',p.exists())
+              if not p.exists():continue
+              lines=p.read_text(errors='replace').splitlines()
+              print('LOG_LINES',len(lines))
+              # Omit source excerpts and any potential auth/environment data.
+              for l in lines[-160:]:
+                  if len(l)>800 or re.search(r'password|secret|token|credential|cookie|authorization|private.key|api.key|database_url|email|https?://|\.env|Bearer|@|[A-Za-z0-9_-]{80,}',l,re.I):continue
+                  if safe.search(l) or re.search(r'health|syntax|failed|exit code|exceed|limit|size|invalid|error|argument|timed out|unhealthy',l,re.I):print('DIAG',l[:400])
+              print('ERROR_PATTERNS',[(k,sum(k.lower() in l.lower() for l in lines)) for k in ('error','failed','unhealthy','Argument list too long','file too large','size limit','SyntaxError','ReferenceError','TypeError','no space left','permission denied','timeout','checksum','refused','not found','too long','healthcheck','502')])
+          for p in (backup/'auth-runtime.js',root/'sources/ovh-app/current/auth-runtime.js',root/'sources/ovh-app/openai-datetime-sdk-47086130719-1/auth-runtime.js'):
+              if p.is_file():
+                  b=p.read_bytes()
+                  print('SOURCE',p.parent.name,len(b),max(map(len,b.splitlines())),hashlib.sha256(b).hexdigest())
+          p=Path('/usr/local/sbin/liftorbit-ops')
+          if p.is_file():
+              for i,l in enumerate(p.read_text(errors='replace').splitlines(),1):
+                  if len(l)<400 and re.search(r'(^\s*(update\)|smoke\)|function |[a-z_]+\(\)\s*\{)|\b(?:wc -c|stat -c|size|limit|sha256|build|health|syntax|validate|source_dir|auth-runtime\.js|cp |rsync |tar )\b)',l,re.I) and not re.search(r'password|secret|token|credential|cookie|authorization|private.key|api.key|database_url|email|https?://|\.env|Bearer|@',l,re.I):print('OPS',i,l)
+          PY
