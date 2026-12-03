@@ -48,15 +48,24 @@ assert.equal(reject(p1,tradeoff,"duration",dated,p0),false);
 assert.equal(reject({...p1,duration_minutes:16231,operations:[{order:"A",end_min:1500},p0.operations[1]]},p0,"duration",dated,p0),true);
 const datedFloor=testBridge(true,{...job,result:{...p0,batch_genome:genome}},"same",{...supplied},dated,x=>x);
 assert.deepEqual(datedFloor.operations,[{order:"A",end_min:1000,phase:"process"},{order:"B",end_min:3000,phase:"process"}]);
-const parserStart=bridge.search(/(?:function ppReadCandidateMetrics\(raw\)|const ppReadCandidateMetrics\s*=\s*(?:function\s*)?\(?raw\)?\s*(?:=>)?\s*)\{/);
-assert(parserStart>=0,"actual bridge metric reader must exist");
-const open=bridge.indexOf("{",parserStart);
+// Locate the real parser by its unique patched body, independent of
+// the legacy declaration syntax and parameter names. Evaluate its full
+// declaration, not a reconstruction of its validation logic.
+const parserMarker="// Maintain the legacy read-only API shape without promoting it to a verified plan.";
+const marker=bridge.indexOf(parserMarker);
+assert(marker>=0&&bridge.indexOf(parserMarker,marker+1)<0,"unique patched reader marker");
+const declarations=[...bridge.slice(0,marker).matchAll(/(?:\b(?:async\s+)?function\s+ppReadCandidateMetrics\s*\([^)]*\)|\b(?:const|let|var)\s+ppReadCandidateMetrics\s*=\s*(?:(?:async\s+)?function(?:\s+[\w$]+)?\s*\([^)]*\)|(?:async\s+)?(?:\([^)]*\)|[\w$]+)\s*=>))\s*\{/g)];
+assert.equal(declarations.length,1,"locate actual reader declaration: "+bridge.slice(Math.max(0,marker-550),marker));
+const declaration=declarations[0],open=declaration.index+declaration[0].lastIndexOf("{");
 let depth=1,close=open+1;
 for(;close<bridge.length&&depth;close++){
  if(bridge[close]==="{")depth++;
  if(bridge[close]==="}")depth--;
 }
-const parse=new Function("raw",bridge.slice(open+1,close-1));
+assert.equal(depth,0,"balanced reader body");
+assert(marker>open&&marker<close,"marker belongs to actual reader");
+const parse=new Function(bridge.slice(declaration.index,close)+";\nreturn ppReadCandidateMetrics;")();
+assert.equal(typeof parse,"function");
 const raw={sequence:8,duration_minutes:16232,batch_count:124,operator_wait_minutes:1002769,machine_idle_minutes:195197};
 const oldWire=parse(raw);
 assert.equal(oldWire.sequence,8);
