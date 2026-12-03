@@ -1,0 +1,122 @@
+"""Replay the exact worker selection and final checkpoint branches from production source."""
+import ast,copy,importlib.util,sys,types
+from pathlib import Path
+root=Path(sys.argv[1])
+package=types.ModuleType("ga_workers")
+package.__path__=[str(root)]
+sys.modules["ga_workers"]=package
+spec=importlib.util.spec_from_file_location("ga_workers.joint_minibatch",root/"joint_minibatch.py")
+m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
+base=dict(duration_minutes=13340,batch_count=124,operator_wait_minutes=736278,machine_idle_minutes=154812,valid=True)
+good=dict(base,operator_wait_minutes=735483,machine_idle_minutes=154797)
+tradeoff=dict(base,operator_wait_minutes=735400,machine_idle_minutes=154950)
+other=dict(base,operator_wait_minutes=735900,machine_idle_minutes=154810)
+model={"orders":[]}
+def prefer(a,b,ref=base):
+    return m._pp_joint_reference_prefers("duration",(a["duration_minutes"],),a,(b["duration_minutes"],),b,model,ref)
+assert prefer(good,base) and not prefer(base,good)
+assert prefer(good,tradeoff), "reference-dominating plan must beat an incomparable inadmissible incumbent"
+assert not prefer(tradeoff,good)
+assert prefer(good,other) and not prefer(other,good)
+assert not prefer(dict(good,duration_minutes=13341),base)
+assert prefer(dict(base,duration_minutes=13339,operator_wait_minutes=900000),base)
+tree=ast.parse((root/"joint_minibatch.py").read_text())
+native=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=="optimize")
+node=next(n for n in ast.walk(native) if isinstance(n,ast.If) and "_pp_joint_reference_prefers" in ast.unparse(n.test))
+assert ast.unparse(node.body[0])=="best = (score, genome, copy.deepcopy(sim))"
+assert ast.unparse(node.body[1])=="runtime['best_genome'] = genome"
+branch=ast.If(test=node.test,body=node.body[:2],orelse=[])
+code=compile(ast.fix_missing_locations(ast.Module(body=[branch],type_ignores=[])),"<native-selection>","exec")
+ns=dict(vars(m),copy=copy,objective="duration",normalized=model,best=None,runtime={},ga={"_PP_SERVER_CONTINUATION_FLOOR":base})
+for i,plan in enumerate((tradeoff,good,other,base)):
+    sim=dict(plan,operations=[{"identity":i}])
+    ns.update(score=(sim["duration_minutes"],),genome="genome-"+str(i),sim=sim)
+    exec(code,ns)
+assert ns["best"][1]=="genome-1" and ns["runtime"]["best_genome"]=="genome-1"
+assert ns["best"][2]["operations"]==[{"identity":1}]
+assert ns["best"][2]["operator_wait_minutes"]==735483
+assert ns["best"][2]["machine_idle_minutes"]==154797
+tree=ast.parse((root/"full_runtime_adapter.py").read_text())
+terminal=next(n for n in ast.walk(tree) if isinstance(n,ast.If) and "_pp_joint_verified_prefers" in ast.unparse(n.test))
+code=compile(ast.fix_missing_locations(ast.Module(body=[terminal],type_ignores=[])),"<terminal-checkpoint>","exec")
+checkpoint=dict(good,operations=[{"identity":"improved"}],resume_state={"identity":"improved-genome"},_pp_verified_checkpoint_v1=True)
+ns=dict(copy=copy,_pp_joint_verified_prefers=m._pp_joint_verified_prefers,
+    objective="duration",normalized=model,ga={"_PP_SERVER_CONTINUATION_FLOOR":base},
+    result=dict(base,operations=[{"identity":"old"}],optimization_run=8),best_checkpoint=checkpoint,priority=None)
+exec(code,ns)
+assert ns["result"]["operations"]==checkpoint["operations"]
+assert ns["result"]["resume_state"]==checkpoint["resume_state"]
+assert ns["result"]["optimization_run"]==8
+assert ns["result"]["operator_wait_minutes"]==735483
+
+dated={"start":"2026-12-04T08:00:00","orders":[{"id":"QA1","ship_by":"2026-12-05T08:30"},
+                                               {"id":"QA2","ship_by":"2026-12-07T10:30"}]}
+ops=[{"order":"QA1","end_min":1000,"phase":"process"},{"order":"QA2","end_min":3000,"phase":"process"}]
+ref2=dict(valid=True,partial=False,duration_minutes=16232,batch_count=124,
+          operator_wait_minutes=1010098,machine_idle_minutes=195301,operations=ops)
+good2=dict(ref2,operator_wait_minutes=1002769,machine_idle_minutes=195197)
+bad2=dict(ref2,operator_wait_minutes=1002700,machine_idle_minutes=195500)
+def dated_prefer(a,b):
+    return m._pp_joint_reference_prefers("duration",m.deadline_score(dated,a,(a["duration_minutes"],)),a,
+        m.deadline_score(dated,b,(b["duration_minutes"],)),b,dated,ref2)
+assert len(m.deadline_report(dated,ref2))==2
+assert dated_prefer(good2,ref2) and not dated_prefer(ref2,good2)
+assert dated_prefer(good2,bad2) and not dated_prefer(bad2,good2)
+late2=dict(good2,duration_minutes=16231,operations=[{"order":"QA1","end_min":1500,"phase":"process"},ops[1]])
+assert not dated_prefer(late2,ref2) and dated_prefer(ref2,late2)
+assert dated_prefer(dict(good2,duration_minutes=16232.005),ref2), "equal to hundredths must consider secondary metrics"
+checkpoint2=dict(good2,_pp_verified_checkpoint_v1=True,resume_state={"identity":"good"})
+raw=dict(ref2,sequence=8,operator_wait_minutes=1,machine_idle_minutes=1)
+payload=m._pp_verified_metric_payload(raw,checkpoint2,dated)
+assert payload["operator_wait_minutes"]==1002769 and payload["machine_idle_minutes"]==195197
+assert payload["ship_by"]=={"total":2,"on_time":2,"late":0,"not_planned":0}
+assert payload["verified_best"] is True and payload["batch_count"]==124
+assert m._pp_verified_metric_payload(raw,good2,dated) is None
+print("GA_DATED_REFERENCE_AND_VERIFIED_METRICS_PASS",flush=True)
+
+# New search leaders are no longer suppressed by the legacy time gate.
+adapter_src=(root/"full_runtime_adapter.py").read_text(encoding="utf-8")
+adapter_ast=ast.parse(adapter_src)
+best_callbacks=[n for n in ast.walk(adapter_ast) if isinstance(n,ast.FunctionDef) and n.name=="captured_progress_best"]
+assert len(best_callbacks)==1
+best_callback=ast.get_source_segment(adapter_src,best_callbacks[0])
+assert "PP_GA_IMMEDIATE_BEST_CHECKPOINT_V4" in best_callback
+assert "now_check-state['best_checked_at']>=1.5" not in best_callback
+assert "_live_scheduler_preview" in best_callback and "_pp_joint_verified_prefers" in best_callback
+print("GA_IMMEDIATE_VERIFIED_LEADER_CHECK_PASS",flush=True)
+print("GA_ACTUAL_WORKER_AND_TERMINAL_CHECKPOINT_REGRESSION_PASS",flush=True)
+
+# Test all 120 permutations and the actual search score / incumbent branch.
+import itertools
+keys=('deadlines','duration','cycles','wait','idle')
+model=dated
+a=dict(ref2,duration_minutes=10000,operations=[{"order":"QA1","end_min":1501},{"order":"QA2","end_min":3000}])
+b=dict(ref2,duration_minutes=10001,operations=ops)
+assert m._pp_priority_prefers(b,a,model,keys)
+assert m._pp_priority_prefers(a,b,model,('duration','deadlines','cycles','wait','idle'))
+assert m._pp_priority_rank(dict(a,operations=[]),model,keys) is None
+assert m._pp_priority_rank(a,model,['duration']*5) is None
+for order in itertools.permutations(keys):
+    ga={'_PP_PRIORITY_ORDER':order,'_pp_obj_key':lambda *_: (_ for _ in ()).throw(AssertionError('legacy scorer invoked'))}
+    ra,rb=m._score(ga,a,"duration",model),m._score(ga,b,"duration",model)
+    assert (ra<rb)==(order.index('duration')<order.index('deadlines'))
+    assert m._pp_joint_reference_prefers("duration",ra,a,rb,b,model,None,order)==(ra<rb)
+    assert m._pp_joint_verified_prefers(a,b,"duration",model,None,order)==(ra<rb)
+    assert m._pp_priority_rank(a,model,order)==ra
+    # Lower-priority regressions are allowed only after a higher-priority improvement.
+    first=order[0]
+    x,y=dict(ref2),dict(ref2)
+    if first=='deadlines':
+        y=dict(a,duration_minutes=1,batch_count=1,operator_wait_minutes=0,machine_idle_minutes=0)
+    else:
+        metric=m._PP_PRIORITY_METRICS[first]
+        x[metric]=1
+        for other in m._PP_PRIORITY_METRICS.values():
+            if other!=metric:x[other]=y[other]+1000000
+    assert m._pp_priority_prefers(x,y,model,order),order
+# Exact same rounded value is a tie; next metric decides.
+assert m._pp_priority_prefers(dict(ref2,duration_minutes=16232.004,operator_wait_minutes=1),ref2,model,keys)
+assert not m._pp_priority_prefers(dict(ref2,duration_minutes=16232.006,operator_wait_minutes=1),ref2,model,keys)
+assert m._pp_verified_metric_payload({"sequence":1},dict(checkpoint2,optimization_priorities=list(keys)),model)["optimization_priorities"]==list(keys)
+assert "PP_PRIORITY_RUN_OPTIONS_V1" in adapter_src and "_PP_PRIORITY_ENGINE_INSTALLED" in adapter_src
+print("PP_PRIORITY_ACTUAL_WORKER_ALL_120_ORDERS_PASS",flush=True)

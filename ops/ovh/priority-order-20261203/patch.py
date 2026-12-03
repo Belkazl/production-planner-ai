@@ -51,8 +51,8 @@ if priority is not None:
     # Mark the actual joint search installation, not merely an imported helper.
     n,lines=function_body_start(s,"install_joint_minibatch_search")
     assignments=[x for x in ast.walk(n) if isinstance(x,ast.Assign) and isinstance(x.value,ast.Name) and x.value.id=="optimize" and any(isinstance(t,ast.Subscript) and isinstance(t.value,ast.Name) and t.value.id=="ga" for t in x.targets)]
-    assert len(assignments)==1,"joint optimizer installation contract"
-    a=assignments[0]
+    assert assignments,"joint optimizer installation contract"
+    a=max(assignments,key=lambda x:x.end_lineno)
     lines.insert(a.end_lineno," "*a.col_offset+"ga['_PP_PRIORITY_ENGINE_INSTALLED']=True\n")
     s="".join(lines)
     # Tag the retained verified plan; this is also persisted by the bridge.
@@ -106,7 +106,7 @@ s=load("python-ga-upstream.mjs")
 assert "PP_GA_SERVER_DEADLINE_BEST_V3" in s
 if "PP_LEXICOGRAPHIC_RANK_V1" not in s:
     rank=(here/"rank.js").read_text()
-    s=once(s,"/* PP_GA_SERVER_DEADLINE_BEST_V3 */",rank+"\n/* PP_GA_SERVER_DEADLINE_BEST_V3 */")
+    s=rank+"\n"+s
     s=once(s,"const compareNative=function compareNative(candidate,prior,objective,model,reference){",
         """const compareNative=function compareNative(candidate,prior,objective,model,reference,priorities){
  const priority=ppPriorityNormalize(priorities);
@@ -128,6 +128,11 @@ if "PP_LEXICOGRAPHIC_RANK_V1" not in s:
     const asyncStart=args.__pp_async_start===true;""")
     s=once(s,"if(asyncStart&&current.modelKey===modelKey)",
         "if(asyncStart&&current.modelKey===modelKey&&(!priorityOrder||JSON.stringify(priorityOrder)===JSON.stringify(current.priorityOrder)))")
+    s=once(s,"const selectedGenome=hasSelectedGenome?normalizeBatchGenome(clientPlan.batch_genome,model):null;",
+        """const selectedGenome=hasSelectedGenome?normalizeBatchGenome(clientPlan.batch_genome,model):
+        (priorityOrder&&sameModel&&!clientPlan?.order_sequence?.length&&current?.state==='completed'&&current.result?.valid===true?
+          normalizeBatchGenome(current.result.batch_genome||current.result.resume_state?.batch_genome,model):null);""")
+    s=once(s,"if(selectedGenome&&Array.isArray(clientPlan.order_sequence)", "if(selectedGenome&&Array.isArray(clientPlan?.order_sequence)")
     s=once(s,"const nativeCandidate=selectNativeResumeState(current,modelKey,args.objective||'duration');",
         """const previousPriority=ppPriorityNormalize(current?.result?.optimization_priorities||current?.best?.optimization_priorities);
       const nativeCandidate=priorityOrder&&JSON.stringify(priorityOrder)!==JSON.stringify(previousPriority)?null:

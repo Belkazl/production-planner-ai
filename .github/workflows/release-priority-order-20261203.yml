@@ -1,0 +1,48 @@
+name: LiftOrbit draggable lexicographic optimization priorities
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ops/ovh/priority-order-20261203/**
+      - .github/workflows/release-priority-order-20261203.yml
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Validate release and all source files
+        run: |
+          bash -n ops/ovh/priority-order-20261203/release.sh
+          python3 -m py_compile ops/ovh/priority-order-20261203/{rank,patch,test,live}.py
+          node --check ops/ovh/priority-order-20261203/rank.js
+          node --check ops/ovh/priority-order-20261203/priority-ui.js
+          node --check ops/ovh/priority-order-20261203/test-ui.mjs
+          node --check ops/ovh/priority-order-20261203/browser_accept.mjs
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Validate real worker rank and all 120 permutations; atomically deploy and verify live worker and UI
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/priority-order-20261203/release.sh
