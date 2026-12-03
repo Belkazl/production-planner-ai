@@ -64,32 +64,15 @@ jobs:
                       for i,l in enumerate(src.splitlines(),1):
                           if len(l)>700 or re.search(r'password|secret|token|credential|cookie|authorization|private.key|api.key|database_url|email|https?://|\.env|Bearer|@',l,re.I):continue
                           if path.name=='Dockerfile' or re.search(r'UNPROTECTED_SERVER_INVARIANT|once\(|readFile|writeFile|ppActiveObjectiveRun|ppAuthenticatedHandler|handler\(req\)|source\s*[=+]|auth-runtime|server\.ts',l):print('BUILD_LINE',i,l[:700])
-          # JS String.replace interprets replacement strings containing           p=Path('/usr/local/sbin/liftorbit-ops'), 
-          if p.is_file():
-              for i,l in enumerate(p.read_text(errors='replace').splitlines(),1):
-                  if len(l)<400 and re.search(r'(^\s*(update\)|smoke\)|function |[a-z_]+\(\)\s*\{)|\b(?:wc -c|stat -c|size|limit|sha256|build|health|syntax|validate|source_dir|auth-runtime\.js|cp |rsync |tar )\b)',l,re.I) and not re.search(r'password|secret|token|credential|cookie|authorization|private.key|api.key|database_url|email|https?://|\.env|Bearer|@',l,re.I):print('OPS',i,l)
-          PY
-,
-          # and the prefix substitution token. Count them, never print the bundle.
+          # Count replacement-string metacharacters without printing the bundle.
           for path in (backup/'auth-runtime.js',stage):
               src=path.read_text()
-              print('REPLACEMENT_TOKENS',path.parent.name,[(repr(k),src.count(k)) for k in ('          p=Path('/usr/local/sbin/liftorbit-ops')',"
-          if p.is_file():
-              for i,l in enumerate(p.read_text(errors='replace').splitlines(),1):
-                  if len(l)<400 and re.search(r'(^\s*(update\)|smoke\)|function |[a-z_]+\(\)\s*\{)|\b(?:wc -c|stat -c|size|limit|sha256|build|health|syntax|validate|source_dir|auth-runtime\.js|cp |rsync |tar )\b)',l,re.I) and not re.search(r'password|secret|token|credential|cookie|authorization|private.key|api.key|database_url|email|https?://|\.env|Bearer|@',l,re.I):print('OPS',i,l)
-          PY
-",'
-          if p.is_file():
-              for i,l in enumerate(p.read_text(errors='replace').splitlines(),1):
-                  if len(l)<400 and re.search(r'(^\s*(update\)|smoke\)|function |[a-z_]+\(\)\s*\{)|\b(?:wc -c|stat -c|size|limit|sha256|build|health|syntax|validate|source_dir|auth-runtime\.js|cp |rsync |tar )\b)',l,re.I) and not re.search(r'password|secret|token|credential|cookie|authorization|private.key|api.key|database_url|email|https?://|\.env|Bearer|@',l,re.I):print('OPS',i,l)
-          PY
-+chr(96),'$')])
+              print('REPLACEMENT_TOKENS',path.parent.name,[(repr(k),src.count(k)) for k in ('$&',"$'",'$'+chr(96),'$$')])
           for name in ('Dockerfile','auth-bridge.ts'):
               p=app/name
               lines=p.read_text().splitlines()
               for i,l in enumerate(lines,1):
                   if (name=='Dockerfile' and i==4) or (name=='auth-bridge.ts' and 1<=i<=18):
-                      # Only print known source-code lines, not environment values.
                       print('BUILD_CONTRACT',name,i,l[:1000])
           p=Path('/usr/local/sbin/liftorbit-ops')
           if p.is_file():
