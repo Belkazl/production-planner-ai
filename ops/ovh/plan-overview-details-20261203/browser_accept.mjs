@@ -89,12 +89,46 @@ try{
  assert(l.validator&&l.validatorOutsideKpi&&l.originalPanel&&l.remainingPanels===1&&l.start,JSON.stringify(l));
  assert(l.metrics[0].text.replace(/\s|,/g,"").includes("2880")&&l.metrics[1].text.includes("118"),JSON.stringify(l));
  console.log("PLAN_OVERVIEW_TOP_RIGHT_PASS",JSON.stringify(l));
+ async function verifyCardStyles(){
+  const styles=await page.evaluate(()=>{
+   const root=document.querySelector("#ppPlanOverview .pp-plan-kpi-card");
+   const grid=root.querySelector(".pp-plan-kpi-grid");
+   const info=e=>{const s=getComputedStyle(e);const r=e.getBoundingClientRect();return {
+    background:s.backgroundColor,image:s.backgroundImage,borders:["Top","Right","Bottom","Left"].map(k=>s["border"+k+"Width"]),
+    borderStyles:["Top","Right","Bottom","Left"].map(k=>s["border"+k+"Style"]),shadow:s.boxShadow,outline:s.outlineStyle,radius:s.borderRadius,width:r.width,height:r.height,scrollWidth:e.scrollWidth,clientWidth:e.clientWidth
+   }};
+   return {outer:info(root),grid:info(grid),cards:[...grid.children].map(e=>({...info(e),text:e.textContent.trim()}))};
+  });
+  for(const s of [styles.outer,styles.grid]){
+   assert.equal(s.background,"rgba(0, 0, 0, 0)",JSON.stringify(styles));
+   assert.equal(s.image,"none",JSON.stringify(styles));
+   assert.deepEqual(s.borders,["0px","0px","0px","0px"],JSON.stringify(styles));
+   assert.equal(s.shadow,"none",JSON.stringify(styles));
+  }
+  assert.equal(styles.outer.outline,"none");
+  assert.equal(styles.cards.length,4);
+  for(const s of styles.cards){
+   assert.equal(s.background,"rgb(255, 255, 255)",JSON.stringify(styles));
+   assert.equal(s.image,"none",JSON.stringify(styles));
+   assert.deepEqual(s.borders,["1px","1px","1px","1px"],JSON.stringify(styles));
+   assert.deepEqual(s.borderStyles,["solid","solid","solid","solid"],JSON.stringify(styles));
+   assert.equal(s.radius,"12px",JSON.stringify(styles));
+   assert.equal(s.shadow,"none",JSON.stringify(styles));
+   assert(s.width>0&&s.height>0&&s.scrollWidth<=s.clientWidth+1,JSON.stringify(styles));
+  }
+  console.log("PLAN_OVERVIEW_INDIVIDUAL_WHITE_KPI_CARDS_PASS",JSON.stringify(styles));
+ }
+ await verifyCardStyles();
+ // Large values shown in the user's screenshot must fit the separate cards.
+ await page.evaluate(plan=>renderKpisWithDelta({...plan,duration_minutes:16232,batch_count:124,operator_wait_minutes:1010098,machine_idle_minutes:195301}),plan);
+ await verifyCardStyles();
  await page.evaluate(plan=>renderKpisWithDelta({...plan,duration_minutes:2879,operator_wait_minutes:413120}),plan);
  assert((await layout()).metrics[0].text.replace(/\s|,/g,"").includes("2879"),"Original KPI renderer must still update the relocated fields");
  await tabs.nth(1).click();await page.waitForFunction(()=>window.__PP_UNIFIED_GANTT_V2__.activeMode===1,null,{timeout:15000});
  await tabs.nth(0).click();await page.waitForFunction(()=>window.__PP_UNIFIED_GANTT_V2__.activeMode===0,null,{timeout:15000});
  await page.setViewportSize({width:1120,height:900});
  l=await layout();assert(l.card.y>=l.controls.bottom-1&&l.card.right<=l.toolbar.right+2,JSON.stringify(l));
+ await verifyCardStyles();
  await page.setViewportSize({width:1900,height:1000});
  const bar=page.locator("#ppGanttToolV2 .pg2-bar").filter({visible:true}).last();
  await bar.click({timeout:15000});
