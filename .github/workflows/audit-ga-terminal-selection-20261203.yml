@@ -1,0 +1,53 @@
+name: Inspect actual GA candidate and terminal selection
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-ga-terminal-selection-20261203.yml]
+permissions: {contents: read}
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Read current optimizer selection code (no model data)
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
+          from pathlib import Path
+          import ast,re
+          root=Path.home()/'liftorbit-migration/sources'
+          ga=root/'current/ga/ga_workers'
+          for path in [ga/'joint_minibatch.py',ga/'full_runtime_adapter.py',ga/'manager.py']:
+              src=path.read_text()
+              print("SOURCE",path.name)
+              tree=ast.parse(src)
+              for n in ast.walk(tree):
+                  if not isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
+                  if n.name in ('optimize','evaluate','_score','score','_fitness','fitness','_better','_rank','_result','_progress','run','status','_run','_worker_entry','_emit'):
+                      print("FUNCTION",n.name,n.lineno,n.end_lineno)
+                      for st in n.body:
+                          if isinstance(st,(ast.FunctionDef,ast.ClassDef)): print("INNER",st.name,st.lineno,st.end_lineno);continue
+                          t=ast.get_source_segment(src,st) or ""
+                          if re.search(r'candidate|best|score|fitness|objective|progress|result|plan|checkpoint',t,re.I):
+                              print("STMT",st.lineno,t[:18000])
+              for i,l in enumerate(src.splitlines(),1):
+                  if re.search(r'candidate_metrics|candidate_preview|best_preview|def .*score|def .*fitness|def .*better',l):print("MATCH",i,l[:700])
+          src=(root/'ovh-app/current/python-ga-upstream.mjs').read_text()
+          for needle in ['const compareNative=','function keepNativeIncumbent','const sameConstraints=','const rememberWorkerBest','candidate_metrics:','state.result=publicPlan(selected,fresh)']:
+              i=src.find(needle)
+              print("JS",needle,i,src[max(0,i-120):i+2800])
+          PY
