@@ -17,6 +17,8 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
+      - name: Install browser driver
+        run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
       - name: Read current OVH source without changing it
         env:
           HOST: ${{ vars.OVH_HOST }}
@@ -43,4 +45,6 @@ jobs:
             if scp_call "$USER@$HOST:$app/$f" "$d/$f";then echo "FETCHED_$f";else echo "MISSING_$f";fi
           done
           if scp_call "$USER@$HOST:$app/ga_workers/full_runtime_adapter.py" "$d/full_runtime_adapter.py";then echo FETCHED_full_runtime_adapter.py;else echo MISSING_full_runtime_adapter.py;fi
-          node ops/ovh/secondary-objective-and-login-sdk-20261203/inspect.mjs "$d/auth-runtime.js" "$d/python-ga-upstream.mjs" "$d/full_runtime_adapter.py" "$d/restart-optimizer-ui.js"
+          if scp_call "$USER@$HOST:/home/ubuntu/liftorbit-staging/server.ts" "$d/server.ts";then echo FETCHED_landing_server.ts;else echo MISSING_landing_server.ts;fi
+          node ops/ovh/secondary-objective-and-login-sdk-20261203/inspect.mjs "$d/auth-runtime.js" "$d/python-ga-upstream.mjs" "$d/full_runtime_adapter.py" "$d/restart-optimizer-ui.js" "$d/server.ts"
+          node ops/ovh/secondary-objective-and-login-sdk-20261203/browser_login_inspect.mjs
