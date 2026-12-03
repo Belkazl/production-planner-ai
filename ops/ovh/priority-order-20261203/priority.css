@@ -1,0 +1,11 @@
+/* PP_PRIORITY_ORDER_V1: same five white KPI cards and native typography. */
+#planView .pp-priority-old-objective{display:none!important}
+#ppPlanOverview .pp-plan-kpi-grid>.kpi{position:relative}
+#ppPlanOverview .pp-priority-handle{position:absolute;top:5px;right:5px;display:inline-flex;align-items:center;gap:2px;box-sizing:border-box;padding:2px 3px;border:0;border-radius:4px;background:transparent;color:var(--color-text-secondary,#6b6b6b);font:inherit;font-size:10px;line-height:1;cursor:grab}
+#ppPlanOverview .pp-priority-handle:hover:not(:disabled){background:var(--color-surface-secondary,#f0f0f0)}
+#ppPlanOverview .pp-priority-handle:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+#ppPlanOverview .pp-priority-handle:disabled{opacity:.55;cursor:default}
+#ppPlanOverview .pp-priority-dragging{opacity:.55}
+#ppPlanOverview .pp-priority-target{outline:2px solid var(--color-text,#0d0d0d);outline-offset:1px}
+#ppPlanOverview .pp-priority-instruction{font-size:11px;color:var(--color-text-secondary,#6b6b6b);line-height:1.35;margin:0 0 5px}
+#ppPlanOverview .pp-plan-kpi-grid>.kpi:has(.pp-priority-handle){padding-top:24px!important}
