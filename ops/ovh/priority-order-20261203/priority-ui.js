@@ -6,9 +6,10 @@ const labels={duration:["Duration","Длительность"],cycles:["Cycles",
 const ids={duration:"dur",cycles:"cycles",wait:"waitKpi",idle:"idleKpi",deadlines:"ppShipByKpi"};
 const projectKey="prodplan.projects.v2",activeKey="prodplan.project.active.v2";
 let mounted=null,scope=null,runOrder=null,runProject=null,drag=null,observer=null,notice=null;
+function activeId(){try{return localStorage.getItem(activeKey)}catch{return null}}
 function context(){
  try{
-  const id=localStorage.getItem(activeKey),rows=JSON.parse(localStorage.getItem(projectKey)||"[]");
+  const id=activeId(),rows=JSON.parse(localStorage.getItem(projectKey)||"[]");
   const project=Array.isArray(rows)?rows.find(p=>String(p.id)===String(id)):null;
   return {id,rows,project};
  }catch{return {id:null,rows:[],project:null}}
@@ -39,7 +40,7 @@ function currentRun(){
 }
 function compare(a,b){
  const c=context();
- const order=currentRun()||ppPriorityNormalize(a?.optimization_priorities)||ppPriorityNormalize(b?.optimization_priorities);
+ const order=currentRun()||ppPriorityNormalize(a?.optimization_priorities);
  return order&&c.project?.model?ppPriorityCompare(a,b,c.project.model,order):null;
 }
 function begin(){
@@ -138,6 +139,12 @@ function mount(){
 const info=window.__PP_PRIORITY_ORDER_V1__={version:1,mounted:false,get:preferred,set:save,begin,compare,rank:(p)=>ppPriorityRank(p,context().project?.model,currentRun()||preferred()),locked,legacySelectorHidden:false};
 function refresh(){if(!mount())return;paint()}
 window.addEventListener("pp:optimizer-started",()=>{begin();paint()});
+window.addEventListener("pp:candidate-metrics",event=>{
+ const d=event.detail,order=ppPriorityNormalize(d?.optimization_priorities);
+ if(d?.verified_best===true&&order&&locked()){
+  runOrder=order;runProject=activeId();paint();
+ }
+});
 for(const event of ["pp:optimizer-finished","pp:optimizer-stopped","pp:optimizer-reconnect-pending","pp:language-changed","storage","focus"])window.addEventListener(event,()=>queueMicrotask(refresh));
 function install(){
  if(!mount()){
@@ -147,7 +154,7 @@ function install(){
   setTimeout(()=>observer?.disconnect(),10000);
  }
  // Check the cheap active project ID, never scan or observe Gantt content.
- setInterval(()=>{if(context().id!==scope||!mounted?.isConnected)refresh();else if(mounted.classList.contains("pp-priorities-locked")!==locked())paint()},600);
+ setInterval(()=>{if(activeId()!==scope||!mounted?.isConnected)refresh();else if(mounted.classList.contains("pp-priorities-locked")!==locked())paint()},600);
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",install,{once:true});else install();
 })();
