@@ -1,19 +1,26 @@
 /* PP_PLAN_OVERVIEW_DETAILS_V1: presentation only */
-#planView .toolbar #range{display:none!important}
+#planView .toolbar #range:not([data-pp-plan-range-ready="1"]){display:none!important}
+#planView .toolbar #range[data-pp-plan-range-ready="1"]{display:block!important;white-space:normal;line-height:1.4;font-variant-numeric:tabular-nums}
 #ppPlanOverview{width:100%;min-width:0;box-sizing:border-box;margin:0 0 12px}
 #ppPlanOverview .pp-plan-overview-row{display:flex;flex-wrap:wrap;align-items:stretch;gap:12px 20px;min-width:0}
 #ppPlanOverviewControls{flex:1 1 530px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:12px}
 #ppPlanOverviewControls #ppPlanningStart,#ppPlanOverviewControls .tabs{margin:0!important;min-width:0;max-width:100%;flex-wrap:wrap}
-#ppPlanOverview .pp-plan-kpi-card{flex:1 1 520px;min-width:0;max-width:100%;width:auto!important;margin:0!important;box-sizing:border-box;padding:8px 0 0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;outline:0!important;color:var(--color-text,#0d0d0d)}
-#ppPlanOverview .pp-plan-kpi-grid{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:8px!important}
+#ppPlanOverview .pp-plan-kpi-card{flex:1 1 730px;min-width:0;max-width:100%;width:auto!important;margin:0!important;box-sizing:border-box;padding:8px 0 0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;outline:0!important;color:var(--color-text,#0d0d0d)}
+#ppPlanOverview .pp-plan-kpi-grid{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,136px),1fr))!important;gap:8px!important}
 /* KPI cards: no shared panel chrome, one white bordered surface per metric. */
 #ppPlanOverview .pp-plan-kpi-card::before,#ppPlanOverview .pp-plan-kpi-card::after{content:none!important;display:none!important}
 #ppPlanOverview .pp-plan-kpi-grid{background:transparent!important;border:0!important;box-shadow:none!important}
 #ppPlanOverview .pp-plan-kpi-grid>.kpi{min-width:0;overflow-wrap:normal;box-sizing:border-box;background:#fff!important;border:1px solid var(--color-border,#e5e5e5)!important;border-radius:12px!important;box-shadow:none!important;padding:12px!important;margin:0!important}
 
-#ppPlanOverview :is(#dur,#cycles,#waitKpi,#idleKpi){font-variant-numeric:tabular-nums}
+#ppPlanOverview :is(#dur,#cycles,#waitKpi,#idleKpi,#ppShipByKpi){font-variant-numeric:tabular-nums}
 #planView .pp-plan-validator-only{grid-template-columns:minmax(0,1fr)!important}
 #planView .pp-plan-validator-only>:is(.panel,.card){width:100%;flex:1 1 auto;min-width:0;box-sizing:border-box}
 #ppGanttOperationDetails .pgd-value{font-variant-numeric:tabular-nums}
 #ppGanttOperationDetails .pgd-value.pp-readable-interval{white-space:pre-line!important;line-height:1.55!important;overflow-wrap:anywhere}
 @media(max-width:720px){#ppPlanOverview .pp-plan-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+
+#ppPlanOverview .pp-ship-kpi #ppShipByKpi{display:block;font-size:18px;font-weight:600;line-height:1.25;color:inherit}
+#ppPlanOverview .pp-ship-label{font-size:13px;line-height:1.4;margin-top:3px}
+#ppPlanOverview .pp-ship-status{font-size:10px;font-weight:600;line-height:1.4;margin-top:8px;overflow-wrap:anywhere;color:var(--color-text-secondary,#6b6b6b)}
+#ppPlanOverview .pp-ship-kpi[data-ship-state="on-time"] .pp-ship-status{color:var(--color-text-success,#137333)}
+#ppPlanOverview .pp-ship-kpi[data-ship-state="late"] .pp-ship-status{color:var(--color-text-danger,#b42318)}

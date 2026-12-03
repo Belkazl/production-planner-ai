@@ -1,7 +1,141 @@
 (function(){
 "use strict";
 if(window.__PP_PLAN_OVERVIEW_DETAILS_V1__)return;
-const info=window.__PP_PLAN_OVERVIEW_DETAILS_V1__={layout:false,details:false};
+const info=window.__PP_PLAN_OVERVIEW_DETAILS_V1__={layout:false,details:false,version:2};
+let lastFull=null,liveShipment=null,rangeObserver=null,rangeText="",metricCard=null,hooked=false;
+function activeProject(){
+ try{
+  const id=localStorage.getItem("prodplan.project.active.v2");
+  return JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>String(p.id)===String(id))||null;
+ }catch{return null}
+}
+function activeModel(){
+ try{if(typeof model==="object"&&Array.isArray(model?.orders))return model}catch{}
+ return activeProject()?.model||null;
+}
+// The production model uses local wall-clock ISO timestamps. Treat a date
+// without an offset consistently, independent of the browser's timezone.
+function stamp(value){
+ if(typeof value!=="string"||!value.trim())return NaN;
+ const s=value.trim().replace(" ","T");
+ return Date.parse(/(?:Z|[+-]\d\d:\d\d)$/i.test(s)?s:s+(s.length===10?"T00:00:00Z":"Z"));
+}
+function completePlan(plan){
+ return !!plan&&plan.valid===true&&plan.partial!==true&&Array.isArray(plan.operations)&&plan.operations.length>0;
+}
+function deadlineSummary(m,plan){
+ const due=(m?.orders||[]).filter(o=>typeof o.ship_by==="string"&&o.ship_by.trim());
+ const empty={total:due.length,on_time:0,late:0,not_planned:due.length};
+ if(!due.length||!completePlan(plan))return empty;
+ // Use the application's own deadline report when it is available.
+ try{
+  if(typeof ppShipByReport==="function"){
+   const report=ppShipByReport(m,plan);
+   if(Array.isArray(report)&&report.length===due.length&&report.every(r=>["on_time","late","not_planned"].includes(r.status))){
+    return {total:due.length,on_time:report.filter(r=>r.status==="on_time").length,late:report.filter(r=>r.status==="late").length,not_planned:report.filter(r=>r.status==="not_planned").length};
+   }
+  }
+ }catch{}
+ const start=stamp(m?.start||plan.start);
+ if(!Number.isFinite(start))return empty;
+ const ends=new Map();
+ for(const op of plan.operations){
+  if(op.is_setup||String(op.phase||op.type||"").toLowerCase()==="setup")continue;
+  const id=String(op.order??op.order_id),end=Number(op.end_min);
+  if(!Number.isFinite(end)||end<0)continue;
+  ends.set(id,Math.max(ends.get(id)??0,end));
+ }
+ const result={total:due.length,on_time:0,late:0,not_planned:0};
+ for(const o of due){
+  const limit=stamp(o.ship_by),end=ends.get(String(o.id));
+  if(!Number.isFinite(limit)||end===undefined)result.not_planned++;
+  else if(start+end*60000<=limit+0.006)result.on_time++;
+  else result.late++;
+ }
+ return result;
+}
+function validShipment(s){
+ return !!s&&["total","on_time","late","not_planned"].every(k=>Number.isSafeInteger(s[k])&&s[k]>=0)&&s.on_time+s.late+s.not_planned===s.total;
+}
+function formatStamp(ms){
+ const d=new Date(ms),pad=n=>String(n).padStart(2,"0");
+ return pad(d.getUTCDate())+"."+pad(d.getUTCMonth()+1)+"."+d.getUTCFullYear()+" "+pad(d.getUTCHours())+":"+pad(d.getUTCMinutes());
+}
+function planRange(m,p){
+ if(!completePlan(p))return "";
+ const start=stamp(p.start||m?.start),duration=p.duration_minutes;
+ if(!Number.isFinite(start)||typeof duration!=="number"||!Number.isFinite(duration)||duration<0)return "";
+ // Show the real calendar span, rather than a duplicate start date and dashes.
+ return formatStamp(start)+" — "+formatStamp(start+Math.round(duration*60000));
+}
+function currentPlan(){
+ const p=activeProject(),m=activeModel();
+ const candidates=[lastFull,window.__ppOptimizerCommittedPlan,window.__ppGenericPlan,p?.lastPlan];
+ return candidates.find(x=>completePlan(x)&&(!x.start||!m?.start||stamp(x.start)===stamp(m.start))&&
+   (x._revision==null||p?.revision==null||Number(x._revision)===Number(p.revision)))||null;
+}
+function setText(node,value){if(node&&node.textContent!==value)node.textContent=value}
+function paintRange(){
+ const range=document.getElementById("range");
+ if(!range)return;
+ const ready=!!rangeText;
+ if(range.dataset.ppPlanRangeReady!==String(+ready))range.dataset.ppPlanRangeReady=String(+ready);
+ if(ready)setText(range,rangeText);
+}
+function refreshOverview(plan,shipment){
+ const m=activeModel(),ru=document.documentElement.lang==="ru";
+ if(!metricCard)return;
+ if(completePlan(plan)){lastFull=plan;liveShipment=null}
+ if(validShipment(shipment))liveShipment=shipment;
+ const full=currentPlan(),summary=liveShipment||deadlineSummary(m,full);
+ const value=summary.total===0?"—":summary.not_planned===summary.total?"— / "+summary.total:summary.on_time+" / "+summary.total;
+ setText(metricCard.querySelector("#ppShipByKpi"),value);
+ setText(metricCard.querySelector(".pp-ship-label"),ru?"Заказы в срок":"Orders on time");
+ const state=summary.total===0?"neutral":summary.not_planned?"pending":summary.late?"late":"on-time";
+ const sub=summary.total===0?(ru?"Нет заданных сроков":"No deadlines set"):
+  summary.not_planned?(ru?summary.not_planned+" не рассчитано":summary.not_planned+" not planned"):
+  summary.late?(ru?summary.late+" с опозданием":summary.late+" late"):
+  ru?"Все сроки соблюдены":"All deadlines met";
+ setText(metricCard.querySelector(".pp-ship-status"),sub);
+ metricCard.dataset.shipState=state;
+ rangeText=planRange(m,full);
+ paintRange();
+}
+function installOverviewHooks(grid){
+ if(hooked)return;
+ hooked=true;
+ metricCard=document.createElement("div");metricCard.className="kpi pp-ship-kpi";
+ const value=document.createElement("b");value.id="ppShipByKpi";
+ const label=document.createElement("div");label.className="pp-ship-label";
+ const status=document.createElement("div");status.className="pp-ship-status";
+ metricCard.append(value,label,status);grid.append(metricCard);
+ const range=document.getElementById("range");
+ if(range){
+  rangeObserver=new MutationObserver(paintRange);
+  rangeObserver.observe(range,{childList:true,characterData:true,subtree:true});
+ }
+ // Preserve the native renderer and all four existing KPI values/IDs.
+ const original=window.renderKpisWithDelta;
+ if(typeof original==="function"){
+  window.renderKpisWithDelta=function(...args){
+   const result=original.apply(this,args);
+   refreshOverview(args[0]);
+   return result;
+  };
+ }
+ window.addEventListener("pp:candidate-metrics",event=>{
+  const summary=event.detail?.ship_by;
+  if(validShipment(summary))refreshOverview(null,summary);
+ });
+ // Recompute only on actual locale or planning-date changes.
+ document.getElementById("ppLanguageSelect")?.addEventListener("change",()=>queueMicrotask(()=>refreshOverview()));
+ document.getElementById("ppPlanningStartApply")?.addEventListener("click",()=>{
+  lastFull=null;liveShipment=null;rangeText="";paintRange();queueMicrotask(()=>refreshOverview());
+ });
+ refreshOverview();
+}
+info.deadlineSummary=deadlineSummary;
+info.planRange=planRange;
 function layout(){
  const view=document.getElementById("planView");
  if(!view||info.layout)return;
@@ -24,7 +158,7 @@ function layout(){
  start.before(outer);outer.append(row);row.append(controls,card);
  controls.append(start,tabs);
  card.classList.add("pp-plan-kpi-card");
- if(common!==card&&common.children.length===4)common.classList.add("pp-plan-kpi-grid");
+ if(common!==card&&common.children.length===4){common.classList.add("pp-plan-kpi-grid");installOverviewHooks(common)}
  if(parent.children.length===1&&parent.contains(document.getElementById("validator")))parent.classList.add("pp-plan-validator-only");
  info.layout=true;
 }

@@ -14,16 +14,22 @@ export function patchPreview(html){
  if(html.includes('id="ppPlanOverviewDetailsJs"')){
   const re=/<style id="ppPlanOverviewDetailsCss">[\s\S]*?<\/style>/g;
   assert.equal([...html.matchAll(re)].length,1,"Installed overview stylesheet anchor drift");
-  return html.replace(re,()=>'<style id="ppPlanOverviewDetailsCss">'+css+'</style>');
+  const script=/<script id="ppPlanOverviewDetailsJs">[\s\S]*?<\/script>/g;
+  assert.equal([...html.matchAll(script)].length,1,"Installed overview runtime anchor drift");
+  return html.replace(re,()=>'<style id="ppPlanOverviewDetailsCss">'+css+'</style>')
+   .replace(script,()=>'<script id="ppPlanOverviewDetailsJs">'+js+'</script>');
  }
  return inject(html,css,js);
 }
 export function patchSource(source){
  if(source.includes("/* PP_PLAN_OVERVIEW_DETAILS_V1 */")){
-  const re=/^const ppPlanOverviewCss=Buffer\.from\("[A-Za-z0-9+/=]+","base64"\)\.toString\("utf8"\);$/gm;
-  assert.equal([...source.matchAll(re)].length,1,"Installed overview stylesheet asset anchor drift");
-  const encoded=JSON.stringify(Buffer.from(css,"utf8").toString("base64"));
-  return source.replace(re,()=>"const ppPlanOverviewCss=Buffer.from("+encoded+",\"base64\").toString(\"utf8\");");
+  for(const [name,content] of [["ppPlanOverviewCss",css],["ppPlanOverviewJs",js]]){
+   const re=new RegExp("^const "+name+"=Buffer\\.from\\(\"[A-Za-z0-9+/=]+\",\"base64\"\\)\\.toString\\(\"utf8\"\\);$","gm");
+   assert.equal([...source.matchAll(re)].length,1,"Installed overview asset anchor drift: "+name);
+   const encoded=JSON.stringify(Buffer.from(content,"utf8").toString("base64"));
+   source=source.replace(re,()=>"const "+name+"=Buffer.from("+encoded+",\"base64\").toString(\"utf8\");");
+  }
+  return source;
  }
  assert(source.includes("PP_GANTT_OPENAI_SDK_V1"),"Existing Gantt surface missing");
  const anchor="async function ppAuthenticatedHandler(req){";

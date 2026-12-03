@@ -21,7 +21,7 @@ const model={
  equipment:Array.from({length:14},(_,i)=>({id:"QA_EQ"+i,name:"QA machine "+i,kind:"pressing"})),
  autoclaves:Array.from({length:14},(_,i)=>({id:"QA_EQ"+i,name:"QA machine "+i,kind:"pressing",capacity:600})),
  employees:Array.from({length:5},(_,i)=>({id:"QA_EMP"+i,name:"QA employee "+i,role:"operator",shift:"day"})),
- orders:ids.map(id=>({id,technical_process_id:"QA_TP",quantity:80,unit:"m2"})),
+ orders:ids.map((id,i)=>({id,technical_process_id:"QA_TP",quantity:80,unit:"m2",...(i<2?{ship_by:"2026-10-07T08:00:00"}:{})})),
  technical_processes:[{id:"QA_TP",name:"QA production"}],materials:[{id:"QA_MAT",name:"QA material",unit:"kg",initial_stock:1000,deliveries:[{at:"2026-10-05T12:00:00",quantity:500}]}]
 };
 function makePlan(duration=2880){
@@ -83,7 +83,26 @@ try{
  });
  await page.evaluate(plan=>renderKpisWithDelta(plan),plan);
  let l=await layout();
- assert.equal(l.range,"none");
+ assert.notEqual(l.range,"none");
+ assert.equal(await page.locator("#range").innerText(),"05.10.2026 08:00 — 07.10.2026 08:00");
+ for(const [id,value] of [["ppPlanningStartDate","2026-10-05"],["ppPlanningStartTime","08:00"]]){
+  const field=page.locator("#"+id);assert.equal(await field.inputValue(),value);
+  const sdk=field.locator("+ .pp-dt-root");
+  assert(await sdk.count()?await sdk.isVisible():await field.isVisible(),"Planning date/time control must remain visible: "+id);
+ }
+ await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent==="2 / 2",null,{timeout:10000});
+ assert.equal(await page.locator(".pp-ship-kpi").getAttribute("data-ship-state"),"on-time");
+ const shipment=await page.evaluate(({fixture,plan})=>{
+  const f=window.__PP_PLAN_OVERVIEW_DETAILS_V1__.deadlineSummary;
+  const late=structuredClone(plan);
+  late.operations.push({...late.operations.at(-1),order:fixture.orders[1].id,end_min:3000,is_setup:false,phase:"process"});
+  return {all:f(fixture,plan),late:f(fixture,late),none:f({...fixture,orders:fixture.orders.map(o=>({...o,ship_by:""}))},plan),pending:f(fixture,null)};
+ },{fixture:model,plan});
+ assert.deepEqual(shipment.all,{total:2,on_time:2,late:0,not_planned:0});
+ assert.deepEqual(shipment.late,{total:2,on_time:1,late:1,not_planned:0});
+ assert.deepEqual(shipment.none,{total:0,on_time:0,late:0,not_planned:0});
+ assert.deepEqual(shipment.pending,{total:2,on_time:0,late:0,not_planned:2});
+ console.log("PLAN_OVERVIEW_RANGE_AND_SHIPMENT_KPI_PASS",JSON.stringify(shipment));
  assert(l.card.x>=l.controls.right-1&&l.card.y<l.toolbar.y&&l.card.bottom<=l.toolbar.y+1,JSON.stringify(l));
  assert(l.metrics.every(m=>m.count===1&&m.inCard&&m.rect.width>0&&m.rect.height>0),JSON.stringify(l));
  assert(l.validator&&l.validatorOutsideKpi&&l.originalPanel&&l.remainingPanels===1&&l.start,JSON.stringify(l));
@@ -106,7 +125,7 @@ try{
    assert.equal(s.shadow,"none",JSON.stringify(styles));
   }
   assert.equal(styles.outer.outline,"none");
-  assert.equal(styles.cards.length,4);
+  assert.equal(styles.cards.length,5);
   for(const s of styles.cards){
    assert.equal(s.background,"rgb(255, 255, 255)",JSON.stringify(styles));
    assert.equal(s.image,"none",JSON.stringify(styles));
@@ -119,6 +138,11 @@ try{
   console.log("PLAN_OVERVIEW_INDIVIDUAL_WHITE_KPI_CARDS_PASS",JSON.stringify(styles));
  }
  await verifyCardStyles();
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent("pp:candidate-metrics",{detail:{ship_by:{total:2,on_time:1,late:1,not_planned:0}}})));
+ await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent==="1 / 2");
+ assert.equal(await page.locator(".pp-ship-kpi").getAttribute("data-ship-state"),"late");
+ await page.evaluate(plan=>renderKpisWithDelta(plan),plan);
+ await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent==="2 / 2");
  // Large values shown in the user's screenshot must fit the separate cards.
  await page.evaluate(plan=>renderKpisWithDelta({...plan,duration_minutes:16232,batch_count:124,operator_wait_minutes:1010098,machine_idle_minutes:195301}),plan);
  await verifyCardStyles();
