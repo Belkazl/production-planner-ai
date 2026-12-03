@@ -1,0 +1,60 @@
+name: Check live Uneed footer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-landing-uneed-20261203.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Compare origin and local public edge without changing configuration
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" 'python3 -' <<'PY'
+          import subprocess, re, json, tempfile
+          from pathlib import Path
+          from html.parser import HTMLParser
+          class Footer(HTMLParser):
+              def __init__(self): super().__init__();self.in_footer=False;self.nodes=[]
+              def handle_starttag(self,t,a):
+                  a=dict(a)
+                  if t=="footer": self.in_footer=True
+                  if self.in_footer and (t in ("footer","div","section","a","img")):
+                      self.nodes.append({k:v for k,v in dict(tag=t,cls=a.get("class"),id=a.get("id"),uneed=a.get("data-liftorbit-uneed"),image=a.get("src") if "uneed" in a.get("src","") else None).items() if v is not None})
+              def handle_endtag(self,t):
+                  if t=="footer":self.in_footer=False
+          for scope,url,args in [
+            ("origin-US","http://127.0.0.1:18080/",["-H","X-LiftOrbit-Country: US"]),
+            ("origin-SI","http://127.0.0.1:18080/",["-H","X-LiftOrbit-Country: SI"]),
+            ("origin-US-fresh","http://127.0.0.1:18080/?uneed-audit=20261203",["-H","X-LiftOrbit-Country: US"]),
+            ("local-edge","https://liftorbit.app/",["--resolve","liftorbit.app:443:127.0.0.1","-k"]),
+            ("public","https://liftorbit.app/",[]),
+            ("public-fresh","https://liftorbit.app/?uneed-audit=20261203",[]),
+            ("image","https://www.uneed.best/EMBED3.png",[])]:
+              with tempfile.TemporaryDirectory() as d:
+                  body=Path(d)/"b";head=Path(d)/"h"
+                  r=subprocess.run(["curl","-sSL","--max-time","15","-D",str(head),"-o",str(body),"-w","%{http_code}",*args,url],capture_output=True,text=True)
+                  headers=head.read_text(errors="replace") if head.exists() else ""
+                  html=body.read_text(errors="replace") if body.exists() and scope!="image" else ""
+                  p=Footer();p.feed(html)
+                  h=[x for x in headers.splitlines() if re.match(r"^(content-type|cache-control|age|cf-cache-status|x-robots-tag|content-security-policy|server|location):",x,re.I)]
+                  print("UNEED_AUDIT",json.dumps(dict(scope=scope,status=r.stdout,headers=h,locked="this is a private preview" in html.lower(),badge="data-liftorbit-uneed=" in html,link="https://www.uneed.best/tool/liftorbit" in html,footer=p.nodes[:60],bytes=body.stat().st_size if body.exists() else 0)))
+          PY
