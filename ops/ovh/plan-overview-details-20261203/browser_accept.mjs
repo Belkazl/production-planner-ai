@@ -90,7 +90,17 @@ try{
   const sdk=field.locator("+ .pp-dt-root");
   assert(await sdk.count()?await sdk.isVisible():await field.isVisible(),"Planning date/time control must remain visible: "+id);
  }
- await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent==="2 / 2",null,{timeout:10000});
+ await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent.replace(/\s/g,"")==="2/2",null,{timeout:10000}).catch(async e=>{
+  console.log("PLAN_OVERVIEW_DEADLINE_DIAGNOSTICS",JSON.stringify(await page.evaluate(()=>{
+   const x=window.__PP_PLAN_OVERVIEW_DETAILS_V1__;
+   const card=document.querySelector(".pp-ship-kpi");
+   const id=localStorage.getItem("prodplan.project.active.v2");
+   const p=JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id);
+   return {metric:card?.textContent,attrs:card?.dataset,current:x?.currentShipment,
+    savedDates:p?.model?.orders?.filter(o=>o.ship_by).map(o=>o.ship_by),
+    runtimeDates:typeof model==="object"?model?.orders?.filter(o=>o.ship_by).map(o=>o.ship_by):null};
+  })));throw e;
+ });
  assert.equal(await page.locator(".pp-ship-kpi").getAttribute("data-ship-state"),"on-time");
  const shipment=await page.evaluate(({fixture,plan})=>{
   const f=window.__PP_PLAN_OVERVIEW_DETAILS_V1__.deadlineSummary;
@@ -138,11 +148,11 @@ try{
   console.log("PLAN_OVERVIEW_INDIVIDUAL_WHITE_KPI_CARDS_PASS",JSON.stringify(styles));
  }
  await verifyCardStyles();
- await page.evaluate(()=>window.dispatchEvent(new CustomEvent("pp:candidate-metrics",{detail:{ship_by:{total:2,on_time:1,late:1,not_planned:0}}})));
- await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent==="1 / 2");
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent("pp:candidate-metrics",{detail:{verified_best:true,metrics:{duration_minutes:2880},ship_by:{total:2,on_time:1,late:1,not_planned:0}}})));
+ await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent.replace(/\s/g,"")==="1/2");
  assert.equal(await page.locator(".pp-ship-kpi").getAttribute("data-ship-state"),"late");
  await page.evaluate(plan=>renderKpisWithDelta(plan),plan);
- await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent==="2 / 2");
+ await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent.replace(/\s/g,"")==="2/2");
  // Large values shown in the user's screenshot must fit the separate cards.
  await page.evaluate(plan=>renderKpisWithDelta({...plan,duration_minutes:16232,batch_count:124,operator_wait_minutes:1010098,machine_idle_minutes:195301}),plan);
  await verifyCardStyles();

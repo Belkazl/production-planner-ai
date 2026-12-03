@@ -1,8 +1,8 @@
 (function(){
 "use strict";
 if(window.__PP_PLAN_OVERVIEW_DETAILS_V1__)return;
-const info=window.__PP_PLAN_OVERVIEW_DETAILS_V1__={layout:false,details:false,version:2};
-let lastFull=null,liveShipment=null,rangeObserver=null,rangeText="",metricCard=null,hooked=false;
+const info=window.__PP_PLAN_OVERVIEW_DETAILS_V1__={layout:false,details:false,version:3};
+let lastFull=null,lastScope=null,liveBest=null,rangeObserver=null,rangeText="",metricCard=null,hooked=false,kpiObserver=null,overviewQueued=false,resetScope=null;
 function activeProject(){
  try{
   const id=localStorage.getItem("prodplan.project.active.v2");
@@ -10,8 +10,17 @@ function activeProject(){
  }catch{return null}
 }
 function activeModel(){
+ // Shipment dates belong to the saved production project. The legacy
+ // scheduling runtime may omit ship_by while normalizing its own model.
+ const p=activeProject();
+ if(Array.isArray(p?.model?.orders)&&p.model.orders.length)return p.model;
  try{if(typeof model==="object"&&Array.isArray(model?.orders))return model}catch{}
- return activeProject()?.model||null;
+ return p?.model||null;
+}
+function scopeKey(){
+ const p=activeProject(),m=activeModel();
+ return JSON.stringify([p?.id??null,p?.revision??null,m?.start??null,
+   (m?.orders||[]).map(o=>[String(o.id),o.ship_by??null,o.quantity??o.area??null,o.technical_process_id??null])]);
 }
 // The production model uses local wall-clock ISO timestamps. Treat a date
 // without an offset consistently, independent of the browser's timezone.
@@ -27,15 +36,6 @@ function deadlineSummary(m,plan){
  const due=(m?.orders||[]).filter(o=>typeof o.ship_by==="string"&&o.ship_by.trim());
  const empty={total:due.length,on_time:0,late:0,not_planned:due.length};
  if(!due.length||!completePlan(plan))return empty;
- // Use the application's own deadline report when it is available.
- try{
-  if(typeof ppShipByReport==="function"){
-   const report=ppShipByReport(m,plan);
-   if(Array.isArray(report)&&report.length===due.length&&report.every(r=>["on_time","late","not_planned"].includes(r.status))){
-    return {total:due.length,on_time:report.filter(r=>r.status==="on_time").length,late:report.filter(r=>r.status==="late").length,not_planned:report.filter(r=>r.status==="not_planned").length};
-   }
-  }
- }catch{}
  const start=stamp(m?.start||plan.start);
  if(!Number.isFinite(start))return empty;
  const ends=new Map();
@@ -61,18 +61,21 @@ function formatStamp(ms){
  const d=new Date(ms),pad=n=>String(n).padStart(2,"0");
  return pad(d.getUTCDate())+"."+pad(d.getUTCMonth()+1)+"."+d.getUTCFullYear()+" "+pad(d.getUTCHours())+":"+pad(d.getUTCMinutes());
 }
-function planRange(m,p){
- if(!completePlan(p))return "";
- const start=stamp(p.start||m?.start),duration=p.duration_minutes;
+function durationRange(startValue,duration){
+ const start=stamp(startValue);
  if(!Number.isFinite(start)||typeof duration!=="number"||!Number.isFinite(duration)||duration<0)return "";
- // Show the real calendar span, rather than a duplicate start date and dashes.
  return formatStamp(start)+" — "+formatStamp(start+Math.round(duration*60000));
 }
+function planRange(m,p){
+ return completePlan(p)?durationRange(p.start||m?.start,p.duration_minutes):"";
+}
 function currentPlan(){
- const p=activeProject(),m=activeModel();
- const candidates=[lastFull,window.__ppOptimizerCommittedPlan,window.__ppGenericPlan,p?.lastPlan];
+ const p=activeProject(),m=activeModel(),scope=scopeKey();
+ const candidates=[lastScope===scope?lastFull:null,window.__ppOptimizerCommittedPlan,window.__ppGenericPlan,p?.lastPlan];
+ const orders=new Set((m?.orders||[]).map(o=>String(o.id)));
  return candidates.find(x=>completePlan(x)&&(!x.start||!m?.start||stamp(x.start)===stamp(m.start))&&
-   (x._revision==null||p?.revision==null||Number(x._revision)===Number(p.revision)))||null;
+   (x._revision==null||p?.revision==null||Number(x._revision)===Number(p.revision))&&
+   x.operations.every(op=>op.is_setup||String(op.phase||op.type||"").toLowerCase()==="setup"||orders.has(String(op.order??op.order_id))))||null;
 }
 function setText(node,value){if(node&&node.textContent!==value)node.textContent=value}
 function paintRange(){
@@ -82,12 +85,18 @@ function paintRange(){
  if(range.dataset.ppPlanRangeReady!==String(+ready))range.dataset.ppPlanRangeReady=String(+ready);
  if(ready)setText(range,rangeText);
 }
-function refreshOverview(plan,shipment){
- const m=activeModel(),ru=document.documentElement.lang==="ru";
+function refreshOverview(plan){
+ const m=activeModel(),scope=scopeKey(),ru=document.documentElement.lang==="ru";
  if(!metricCard)return;
- if(completePlan(plan)){lastFull=plan;liveShipment=null}
- if(validShipment(shipment))liveShipment=shipment;
- const full=currentPlan(),summary=liveShipment||deadlineSummary(m,full);
+ if(lastScope!==scope){lastFull=null;lastScope=null}
+ if(liveBest?.scope!==scope)liveBest=null;
+ if(resetScope!==null&&resetScope!==scope)resetScope=null;
+ if(completePlan(plan)){lastFull=plan;lastScope=scope;liveBest=null;resetScope=null}
+ const full=resetScope===scope?null:currentPlan();
+ const summary=liveBest?.summary||deadlineSummary(m,full);
+ info.currentShipment={...summary};
+ metricCard.dataset.total=String(summary.total);
+ metricCard.dataset.onTime=String(summary.on_time);
  const value=summary.total===0?"—":summary.not_planned===summary.total?"— / "+summary.total:summary.on_time+" / "+summary.total;
  setText(metricCard.querySelector("#ppShipByKpi"),value);
  setText(metricCard.querySelector(".pp-ship-label"),ru?"Заказы в срок":"Orders on time");
@@ -98,8 +107,12 @@ function refreshOverview(plan,shipment){
   ru?"Все сроки соблюдены":"All deadlines met";
  setText(metricCard.querySelector(".pp-ship-status"),sub);
  metricCard.dataset.shipState=state;
- rangeText=planRange(m,full);
+ rangeText=liveBest?durationRange(m?.start,liveBest.duration):planRange(m,full);
  paintRange();
+}
+function scheduleOverview(){
+ if(overviewQueued)return;
+ overviewQueued=true;queueMicrotask(()=>{overviewQueued=false;refreshOverview()});
 }
 function installOverviewHooks(grid){
  if(hooked)return;
@@ -123,19 +136,33 @@ function installOverviewHooks(grid){
    return result;
   };
  }
+ // A renderer installed later can replace the wrapper above. Watch only
+ // the four native KPI text nodes as a fallback, never the full Gantt DOM.
+ kpiObserver=new MutationObserver(scheduleOverview);
+ for(const id of ["dur","cycles","waitKpi","idleKpi"]){
+  const node=document.getElementById(id);
+  if(node)kpiObserver.observe(node,{childList:true,characterData:true,subtree:true});
+ }
  window.addEventListener("pp:candidate-metrics",event=>{
-  const summary=event.detail?.ship_by;
-  if(validShipment(summary))refreshOverview(null,summary);
+  const d=event.detail,summary=d?.ship_by,duration=d?.metrics?.duration_minutes;
+  const total=(activeModel()?.orders||[]).filter(o=>typeof o.ship_by==="string"&&o.ship_by.trim()).length;
+  if(d?.verified_best!==true||!validShipment(summary)||summary.not_planned!==0||
+    summary.total!==total||typeof duration!=="number"||!Number.isFinite(duration)||duration<0)return;
+  liveBest={scope:scopeKey(),summary:{...summary},duration};refreshOverview();
  });
  // Recompute only on actual locale or planning-date changes.
- document.getElementById("ppLanguageSelect")?.addEventListener("change",()=>queueMicrotask(()=>refreshOverview()));
+ document.getElementById("ppLanguageSelect")?.addEventListener("change",scheduleOverview);
  document.getElementById("ppPlanningStartApply")?.addEventListener("click",()=>{
-  lastFull=null;liveShipment=null;rangeText="";paintRange();queueMicrotask(()=>refreshOverview());
+  lastFull=null;lastScope=null;liveBest=null;rangeText="";paintRange();scheduleOverview();
+ });
+ document.getElementById("ppOptimizerStartOver")?.addEventListener("click",()=>{
+  resetScope=scopeKey();lastFull=null;lastScope=null;liveBest=null;refreshOverview();
  });
  refreshOverview();
 }
 info.deadlineSummary=deadlineSummary;
 info.planRange=planRange;
+info.refreshOverview=refreshOverview;
 function layout(){
  const view=document.getElementById("planView");
  if(!view||info.layout)return;
