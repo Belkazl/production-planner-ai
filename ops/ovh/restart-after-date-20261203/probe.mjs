@@ -113,6 +113,24 @@ try{
   console.log("RESTART_DATE_DIAG",label,JSON.stringify(result));return result;
  };
  await diag("before");
+ const source=await page.evaluate(()=>{
+  const keys=["ppPlanningStartDate","ppPlanningStartApply","async function applyPlanningStart","function applyPlanningStart","modelReady=false","modelReady = false","modelReady=true","async function loadModel","async function loadProject","async function openProject","async function fetchModel","async function syncModel","async function applyModel","/api/model","/api/project/model/import","async function saveProject","function restartScope","async function requestFreshReset"];
+  return [...document.scripts].flatMap((script,idx)=>{
+   if(script.id==="ppDateTimeSdkScript")return [];
+   const code=script.textContent||"";
+   const matches=[];
+   for(const key of keys){
+    let pos=-1,count=0;
+    while((pos=code.indexOf(key,pos+1))>=0&&count++<5){
+     const chunk=code.slice(Math.max(0,pos-350),pos+1000);
+     if(!/password|secret|private.key|api.key|database_url|authorization|cookie|Bearer/i.test(chunk))matches.push({key,chunk});
+    }
+   }
+   return matches.length?[{id:script.id,index:idx,length:code.length,matches}]:[];
+  });
+ });
+ for(const script of source)for(const m of script.matches)console.log("RESTART_DATE_CLIENT_SOURCE",JSON.stringify({id:script.id,index:script.index,key:m.key,chunk:m.chunk}));
+
  const date=page.locator("#ppPlanningStartDate");
  const target=await date.evaluate(e=>{const day=new Date(e.value+"T12:00:00");day.setDate(day.getDate()+4);return [day.getFullYear(),String(day.getMonth()+1).padStart(2,"0"),String(day.getDate()).padStart(2,"0")].join("-")});
  await date.evaluate((e,value)=>{e.value=value;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))},target);
@@ -120,12 +138,12 @@ try{
  await diag("edited-before-apply");
  const apply=page.locator("#planView button").filter({hasText:/^(Apply|Применить)$/}).filter({visible:true}).first();
  assert(await apply.isEnabled(),"planning start must become dirty");
+ await page.evaluate(()=>{try{window.__PP_OPTIMIZER_DEPTH__?.set("quick")}catch{}});
  await apply.click();
- await page.waitForTimeout(1600);
- await diag("after-apply");
+ // Do not wait between applying the start and pressing restart. This is the suspected save/readiness race.
  let observed=[];
  page.on("response",async r=>{const path=new URL(r.url()).pathname;if(["/api/optimizer-reset","/api/plan","/api/project/model/import"].includes(path)){let data={};try{data=await r.json()}catch{}observed.push({path,status:r.status(),error:data.error,ok:data.ok,started:data.started});console.log("RESTART_DATE_RESPONSE",JSON.stringify(observed.at(-1)))}});
- await page.evaluate(()=>{try{window.__PP_OPTIMIZER_DEPTH__?.set("quick")}catch{}});
+
  await page.locator("#ppOptimizerStartOver").click({timeout:15000});
  await page.waitForTimeout(2000);
  await diag("after-restart");
