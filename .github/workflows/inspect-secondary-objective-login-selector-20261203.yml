@@ -1,0 +1,44 @@
+name: Inspect LiftOrbit optimizer tie-break and login selector
+on:
+  push:
+    branches: [fix/secondary-objective-and-login-sdk-20261203]
+    paths:
+      - ops/ovh/secondary-objective-and-login-sdk-20261203/inspect.mjs
+      - .github/workflows/inspect-secondary-objective-login-selector-20261203.yml
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Read current OVH source without changing it
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\\n' "$KEY" > "$d/key"
+          printf '%s\\n' "$KH" > "$d/known"
+          chmod 600 "$d/key" "$d/known"
+          unset KEY KH
+          ssh_call(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$@"; }
+          scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$@"; }
+          app=/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current
+          ssh_call "$USER@$HOST" 'set -e; test -f /home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/auth-runtime.js; test -f /home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/python-ga-upstream.mjs; test -f /home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/ga_workers/full_runtime_adapter.py'
+          for f in auth-runtime.js python-ga-upstream.mjs restart-optimizer-ui.js;do scp_call "$USER@$HOST:$app/$f" "$d/$f";done
+          scp_call "$USER@$HOST:$app/ga_workers/full_runtime_adapter.py" "$d/full_runtime_adapter.py"
+          node ops/ovh/secondary-objective-and-login-sdk-20261203/inspect.mjs "$d/auth-runtime.js" "$d/python-ga-upstream.mjs" "$d/full_runtime_adapter.py" "$d/restart-optimizer-ui.js"
