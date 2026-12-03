@@ -32,6 +32,29 @@ async function verifyTimeMenu(page,index){
   assert.match(label.value,/^\d\d$/);
   assert.ok(label.textWidth>=12&&label.textHeight<=24&&label.rowWidth>=100&&label.visibleWidth>=label.textWidth-1,JSON.stringify({metrics:{...metrics,labels:undefined},label}));
  }
+ const searchField=menu.locator('input[role="combobox"]');
+ await searchField.focus();
+ const border=await searchField.evaluate(input=>{
+  const outer=input.closest('[data-variant="outline"][data-has-start-adornment]');
+  if(!outer)throw Error("Official SDK Input.Container not found");
+  const a=getComputedStyle(input),b=getComputedStyle(outer);
+  const widths=s=>[s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth];
+  return {inputBorders:widths(a),inputShadow:a.boxShadow,inputOutline:a.outlineStyle,inputRadius:a.borderRadius,
+    inputBackground:a.backgroundColor,inputPaddingLeft:a.paddingLeft,outerBorders:widths(b),outerOutline:b.outlineStyle,
+    outerShadow:b.boxShadow,outerRadius:b.borderRadius,focused:document.activeElement===input};
+ });
+ assert.ok(border.focused,JSON.stringify(border));
+ assert.deepEqual(border.inputBorders,["0px","0px","0px","0px"],JSON.stringify(border));
+ assert.equal(border.inputShadow,"none",JSON.stringify(border));
+ assert.equal(border.inputOutline,"none",JSON.stringify(border));
+ assert.equal(border.inputRadius,"0px",JSON.stringify(border));
+ assert.equal(border.inputBackground,"rgba(0, 0, 0, 0)",JSON.stringify(border));
+ assert.equal(border.inputPaddingLeft,"0px",JSON.stringify(border));
+ assert.deepEqual(border.outerBorders,["0px","0px","0px","0px"],JSON.stringify(border));
+ assert.equal(border.outerOutline,"none",JSON.stringify(border));
+ assert.equal((border.outerShadow.match(/inset/g)||[]).length,1,JSON.stringify(border));
+ assert.notEqual(border.outerRadius,"0px",JSON.stringify(border));
+ console.log("OPENAI_DATETIME_SEARCH_SINGLE_OUTLINE_PASS",JSON.stringify({index,...border}));
  console.log("OPENAI_DATETIME_NUMERIC_MENU_LAYOUT_PASS",JSON.stringify({...metrics,labels:metrics.labels.slice(0,2)}));
 }
 const origin="https://app.liftorbit.app";
@@ -124,7 +147,7 @@ try{
  await planTime.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
  const fields=await inspect("Plan");assert(fields.some(f=>f.type==="date")&&fields.some(f=>f.type==="time"));
  for(const field of [planDate,planTime])assert.equal(await field.locator('+ .pp-dt-root button[aria-label="Clear current value"]').count(),0,"No clear buttons on planning start");
- assert.equal(await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.version),"openai-apps-sdk-ui-0.2.2-incremental-v3");
+ assert.equal(await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.version),"openai-apps-sdk-ui-0.2.2-incremental-v4");
  await page.waitForTimeout(750);
  const beforeGantt=await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.stats());
  await page.evaluate(async()=>{

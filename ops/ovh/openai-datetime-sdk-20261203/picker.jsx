@@ -270,7 +270,7 @@ function visitInputs(node,fn){
 }
 function start(){
  if(window.__PP_DATE_TIME_SDK__?.installed)return;
- window.__PP_DATE_TIME_SDK__={installed:true,version:"openai-apps-sdk-ui-0.2.2-incremental-v3",
+ window.__PP_DATE_TIME_SDK__={installed:true,version:"openai-apps-sdk-ui-0.2.2-incremental-v4",
   scan:()=>schedule(),stats:()=>({...stats,tracked:tracked.size,active:entries.size}),
   inspect:()=>[...entries.values()].map(e=>({type:e.input.type,id:e.input.id,ready:e.ready,failed:e.failed,value:e.input.value}))};
  resize=new ResizeObserver(records=>{for(const r of records)if(tracked.has(r.target))schedule(r.target)});

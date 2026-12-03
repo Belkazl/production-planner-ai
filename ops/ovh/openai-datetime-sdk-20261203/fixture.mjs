@@ -30,6 +30,29 @@ async function verifyTimeMenu(page,index){
   assert.match(label.value,/^\d\d$/);
   assert.ok(label.textWidth>=12&&label.textHeight<=24&&label.rowWidth>=100&&label.visibleWidth>=label.textWidth-1,JSON.stringify({metrics:{...metrics,labels:undefined},label}));
  }
+ const searchField=menu.locator('input[role="combobox"]');
+ await searchField.focus();
+ const border=await searchField.evaluate(input=>{
+  const outer=input.closest('[data-variant="outline"][data-has-start-adornment]');
+  if(!outer)throw Error("Official SDK Input.Container not found");
+  const a=getComputedStyle(input),b=getComputedStyle(outer);
+  const widths=s=>[s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth];
+  return {inputBorders:widths(a),inputShadow:a.boxShadow,inputOutline:a.outlineStyle,inputRadius:a.borderRadius,
+    inputBackground:a.backgroundColor,inputPaddingLeft:a.paddingLeft,outerBorders:widths(b),outerOutline:b.outlineStyle,
+    outerShadow:b.boxShadow,outerRadius:b.borderRadius,focused:document.activeElement===input};
+ });
+ assert.ok(border.focused,JSON.stringify(border));
+ assert.deepEqual(border.inputBorders,["0px","0px","0px","0px"],JSON.stringify(border));
+ assert.equal(border.inputShadow,"none",JSON.stringify(border));
+ assert.equal(border.inputOutline,"none",JSON.stringify(border));
+ assert.equal(border.inputRadius,"0px",JSON.stringify(border));
+ assert.equal(border.inputBackground,"rgba(0, 0, 0, 0)",JSON.stringify(border));
+ assert.equal(border.inputPaddingLeft,"0px",JSON.stringify(border));
+ assert.deepEqual(border.outerBorders,["0px","0px","0px","0px"],JSON.stringify(border));
+ assert.equal(border.outerOutline,"none",JSON.stringify(border));
+ assert.equal((border.outerShadow.match(/inset/g)||[]).length,1,JSON.stringify(border));
+ assert.notEqual(border.outerRadius,"0px",JSON.stringify(border));
+ console.log("OPENAI_DATETIME_SEARCH_SINGLE_OUTLINE_PASS",JSON.stringify({index,...border}));
  console.log("OPENAI_DATETIME_NUMERIC_MENU_LAYOUT_PASS",JSON.stringify({...metrics,labels:metrics.labels.slice(0,2)}));
 }
 const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
@@ -38,7 +61,7 @@ try{
  const errors=[],messages=[];page.on("pageerror",e=>{errors.push(e.message);console.log("PICKER_PAGE_ERROR",e.stack||e.message)});page.on("console",m=>{if(m.type()==="error")messages.push(m.text().slice(0,500))});
  await page.route("https://datetime-fixture.invalid/",route=>route.fulfill({status:200,contentType:"text/html",body:"<!doctype html><html></html>"}));
  await page.goto("https://datetime-fixture.invalid/");
- await page.setContent('<html lang="en"><head><style>body{font-family:Arial;margin:24px}button{background:red}#untouched{height:31px;background:rgb(10,20,30)}.pp-sdk-InputContainer{border:1px solid red;border-radius:20px;display:inline-flex;width:280px;height:40px}form{display:flex;flex-direction:column;align-items:flex-start;gap:14px}input{width:176px;height:40px}</style></head><body><button id="untouched">Original button</button><form><label>Planning start <input id="date" type="date" value="2026-11-30" min="2026-11-01" max="2026-12-31" required></label><label>Planning time <input id="time" type="time" value="08:00" required></label><div class="pp-sdk-InputContainer"><input id="delivery" type="datetime-local" value="2026-12-02T10:00"></div><input id="disabled" type="time" value="09:00" disabled><input id="range" type="time" value="08:00" min="08:00" max="18:00" step="900"><label>Real planning date <input id="ppPlanningStartDate" type="date" value="2026-11-30"></label><label>Real planning time <input id="ppPlanningStartTime" type="time" value="08:00"></label><div id="dynamic"></div></form></body></html>');
+ await page.setContent('<html lang="en"><head><style>body{font-family:Arial;margin:24px}button{background:red}#untouched{height:31px;background:rgb(10,20,30)}.pp-sdk-InputContainer{border:1px solid red;border-radius:20px;display:inline-flex;width:280px;height:40px}form{display:flex;flex-direction:column;align-items:flex-start;gap:14px}input{width:176px;height:40px}html body input[type=text]{border:1px solid #999!important;border-radius:9999px!important;background:white!important;padding:0 12px!important}html body input[type=text]:focus{box-shadow:0 0 0 1px #999!important;outline:1px solid #999!important}</style></head><body><button id="untouched">Original button</button><form><label>Planning start <input id="date" type="date" value="2026-11-30" min="2026-11-01" max="2026-12-31" required></label><label>Planning time <input id="time" type="time" value="08:00" required></label><div class="pp-sdk-InputContainer"><input id="delivery" type="datetime-local" value="2026-12-02T10:00"></div><input id="disabled" type="time" value="09:00" disabled><input id="range" type="time" value="08:00" min="08:00" max="18:00" step="900"><label>Real planning date <input id="ppPlanningStartDate" type="date" value="2026-11-30"></label><label>Real planning time <input id="ppPlanningStartTime" type="time" value="08:00"></label><div id="dynamic"></div></form></body></html>');
  await page.evaluate(()=>{window.changes=[];for(const name of ["input","change"])document.addEventListener(name,e=>{if(e.target instanceof HTMLInputElement&&e.target.id)window.changes.push([e.target.id,name,e.target.value])});document.querySelector("form").addEventListener("submit",e=>{e.preventDefault();throw Error("Picker submitted the form")})});
  await page.addStyleTag({content:readFileSync(new URL("./dist/sdk-datetime.css",import.meta.url),"utf8")});
  await page.addScriptTag({content:readFileSync(new URL("./dist/sdk-datetime.js",import.meta.url),"utf8")});
