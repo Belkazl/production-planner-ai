@@ -1,8 +1,9 @@
 import React from "react";
 import {Popover as OriginalPopover} from "radix-ui";
 export * from "radix-ui";
-// Keep the library's portal inside an open native modal when needed. Otherwise
-// retain its normal document.body portal, so scrollable tables cannot clip it.
+// Explicit isolated portal containers eliminate the global :has() selector
+// that forced style invalidation across unrelated Gantt DOM changes.
+const containers=new WeakMap();
 let topLayer=null;
 function remember(event){
  const target=event.target;
@@ -10,9 +11,19 @@ function remember(event){
 }
 document.addEventListener("pointerdown",remember,true);
 document.addEventListener("focusin",remember,true);
+function containerFor(parent){
+ let container=containers.get(parent);
+ if(!container?.isConnected){
+  container=document.createElement("div");
+  container.className="pp-dt-portal";
+  container.dataset.theme="light";
+  parent.append(container);
+  containers.set(parent,container);
+ }
+ return container;
+}
 const Portal=props=>{
- const layer=topLayer?.isConnected&&topLayer.matches("dialog:modal,[popover]:popover-open")?topLayer:
-   [...document.querySelectorAll("dialog:modal")].at(-1);
- return React.createElement(OriginalPopover.Portal,{...props,container:props.container||layer||undefined});
+ const layer=topLayer?.isConnected&&topLayer.matches("dialog:modal,[popover]:popover-open")?topLayer:document.querySelector("dialog:modal");
+ return React.createElement(OriginalPopover.Portal,{...props,container:containerFor(props.container||layer||document.body)});
 };
 export const Popover={...OriginalPopover,Portal};

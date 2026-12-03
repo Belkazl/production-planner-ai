@@ -12,14 +12,38 @@ export function injectPickerPage(html,css,js){
  return html.replace(/<\/head\s*>/i,()=>'<style id="ppDateTimeSdkStyle">'+css+'</style></head>')
   .replace(/<\/body\s*>/i,()=>'<script id="ppDateTimeSdkScript">'+js+'</script></body>');
 }
-export const patchPreview=html=>injectPickerPage(html,css,js);
+export function patchPreview(html){
+ if(typeof html!=="string"||!html.includes('id="ppEquipmentSDKScript"'))return html;
+ const oldStyle=/<style id="ppDateTimeSdkStyle">[\s\S]*?<\/style>/g;
+ const oldScript=/<script id="ppDateTimeSdkScript">[\s\S]*?<\/script>/g;
+ if(html.includes('id="ppDateTimeSdkScript"')){
+  assert.equal([...html.matchAll(oldStyle)].length,1,"existing picker stylesheet anchor drift");
+  assert.equal([...html.matchAll(oldScript)].length,1,"existing picker script anchor drift");
+  return html.replace(oldStyle,()=>'<style id="ppDateTimeSdkStyle">'+css+'</style>')
+   .replace(oldScript,()=>'<script id="ppDateTimeSdkScript">'+js+'</script>');
+ }
+ return injectPickerPage(html,css,js);
+}
 export function patchSource(source){
- if(source.includes("/* PP_OPENAI_DATETIME_SDK_V1 */"))return source;
+ const marker="/* PP_OPENAI_DATETIME_SDK_V1 */";
+ const version="/* PP_OPENAI_DATETIME_SDK_INCREMENTAL_V2 */";
+ const cssLine="const ppDateTimeCss=Buffer.from("+JSON.stringify(Buffer.from(css,"utf8").toString("base64"))+",\"base64\").toString(\"utf8\");";
+ const jsLine="const ppDateTimeJs=Buffer.from("+JSON.stringify(Buffer.from(js,"utf8").toString("base64"))+",\"base64\").toString(\"utf8\");";
+ if(source.includes(marker)){
+  for(const key of ["ppDateTimeCss","ppDateTimeJs"]){
+   const re=new RegExp("^const "+key+"=Buffer\\.from\\(\"[A-Za-z0-9+/=]+\",\"base64\"\\)\\.toString\\(\"utf8\"\\);$","gm");
+   assert.equal([...source.matchAll(re)].length,1,"Existing encoded SDK asset anchor drift: "+key);
+   source=source.replace(re,()=>key==="ppDateTimeCss"?cssLine:jsLine);
+  }
+  if(!source.includes(version))source=source.replace(marker,()=>marker+"\n"+version);
+  return source;
+ }
  assert(source.includes("PP_LOGIN_LANGUAGE_SDK_V2")&&source.includes("PP_SHARED_PLANNER_SELECTS_V1"),"Existing authenticated SDK prerequisites absent");
  const anchor="async function ppAuthenticatedHandler(req){";
  assert.equal(source.split(anchor).length,2,"Authenticated handler anchor drift");
  return source.replace(anchor,"async function ppDateTimeOriginalHandler(req){")+"\n"+[
   "/* PP_OPENAI_DATETIME_SDK_V1 */",
+  "/* PP_OPENAI_DATETIME_SDK_INCREMENTAL_V2 */",
   // auth-bridge.ts inserts this entire runtime via String.replace(from,to).
   // Encode the opaque browser assets so replacement-string metacharacters
   // cannot interpolate any pre-authentication server source. Decode once,

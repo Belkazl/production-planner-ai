@@ -7,7 +7,7 @@ try{
  const errors=[],messages=[];page.on("pageerror",e=>{errors.push(e.message);console.log("PICKER_PAGE_ERROR",e.stack||e.message)});page.on("console",m=>{if(m.type()==="error")messages.push(m.text().slice(0,500))});
  await page.route("https://datetime-fixture.invalid/",route=>route.fulfill({status:200,contentType:"text/html",body:"<!doctype html><html></html>"}));
  await page.goto("https://datetime-fixture.invalid/");
- await page.setContent('<html lang="en"><head><style>body{font-family:Arial;margin:24px}button{background:red}#untouched{height:31px;background:rgb(10,20,30)}.pp-sdk-InputContainer{border:1px solid red;border-radius:20px;display:inline-flex;width:280px;height:40px}form{display:flex;flex-direction:column;align-items:flex-start;gap:14px}input{width:176px;height:40px}</style></head><body><button id="untouched">Original button</button><form><label>Planning start <input id="date" type="date" value="2026-11-30" min="2026-11-01" max="2026-12-31" required></label><label>Planning time <input id="time" type="time" value="08:00" required></label><div class="pp-sdk-InputContainer"><input id="delivery" type="datetime-local" value="2026-12-02T10:00"></div><input id="disabled" type="time" value="09:00" disabled><input id="range" type="time" value="08:00" min="08:00" max="18:00" step="900"><div id="dynamic"></div></form></body></html>');
+ await page.setContent('<html lang="en"><head><style>body{font-family:Arial;margin:24px}button{background:red}#untouched{height:31px;background:rgb(10,20,30)}.pp-sdk-InputContainer{border:1px solid red;border-radius:20px;display:inline-flex;width:280px;height:40px}form{display:flex;flex-direction:column;align-items:flex-start;gap:14px}input{width:176px;height:40px}</style></head><body><button id="untouched">Original button</button><form><label>Planning start <input id="date" type="date" value="2026-11-30" min="2026-11-01" max="2026-12-31" required></label><label>Planning time <input id="time" type="time" value="08:00" required></label><div class="pp-sdk-InputContainer"><input id="delivery" type="datetime-local" value="2026-12-02T10:00"></div><input id="disabled" type="time" value="09:00" disabled><input id="range" type="time" value="08:00" min="08:00" max="18:00" step="900"><label>Real planning date <input id="ppPlanningStartDate" type="date" value="2026-11-30"></label><label>Real planning time <input id="ppPlanningStartTime" type="time" value="08:00"></label><div id="dynamic"></div></form></body></html>');
  await page.evaluate(()=>{window.changes=[];for(const name of ["input","change"])document.addEventListener(name,e=>{if(e.target instanceof HTMLInputElement&&e.target.id)window.changes.push([e.target.id,name,e.target.value])});document.querySelector("form").addEventListener("submit",e=>{e.preventDefault();throw Error("Picker submitted the form")})});
  await page.addStyleTag({content:readFileSync(new URL("./dist/sdk-datetime.css",import.meta.url),"utf8")});
  await page.addScriptTag({content:readFileSync(new URL("./dist/sdk-datetime.js",import.meta.url),"utf8")});
@@ -15,9 +15,14 @@ try{
  const date=id=>host(id).locator(".pp-dt-date-trigger");
  const time=id=>host(id).locator(".pp-dt-time-trigger");
  const native=id=>page.locator("#"+id);
- try{await page.waitForFunction(()=>window.__PP_DATE_TIME_SDK__?.inspect().length===5&&window.__PP_DATE_TIME_SDK__.inspect().every(e=>e.ready),null,{timeout:10000})}catch(e){console.log("PICKER_FIXTURE_MOUNT_DIAGNOSTICS",JSON.stringify({errors,messages,dom:await page.evaluate(()=>({state:window.__PP_DATE_TIME_SDK__?.inspect(),inputs:[...document.querySelectorAll("input")].map(i=>({type:i.type,id:i.id,rect:i.getBoundingClientRect().toJSON(),host:i.nextElementSibling?.outerHTML.slice(0,450)}))}))}));throw e}
+ try{await page.waitForFunction(()=>window.__PP_DATE_TIME_SDK__?.inspect().length===7&&window.__PP_DATE_TIME_SDK__.inspect().every(e=>e.ready),null,{timeout:10000})}catch(e){console.log("PICKER_FIXTURE_MOUNT_DIAGNOSTICS",JSON.stringify({errors,messages,dom:await page.evaluate(()=>({state:window.__PP_DATE_TIME_SDK__?.inspect(),inputs:[...document.querySelectorAll("input")].map(i=>({type:i.type,id:i.id,rect:i.getBoundingClientRect().toJSON(),host:i.nextElementSibling?.outerHTML.slice(0,450)}))}))}));throw e}
  assert.equal(await date("date").innerText(),"30.11.2026");
  assert.equal(await time("time").innerText(),"08:00");
+ for(const id of ["ppPlanningStartDate","ppPlanningStartTime"]){
+  assert.equal(await host(id).locator('button[aria-label="Clear current value"]').count(),0,"Mandatory planning controls cannot be cleared");
+ }
+ assert.equal(await date("delivery").locator('button[aria-label="Clear current value"]').count(),1,"Optional date can still be cleared");
+ assert.equal(await time("delivery").locator('button[aria-label="Clear current value"]').count(),0,"Avoid duplicate clear buttons in combined fields");
  assert.equal(await native("date").getAttribute("type"),"date");
  assert.equal(await native("time").getAttribute("type"),"time");
  assert.equal(await native("delivery").getAttribute("type"),"datetime-local");
@@ -73,6 +78,30 @@ try{
  assert.equal(await time("dynamic-time").innerText(),"12:30");
  await page.evaluate(()=>document.getElementById("dynamic").replaceChildren());
  await page.waitForFunction(()=>!window.__PP_DATE_TIME_SDK__.inspect().some(e=>e.id==="dynamic-time"));
+ await page.waitForTimeout(650);
+ const before=await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.stats());
+ const frameTest=await page.evaluate(async()=>{
+  const area=document.createElement("div");area.style.cssText="position:absolute;left:-20000px;top:0;width:800px;height:300px;contain:strict";
+  document.body.append(area);
+  const start=performance.now();
+  for(let f=0;f<18;f++){
+   const fragment=document.createDocumentFragment();
+   for(let i=0;i<650;i++){
+    const bar=document.createElement("div");bar.className="synthetic-gantt-bar";
+    const text=document.createElement("span");text.textContent="OP-"+i;bar.append(text);fragment.append(bar);
+   }
+   area.replaceChildren(fragment);
+   await new Promise(requestAnimationFrame);
+  }
+  area.remove();return {frames:18,mutations:11700,elapsedMs:Math.round(performance.now()-start)};
+ });
+ await page.waitForTimeout(750);
+ const after=await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.stats());
+ assert.equal(before.fullScans,1);
+ assert.equal(after.fullScans,before.fullScans,"No repeated global DOM scans");
+ assert.equal(after.renders,before.renders,"Unrelated Gantt DOM churn must not rerender picker roots");
+ assert.ok(after.checked-before.checked<=2,"Unrelated Gantt DOM changes must not reconcile date/time controls: "+JSON.stringify({before,after}));
+ console.log("OPENAI_DATETIME_GANTT_ISOLATION_PASS",JSON.stringify({frameTest,before,after}));
  assert.deepEqual(errors,[]);
  console.log("OPENAI_SDK_DATETIME_FIXTURE_INTERACTION_AND_NATIVE_VALIDATION_PASS");
 }finally{await browser.close()}

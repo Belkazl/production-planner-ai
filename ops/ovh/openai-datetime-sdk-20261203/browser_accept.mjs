@@ -91,6 +91,26 @@ try{
  await planDate.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
  await planTime.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
  const fields=await inspect("Plan");assert(fields.some(f=>f.type==="date")&&fields.some(f=>f.type==="time"));
+ for(const field of [planDate,planTime])assert.equal(await field.locator('+ .pp-dt-root button[aria-label="Clear current value"]').count(),0,"No clear buttons on planning start");
+ assert.equal(await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.version),"openai-apps-sdk-ui-0.2.2-incremental-v2");
+ await page.waitForTimeout(750);
+ const beforeGantt=await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.stats());
+ await page.evaluate(async()=>{
+  const area=document.createElement("div");area.style.cssText="position:absolute;left:-20000px;top:0;contain:strict;width:600px;height:200px";
+  document.getElementById("planView").append(area);
+  for(let f=0;f<12;f++){
+   const frag=document.createDocumentFragment();
+   for(let i=0;i<500;i++){const bar=document.createElement("span");bar.textContent="QA "+i;frag.append(bar)}
+   area.replaceChildren(frag);await new Promise(requestAnimationFrame);
+  }
+  area.remove();
+ });
+ await page.waitForTimeout(750);
+ const afterGantt=await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.stats());
+ assert.equal(afterGantt.fullScans,beforeGantt.fullScans);
+ assert.equal(afterGantt.renders,beforeGantt.renders);
+ assert.ok(afterGantt.checked-beforeGantt.checked<=4,JSON.stringify({beforeGantt,afterGantt}));
+ console.log("OPENAI_DATETIME_REAL_GANTT_MUTATION_ISOLATION_PASS",JSON.stringify({beforeGantt,afterGantt}));
  // The planner initializes its date/time from the current planning context,
  // not necessarily the synthetic model's historical start date.
  const actualStart=await planDate.inputValue();

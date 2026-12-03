@@ -9,7 +9,7 @@ html body input[data-pp-dt-native="1"]{position:absolute!important;opacity:0!imp
 html body [data-pp-dt-wrapper="1"]{background:transparent!important;box-shadow:none!important;border:0!important;padding:0!important;overflow:visible!important;min-height:40px!important;height:40px!important}
 html body [data-pp-dt-wrapper="1"]::before,html body [data-pp-dt-wrapper="1"]::after{display:none!important}
 [data-pp-dt-wrapper="1"]>.pp-dt-root{width:100%;min-width:0}
-body [data-radix-popper-content-wrapper]{z-index:2147482000!important;color-scheme:light;font:400 14px/20px var(--font-sans,system-ui,sans-serif);color:var(--color-text,#0d0d0d)}
+.pp-dt-portal [data-radix-popper-content-wrapper]{z-index:2147482000!important;color-scheme:light;font:400 14px/20px var(--font-sans,system-ui,sans-serif);color:var(--color-text,#0d0d0d)}
 .pp-dt-time-content{padding:12px;display:flex;flex-direction:column;gap:12px}
 .pp-dt-time-heading{font-size:14px;font-weight:600;line-height:20px}
 .pp-dt-time-select-row{display:flex;gap:8px}
@@ -18,3 +18,9 @@ body [data-radix-popper-content-wrapper]{z-index:2147482000!important;color-sche
 .pp-dt-message,.pp-dt-error{color:var(--color-text-danger,#b42318);font-size:12px;line-height:16px}
 .pp-dt-error{position:absolute;top:100%;left:0;z-index:20;background:var(--color-surface,#fff);padding:4px;border-radius:4px;box-shadow:0 2px 6px #0001}
 @media(max-width:500px){.pp-dt-root{max-width:100%}}
+
+/* Only optional dates retain a compact neutral clear affordance. Mandatory
+   planning start and shift times have no clear action at all. */
+.pp-dt-root button[aria-label="Clear current value"]{box-sizing:border-box!important;flex:0 0 24px!important;width:24px!important;min-width:24px!important;max-width:24px!important;height:24px!important;min-height:24px!important;max-height:24px!important;margin:0!important;padding:0!important;border:0!important;border-radius:9999px!important;box-shadow:none!important;background:transparent!important;color:var(--color-text-secondary,#6b6b6b)!important}
+.pp-dt-root button[aria-label="Clear current value"]:hover{background:var(--color-surface-secondary,#f1f1f1)!important}
+.pp-dt-root button[aria-label="Clear current value"] svg{width:14px!important;height:14px!important}

@@ -11,6 +11,10 @@ import {Clock} from "@openai/apps-sdk-ui/components/Icon";
 
 const SELECTOR='input:is([type="date"],[type="time"],[type="datetime-local"])';
 const entries=new Map();
+const tracked=new Set(),dirty=new Set(),hostOwners=new WeakMap(),observedValues=new WeakMap();
+const stats={fullScans:0,reconciles:0,checked:0,renders:0,mounts:0,retired:0};
+const isPickerInput=node=>node instanceof HTMLInputElement&&node.matches(SELECTOR);
+const mustKeepValue=input=>input.required||/^ppPlanningStart(Date|Time)$/.test(input.id)||!!input.closest("[data-pp-weekly-calendar]");
 const pad=n=>String(n).padStart(2,"0");
 const options=n=>Array.from({length:n},(_,i)=>({label:pad(i),value:pad(i)}));
 const hours=options(24),minutes=options(60);
@@ -33,7 +37,7 @@ function accessibleName(input,lang){
 function getSnapshot(input){
  const lang=locale();
  const disabled=input.matches(":disabled")||input.readOnly;
- return {value:input.value,type:input.type,min:input.min,max:input.max,step:input.step,required:input.required,
+ return {value:input.value,type:input.type,min:input.min,max:input.max,step:input.step,required:mustKeepValue(input),
   disabled,lang,name:accessibleName(input,lang)};
 }
 function TimePicker({id,value,disabled,clearable,lang,name,seconds,onChange}){
@@ -102,7 +106,7 @@ function Picker({entry,snapshot}){
   const probe=input.cloneNode(false);
   probe.value=next;
   // Validate using the native control's actual type, step, range and required rules.
-  if((next&&probe.value==="")||!probe.validity.valid){
+  if((!next&&required)||(next&&probe.value==="")||!probe.validity.valid){
    setError(ru(lang)?"Недопустимое значение.":"Choose a valid value.");
    return false;
   }
@@ -113,7 +117,7 @@ function Picker({entry,snapshot}){
    input.dispatchEvent(new Event("input",{bubbles:true}));
    input.dispatchEvent(new Event("change",{bubbles:true}));
   }
-  schedule();
+  schedule(input);
   return true;
  }
  function chooseDate(next){
@@ -147,7 +151,7 @@ function Picker({entry,snapshot}){
    size="xl" variant="outline" pill block disabled={disabled} clearable={!required}
    placeholder="DD.MM.YYYY" triggerDateFormat="dd.MM.yyyy" triggerClassName="pp-dt-date-trigger"
    triggerShowIcon dropdownIconType="none" align="start"/>}
-  {hasTime&&<TimePicker id={id+"-time"} value={time} disabled={disabled} clearable={!required}
+  {hasTime&&<TimePicker id={id+"-time"} value={time} disabled={disabled} clearable={!required&&!combined}
    lang={lang} name={combined?name+" · "+(ru(lang)?"Время":"Time"):name}
    seconds={withSeconds} onChange={chooseTime}/>}
   {error&&<span role="alert" className="pp-dt-error">{error}</span>}
@@ -159,7 +163,7 @@ class PickerBoundary extends React.Component{
  componentDidCatch(error){console.error("PP_DATE_TIME_SDK_RENDER_FAILED",String(error));this.props.entry.failed=true;restoreNative(this.props.entry)}
  render(){return this.state.failed?null:this.props.children}
 }
-let serial=0,queued=false,observer=null,timer=null;
+let serial=0,queued=false,observer=null,resize=null,timer=null;
 function restoreNative(entry){
  const {input,host,wrapper}=entry;
  delete input.dataset.ppDtNative;
@@ -176,8 +180,10 @@ function retire(entry){
  entry.input.removeEventListener("click",entry.nativeClick);
  entry.input.removeEventListener("focus",entry.nativeFocus);
  try{entry.root.unmount()}catch{}
+ hostOwners.delete(entry.host);
  entry.host.remove();
  entries.delete(entry.input);
+ stats.retired++;
 }
 function nativeVisible(input){
  return input.isConnected&&!input.hidden&&getComputedStyle(input).display!=="none"&&
@@ -199,53 +205,106 @@ function mount(input){
  input.addEventListener("click",entry.nativeClick);
  input.addEventListener("focus",entry.nativeFocus);
  input.addEventListener("invalid",entry.invalid);
+ hostOwners.set(host,input);
  input.after(host);
  entry.root=createRoot(host);
  entries.set(input,entry);
+ stats.mounts++;
  return entry;
 }
 function sync(){
  queued=false;
- for(const entry of [...entries.values()]){
-  if(!entry.input.isConnected||!entry.input.matches(SELECTOR)||entry.host.dataset.kind!==entry.input.type){retire(entry);continue}
-  if(entry.failed)continue;
-  const parent=entry.input.parentElement;
-  const wrapper=parent?.classList.contains("pp-sdk-InputContainer")?parent:null;
+ const work=[...dirty];dirty.clear();
+ if(!work.length)return;
+ stats.reconciles++;
+ for(const input of work){
+  stats.checked++;
+  let entry=entries.get(input);
+  if(!input.isConnected||!isPickerInput(input)){
+   if(entry)retire(entry);
+   tracked.delete(input);resize?.unobserve(input);observedValues.delete(input);
+   continue;
+  }
+  observedValues.set(input,input.value);
+  if(entry&&entry.host.dataset.kind!==input.type){retire(entry);entry=null}
+  if(entry?.failed)continue;
+  const visible=nativeVisible(input);
+  if(!visible){if(entry&&!entry.host.hidden)entry.host.hidden=true;continue}
+  if(!entry)entry=mount(input);
+  const parent=input.parentElement,wrapper=parent?.classList.contains("pp-sdk-InputContainer")?parent:null;
   if(entry.wrapper!==wrapper){
    if(entry.wrapper)delete entry.wrapper.dataset.ppDtWrapper;
    entry.wrapper=wrapper;
    if(wrapper&&entry.ready)wrapper.dataset.ppDtWrapper="1";
   }
-  if(entry.input.nextElementSibling!==entry.host)entry.input.after(entry.host);
-  const hidden=!nativeVisible(entry.input);
-  if(entry.host.hidden!==hidden)entry.host.hidden=hidden;
-  if(hidden)continue;
-  const snapshot=getSnapshot(entry.input),signature=JSON.stringify(snapshot);
+  if(input.nextElementSibling!==entry.host)input.after(entry.host);
+  if(entry.host.hidden)entry.host.hidden=false;
+  const snapshot=getSnapshot(input),signature=JSON.stringify(snapshot);
   if(signature!==entry.signature){
-   entry.signature=signature;
+   entry.signature=signature;stats.renders++;
    entry.root.render(<PickerBoundary entry={entry}><Picker entry={entry} snapshot={snapshot}/></PickerBoundary>);
   }
  }
- for(const input of document.querySelectorAll(SELECTOR)){
-  if(entries.has(input)||!nativeVisible(input))continue;
-  const entry=mount(input),snapshot=getSnapshot(input);
-  entry.signature=JSON.stringify(snapshot);
-  entry.root.render(<PickerBoundary entry={entry}><Picker entry={entry} snapshot={snapshot}/></PickerBoundary>);
- }
 }
-function schedule(){if(!queued){queued=true;requestAnimationFrame(sync)}}
-function relevant(node){return node?.nodeType===1&&(node.matches?.(SELECTOR)||node.querySelector?.(SELECTOR))}
+function schedule(input){
+ if(input)dirty.add(input);else for(const i of tracked)dirty.add(i);
+ if(dirty.size&&!queued){queued=true;requestAnimationFrame(sync)}
+}
+function track(input){
+ if(!isPickerInput(input))return;
+ if(!tracked.has(input)){
+  tracked.add(input);observedValues.set(input,input.value);
+  resize?.observe(input);
+ }
+ schedule(input);
+}
+function visitInputs(node,fn){
+ if(!(node instanceof Element))return;
+ if(isPickerInput(node)){fn(node);return}
+ // Unrelated chart bars and labels are leaf elements. Do not query their
+ // subtrees, and never query the entire document after initialization.
+ if(node.childElementCount===0||node.classList.contains("pp-dt-root")||node.classList.contains("pp-dt-portal"))return;
+ for(const el of node.getElementsByTagName("input"))if(isPickerInput(el))fn(el);
+}
 function start(){
  if(window.__PP_DATE_TIME_SDK__?.installed)return;
- window.__PP_DATE_TIME_SDK__={installed:true,version:"openai-apps-sdk-ui-0.2.2",scan:schedule,
+ window.__PP_DATE_TIME_SDK__={installed:true,version:"openai-apps-sdk-ui-0.2.2-incremental-v2",
+  scan:()=>schedule(),stats:()=>({...stats,tracked:tracked.size,active:entries.size}),
   inspect:()=>[...entries.values()].map(e=>({type:e.input.type,id:e.input.id,ready:e.ready,failed:e.failed,value:e.input.value}))};
+ resize=new ResizeObserver(records=>{for(const r of records)if(tracked.has(r.target))schedule(r.target)});
  observer=new MutationObserver(records=>{
-  if(records.some(m=>m.type==="attributes"?m.target.matches?.(SELECTOR)||m.attributeName==="lang":
-     [...m.addedNodes,...m.removedNodes].some(relevant)))schedule();
+  for(const m of records){
+   if(m.type==="attributes"){
+    const input=m.target;
+    if(m.attributeName==="lang"&&input===document.documentElement){schedule();continue}
+    if(isPickerInput(input))track(input);
+    else if(tracked.has(input))schedule(input);
+    else if(input.tagName==="FIELDSET"&&m.attributeName==="disabled")visitInputs(input,track);
+    continue;
+   }
+   if(m.target instanceof Element&&m.target.closest(".pp-dt-root,.pp-dt-portal"))continue;
+   for(const node of m.addedNodes)visitInputs(node,track);
+   for(const node of m.removedNodes){
+    if(node instanceof Element&&hostOwners.has(node))schedule(hostOwners.get(node));
+    visitInputs(node,input=>{if(tracked.has(input))schedule(input)});
+   }
+  }
  });
  observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["type","disabled","readonly","min","max","step","required","value","hidden","lang"]});
- for(const name of ["input","change","reset","visibilitychange"])document.addEventListener(name,schedule,true);
- timer=setInterval(()=>{if(!document.hidden)schedule()},500);
- schedule();
+ for(const name of ["input","change"])document.addEventListener(name,event=>{
+  if(isPickerInput(event.target))track(event.target);
+  else if(event.target?.id==="ppLanguageSelect")schedule();
+ },true);
+ document.addEventListener("reset",()=>requestAnimationFrame(()=>schedule()),true);
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)schedule()});
+ // Existing app code sometimes sets input.value without dispatching events.
+ // Poll only the already-known value strings; no selector, style or layout
+ // queries and no React updates when values remain unchanged.
+ timer=setInterval(()=>{
+  if(document.hidden)return;
+  for(const input of tracked)if(!input.isConnected||input.value!==observedValues.get(input))schedule(input);
+ },500);
+ stats.fullScans++;
+ for(const input of document.querySelectorAll(SELECTOR))track(input);
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start,{once:true});else start();
