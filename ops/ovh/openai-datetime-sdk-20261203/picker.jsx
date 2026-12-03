@@ -18,6 +18,7 @@ const mustKeepValue=input=>input.required||/^ppPlanningStart(Date|Time)$/.test(i
 const pad=n=>String(n).padStart(2,"0");
 const options=n=>Array.from({length:n},(_,i)=>({label:pad(i),value:pad(i)}));
 const hours=options(24),minutes=options(60);
+const TimeOption=({label})=><span className="pp-dt-time-option-label">{label}</span>;
 const locale=()=>/^ru/i.test(document.getElementById("ppLanguageSelect")?.value||document.documentElement.lang)?"ru":"en-GB";
 const ru=lang=>lang==="ru";
 const localDate=lang=>DateTime.local().setLocale(lang).toISODate();
@@ -78,7 +79,8 @@ function TimePicker({id,value,disabled,clearable,lang,name,seconds,onChange}){
        <Select id={id+"-part-"+index} options={index===0?hours:minutes}
         value={draft[index]} onChange={option=>setDraft(old=>old.map((x,i)=>i===index?option.value:x))}
         size="xl" variant="outline" pill block dropdownIconType="chevronDown"
-        listMinWidth={94} listMaxWidth={180} triggerClassName={"pp-dt-time-part-"+index}
+        listWidth={180} listMinWidth={180} listMaxWidth={180} align="start" alignOffset={0}
+        optionClassName="pp-dt-time-option" OptionView={TimeOption} triggerClassName={"pp-dt-time-part-"+index}
         searchPlaceholder={ru(lang)?"Поиск":"Search"}/>
       </div>
      )}
@@ -268,7 +270,7 @@ function visitInputs(node,fn){
 }
 function start(){
  if(window.__PP_DATE_TIME_SDK__?.installed)return;
- window.__PP_DATE_TIME_SDK__={installed:true,version:"openai-apps-sdk-ui-0.2.2-incremental-v2",
+ window.__PP_DATE_TIME_SDK__={installed:true,version:"openai-apps-sdk-ui-0.2.2-incremental-v3",
   scan:()=>schedule(),stats:()=>({...stats,tracked:tracked.size,active:entries.size}),
   inspect:()=>[...entries.values()].map(e=>({type:e.input.type,id:e.input.id,ready:e.ready,failed:e.failed,value:e.input.value}))};
  resize=new ResizeObserver(records=>{for(const r of records)if(tracked.has(r.target))schedule(r.target)});

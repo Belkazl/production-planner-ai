@@ -26,4 +26,12 @@ const Portal=props=>{
  const layer=topLayer?.isConnected&&topLayer.matches("dialog:modal,[popover]:popover-open")?topLayer:document.querySelector("dialog:modal");
  return React.createElement(OriginalPopover.Portal,{...props,container:containerFor(props.container||layer||document.body)});
 };
-export const Popover={...OriginalPopover,Portal};
+// Only SDK numeric Select menus pass these custom properties. Mark their
+// popup content explicitly so integration CSS never affects other popovers.
+const Content=React.forwardRef((props,ref)=>{
+ const numeric=props.style&&Object.keys(props.style).some(k=>k.startsWith("--select-list-"));
+ return React.createElement(OriginalPopover.Content,{
+  ...props,ref,className:[props.className,numeric?"pp-dt-time-options-menu":null].filter(Boolean).join(" ")
+ });
+});
+export const Popover={...OriginalPopover,Portal,Content};

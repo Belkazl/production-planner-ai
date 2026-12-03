@@ -1,6 +1,37 @@
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
 import {readFileSync} from "node:fs";
+async function verifyTimeMenu(page,index){
+ const menu=page.locator(".pp-dt-time-options-menu:visible");
+ await menu.waitFor({state:"visible"});
+ const metrics=await menu.evaluate((el,index)=>{
+  const box=el.getBoundingClientRect();
+  const search=el.querySelector('input[role="combobox"]');
+  const options=[...el.querySelectorAll(".pp-dt-time-option")];
+  const labels=options.map(o=>{
+   const label=o.querySelector(".pp-dt-time-option-label");
+   const range=document.createRange();range.selectNodeContents(label);
+   const text=range.getBoundingClientRect(),outer=o.getBoundingClientRect();
+   let left=box.left,right=box.right;
+   for(let p=label.parentElement;p&&p!==el;p=p.parentElement){
+    const c=getComputedStyle(p),r=p.getBoundingClientRect();
+    if(/hidden|clip|auto|scroll/.test(c.overflowX)){left=Math.max(left,r.left+p.clientLeft);right=Math.min(right,r.left+p.clientLeft+p.clientWidth)}
+   }
+   return {value:label.textContent,visibleWidth:Math.max(0,Math.min(text.right,right)-Math.max(text.left,left)),textWidth:text.width,textHeight:text.height,rowWidth:outer.width};
+  });
+  const list=options[0]?.parentElement;
+  return {index,width:box.width,search:search?.getBoundingClientRect().width,count:labels.length,scrollWidth:list?.scrollWidth,clientWidth:list?.clientWidth,labels};
+ },index);
+ assert.equal(metrics.count,index===0?24:60,JSON.stringify(metrics));
+ assert.ok(metrics.width>=179&&metrics.width<=181,JSON.stringify(metrics));
+ assert.ok(metrics.search>=60,JSON.stringify(metrics));
+ assert.ok(metrics.scrollWidth<=metrics.clientWidth+1,JSON.stringify(metrics));
+ for(const label of metrics.labels){
+  assert.match(label.value,/^\d\d$/);
+  assert.ok(label.textWidth>=12&&label.textHeight<=24&&label.rowWidth>=100&&label.visibleWidth>=label.textWidth-1,JSON.stringify({metrics:{...metrics,labels:undefined},label}));
+ }
+ console.log("OPENAI_DATETIME_NUMERIC_MENU_LAYOUT_PASS",JSON.stringify({...metrics,labels:metrics.labels.slice(0,2)}));
+}
 const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
 try{
  const page=await browser.newPage({viewport:{width:1200,height:850},timezoneId:"Europe/Ljubljana",locale:"en-US"});
@@ -44,6 +75,7 @@ try{
  async function choosePart(index,v){
   const part=page.locator(".pp-dt-time-part-"+index+":visible");
   await part.click();
+  await verifyTimeMenu(page,index);
   const option=page.getByRole("option",{name:v,exact:true}).filter({visible:true});
   await option.click();
   await page.waitForFunction(({index,v})=>document.querySelector(".pp-dt-time-part-"+index)?.textContent.trim()===v,{index,v});

@@ -3,6 +3,37 @@ import {chromium} from "playwright-core";
 import {randomUUID,randomBytes} from "node:crypto";
 import {readFileSync,writeFileSync,existsSync} from "node:fs";
 import {patchPreview} from "./patch.mjs";
+async function verifyTimeMenu(page,index){
+ const menu=page.locator(".pp-dt-time-options-menu:visible");
+ await menu.waitFor({state:"visible"});
+ const metrics=await menu.evaluate((el,index)=>{
+  const box=el.getBoundingClientRect();
+  const search=el.querySelector('input[role="combobox"]');
+  const options=[...el.querySelectorAll(".pp-dt-time-option")];
+  const labels=options.map(o=>{
+   const label=o.querySelector(".pp-dt-time-option-label");
+   const range=document.createRange();range.selectNodeContents(label);
+   const text=range.getBoundingClientRect(),outer=o.getBoundingClientRect();
+   let left=box.left,right=box.right;
+   for(let p=label.parentElement;p&&p!==el;p=p.parentElement){
+    const c=getComputedStyle(p),r=p.getBoundingClientRect();
+    if(/hidden|clip|auto|scroll/.test(c.overflowX)){left=Math.max(left,r.left+p.clientLeft);right=Math.min(right,r.left+p.clientLeft+p.clientWidth)}
+   }
+   return {value:label.textContent,visibleWidth:Math.max(0,Math.min(text.right,right)-Math.max(text.left,left)),textWidth:text.width,textHeight:text.height,rowWidth:outer.width};
+  });
+  const list=options[0]?.parentElement;
+  return {index,width:box.width,search:search?.getBoundingClientRect().width,count:labels.length,scrollWidth:list?.scrollWidth,clientWidth:list?.clientWidth,labels};
+ },index);
+ assert.equal(metrics.count,index===0?24:60,JSON.stringify(metrics));
+ assert.ok(metrics.width>=179&&metrics.width<=181,JSON.stringify(metrics));
+ assert.ok(metrics.search>=60,JSON.stringify(metrics));
+ assert.ok(metrics.scrollWidth<=metrics.clientWidth+1,JSON.stringify(metrics));
+ for(const label of metrics.labels){
+  assert.match(label.value,/^\d\d$/);
+  assert.ok(label.textWidth>=12&&label.textHeight<=24&&label.rowWidth>=100&&label.visibleWidth>=label.textWidth-1,JSON.stringify({metrics:{...metrics,labels:undefined},label}));
+ }
+ console.log("OPENAI_DATETIME_NUMERIC_MENU_LAYOUT_PASS",JSON.stringify({...metrics,labels:metrics.labels.slice(0,2)}));
+}
 const origin="https://app.liftorbit.app";
 const candidate=process.argv.includes("--candidate");
 const session=process.env.PP_DATETIME_QA_SESSION;
@@ -79,6 +110,7 @@ try{
   const panel=page.locator(".pp-dt-time-panel:visible");await panel.waitFor({state:"visible"});
   for(const [index,v] of [[0,h],[1,m]]){
    await panel.locator(".pp-dt-time-part-"+index).click();
+   await verifyTimeMenu(page,index);
    await page.getByRole("option",{name:v,exact:true}).filter({visible:true}).click();
    await page.waitForFunction(({index,v})=>document.querySelector(".pp-dt-time-panel .pp-dt-time-part-"+index)?.textContent.trim()===v,{index,v});
   }
@@ -92,7 +124,7 @@ try{
  await planTime.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
  const fields=await inspect("Plan");assert(fields.some(f=>f.type==="date")&&fields.some(f=>f.type==="time"));
  for(const field of [planDate,planTime])assert.equal(await field.locator('+ .pp-dt-root button[aria-label="Clear current value"]').count(),0,"No clear buttons on planning start");
- assert.equal(await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.version),"openai-apps-sdk-ui-0.2.2-incremental-v2");
+ assert.equal(await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.version),"openai-apps-sdk-ui-0.2.2-incremental-v3");
  await page.waitForTimeout(750);
  const beforeGantt=await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.stats());
  await page.evaluate(async()=>{
