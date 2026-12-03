@@ -155,11 +155,11 @@ if "PP_LEXICOGRAPHIC_RANK_V1" not in s:
     s=once(s,old,old[:-1]+",job.priorityOrder||ppPriorityNormalize(remoteBest?.optimization_priorities))")
     old="compareNative(checked,stoppedBest,stopObjective,stoppedModel,job.continuationFloor)"
     s=once(s,old,old[:-1]+",job.priorityOrder||ppPriorityNormalize(checked?.optimization_priorities))")
-    for scope in ("fresh","model"):
-        old=f"state.result=keepNativeIncumbent(keepNativeIncumbent(finalPlan,state.continuationFloor,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor),state.best,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor);"
+    for scope,assignment,retained in (("fresh","state.result","state.result"),("model","const retained","retained")):
+        old=f"{assignment}=keepNativeIncumbent(keepNativeIncumbent(finalPlan,state.continuationFloor,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor),state.best,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor);"
         new=f"""if(!state.priorityOrder)state.priorityOrder=ppPriorityNormalize(finalPlan?.optimization_priorities||selected?.optimization_priorities);
-          state.result=keepNativeIncumbent(keepNativeIncumbent(finalPlan,state.continuationFloor,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor,state.priorityOrder),state.best,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor,state.priorityOrder);
-          if(state.priorityOrder)state.result.optimization_priorities=state.priorityOrder.slice();"""
+          {assignment}=keepNativeIncumbent(keepNativeIncumbent(finalPlan,state.continuationFloor,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor,state.priorityOrder),state.best,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor,state.priorityOrder);
+          if(state.priorityOrder&&{retained}){retained}.optimization_priorities=state.priorityOrder.slice();"""
         s=once(s,old,new)
     # Carry the priority through both the progress and SSE reader. Preserve
     # the exact old wire format for old clients and test fixtures.
