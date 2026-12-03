@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import {css,loginSdkCss,loginSdkScript,patchPage,patchSource} from "./patch.mjs";
+function legacyPatchPage(html,style){
+ if(typeof html!=="string"||html.includes("PP_LOGIN_PLAN_OPENAI_STYLE_V1"))return html;
+ const match=html.match(/<\/head\s*>/i);
+ if(!match)throw Error("Authenticated HTML head anchor missing");
+ return html.slice(0,match.index)+'<style id="ppLoginPlanOpenAiStyle">'+style+"</style>"+html.slice(match.index);
+}
 const html='<!doctype html><html><head><title>LiftOrbit</title></head><body><div class="box"><button class="go">Sign in</button></div><div id="planView"><button id="ppOptimizerStartOver">Start optimization again</button></div></body></html>';
 const out=patchPage(html,css,loginSdkCss,loginSdkScript);
 assert.ok(out.includes('id="ppLoginPlanOpenAiStyle"'));
@@ -34,4 +40,23 @@ assert.equal(page.headers.get("content-length"),null);
 const api=await handler(new Request("https://app.liftorbit.app/api/auth/me"));
 assert.equal((await api.text()).includes("PP_LOGIN_PLAN_OPENAI_STYLE_V1"),false);
 assert.equal(api.headers.get("content-length"),"44");
+// The production login HTML is emitted before localization inserts its language select.
+const rawLogin='<html><head></head><body><div class="box"><div id="loginPanel"></div></div></body></html>';
+const rawOut=patchPage(rawLogin,css,loginSdkCss,loginSdkScript);
+assert.ok(rawOut.includes('id="ppLoginLanguageSdkStyle"'));
+assert.ok(rawOut.includes('id="ppLoginLanguageSdkScript"'));
+// A previous V1 release must be upgraded instead of treated as already current.
+const oldFixtureSource=source.replace("async function ppAuthenticatedHandler(req){","async function ppOpenAiLoginPlanOriginalHandler(req){")+
+ "\n/* PP_LOGIN_PLAN_OPENAI_STYLE_V1 */\nconst ppLoginPlanOpenAiCss="+JSON.stringify(css)+";\nconst ppLoginPlanOpenAiPatch="+legacyPatchPage.toString()+";\n\n"+
+ "async function ppAuthenticatedHandler(req){\n const response=await ppOpenAiLoginPlanOriginalHandler(req);\n const html=await response.text();\n const output=ppLoginPlanOpenAiPatch(html,ppLoginPlanOpenAiCss);\n return new Response(output,{headers:response.headers});\n}";
+const upgraded=patchSource(oldFixtureSource);
+assert.ok(upgraded.includes("/* PP_LOGIN_LANGUAGE_SDK_V2 */"));
+assert.notEqual(upgraded,oldFixtureSource);
+assert.equal(patchSource(upgraded),upgraded);
+const upgradedHandler=new Function(upgraded+";return ppAuthenticatedHandler;")();
+assert.ok((await (await upgradedHandler(new Request("https://app.liftorbit.app/"))).text()).includes('id="ppLoginLanguageSdkScript"'));
+const legacyStyled=legacyPatchPage(rawLogin,css);
+const upgradedHtml=patchPage(legacyStyled,css,loginSdkCss,loginSdkScript);
+assert.equal(upgradedHtml.split('id="ppLoginPlanOpenAiStyle"').length,2);
+assert.ok(upgradedHtml.includes('id="ppLoginLanguageSdkScript"'));
 console.log("LOGIN_PLAN_OPENAI_STYLE_UNIT_PASS");

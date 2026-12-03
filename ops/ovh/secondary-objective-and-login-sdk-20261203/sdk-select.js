@@ -1,4 +1,5 @@
-(function installLoginLanguageSdkSelect(){
+(function(){
+ function installLoginLanguageSdkSelect(){
  "use strict";
  if(window.__PP_LOGIN_LANGUAGE_SDK_SELECT__)return;
  const select=document.getElementById("ppLanguageSelect");
@@ -135,4 +136,14 @@
  window.addEventListener("scroll",()=>{if(isOpen)position()},{passive:true,capture:true});
  select.addEventListener("change",refresh);
  buildOptions();
+ }
+ installLoginLanguageSdkSelect();
+ if(!window.__PP_LOGIN_LANGUAGE_SDK_SELECT__){
+  const observer=new MutationObserver(()=>{
+   installLoginLanguageSdkSelect();
+   if(window.__PP_LOGIN_LANGUAGE_SDK_SELECT__)observer.disconnect();
+  });
+  observer.observe(document.documentElement,{childList:true,subtree:true});
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>{installLoginLanguageSdkSelect();if(window.__PP_LOGIN_LANGUAGE_SDK_SELECT__)observer.disconnect()},{once:true});
+ }
 })();

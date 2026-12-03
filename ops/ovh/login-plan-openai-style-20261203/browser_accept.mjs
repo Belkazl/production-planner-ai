@@ -9,6 +9,7 @@ try{
  const page=await browser.newPage({viewport:{width:1600,height:950}});
  page.on("pageerror",e=>errors.push(String(e).slice(0,240)));
  await page.goto(origin+"/?openai-style-qa=20261203",{waitUntil:"domcontentloaded",timeout:45000});
+ await page.locator("#pp-sdk-login-language-trigger").waitFor({state:"visible",timeout:20000});
  const login=await page.locator(".box").evaluate(el=>{
   const style=getComputedStyle(el),body=getComputedStyle(document.body),button=el.querySelector(".go"),input=el.querySelector("input:not([type=checkbox])"),select=el.querySelector("#ppLanguageSelect"),trigger=select?.nextElementSibling;
   const ts=trigger?getComputedStyle(trigger):null,tr=trigger?.getBoundingClientRect();
