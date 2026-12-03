@@ -1,0 +1,39 @@
+name: LiftOrbit retain actual best feasible plan on equal primary metric
+on:
+  push:
+    branches: [main, fix/ga-worker-secondary-tiebreak-20261203]
+    paths:
+      - ops/ovh/ga-worker-secondary-tiebreak-20261203/**
+      - .github/workflows/release-ga-worker-secondary-tiebreak-20261203.yml
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Verify the exact reported equal-duration regression
+        run: |
+          bash -n ops/ovh/ga-worker-secondary-tiebreak-20261203/release.sh
+          python3 -m py_compile ops/ovh/ga-worker-secondary-tiebreak-20261203/{selection,patch,test,live}.py
+          python3 ops/ovh/ga-worker-secondary-tiebreak-20261203/test.py
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Patch real optimizer incumbent selection, verify terminal plan and rollback if needed
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/ga-worker-secondary-tiebreak-20261203/release.sh
