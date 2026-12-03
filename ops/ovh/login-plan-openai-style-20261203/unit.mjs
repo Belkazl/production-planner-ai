@@ -19,7 +19,7 @@ const appHtml='<html><head></head><body><div id="ppProtectedAccount"><select id=
 const appOut=patchPage(appHtml,css,loginSdkCss,loginSdkScript);
 assert.ok(!appOut.includes('id="ppLoginLanguageSdkStyle"'),"Authenticated app keeps its existing shared SDK selector");
 assert.throws(()=>patchPage("<html><body></body></html>",css,loginSdkCss,loginSdkScript),/head anchor/);
-const source='async function ppAuthenticatedHandler(req){const url=new URL(req.url);return new Response("<html><head></head><body><div class=\\"box\\"><label class=\\"pp-language-control\\"><select id=\\"ppLanguageSelect\\"></select></label></div></body></html>",{headers:{"content-type":"text/html; charset=utf-8","content-length":"44"}})}';
+const source='async function ppAuthenticatedHandler(req){const url=new URL(req.url);return new Response("<html><head></head><body><div class=\"box\"><label class=\"pp-language-control\"><select id=\"ppLanguageSelect\"></select></label></div></body></html>",{headers:{"content-type":"text/html; charset=utf-8","content-length":"44"}})}';
 const patched=patchSource(source);
 assert.ok(patched.includes("ppOpenAiLoginPlanOriginalHandler"));
 assert.equal(patchSource(patched),patched,"Server source patch is idempotent");
