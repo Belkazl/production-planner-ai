@@ -16,7 +16,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: \${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'liftorbit-production-etalon-repair' || format('liftorbit-login-sdk-ga-check-{0}', github.ref) }}
+  group: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'liftorbit-production-etalon-repair' || format('liftorbit-login-sdk-ga-check-{0}', github.ref) }}
   cancel-in-progress: false
 jobs:
   verify:
@@ -47,10 +47,10 @@ jobs:
         with: {node-version: '22'}
       - name: Patch the exact live OVH source without installing it
         env:
-          DEPLOY_HOST: \${{ vars.OVH_HOST }}
-          DEPLOY_USER: \${{ vars.OVH_USER }}
-          DEPLOY_KEY: \${{ secrets.OVH_SSH_PRIVATE_KEY }}
-          DEPLOY_KNOWN_HOSTS: \${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -58,7 +58,6 @@ jobs:
           test "$DEPLOY_USER" = liftorbit-ci
           umask 077
           d=$(mktemp -d)
-          trap 'rm -rf "$d" || true' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$d/key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$d/known"
           chmod 600 "$d/key" "$d/known"
@@ -89,8 +88,8 @@ jobs:
       - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
       - name: Install and verify login SDK and optimizer tie-break on OVH
         env:
-          DEPLOY_HOST: \${{ vars.OVH_HOST }}
-          DEPLOY_USER: \${{ vars.OVH_USER }}
-          DEPLOY_KEY: \${{ secrets.OVH_SSH_PRIVATE_KEY }}
-          DEPLOY_KNOWN_HOSTS: \${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
         run: bash ops/ovh/secondary-objective-and-login-sdk-20261203/release.sh
