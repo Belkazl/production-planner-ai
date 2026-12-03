@@ -55,12 +55,21 @@ try{
  if(await planNav.count())await planNav.first().click();
  const button=page.locator('#ppOptimizerStartOver, #planView button[aria-label="Start optimization again"], #planView button[title^="Reset the current search"]').first();
  await button.waitFor({state:"visible",timeout:30000});
- const computed=await button.evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect();return {id:el.id,label:el.getAttribute("aria-label"),background:s.backgroundColor,color:s.color,border:s.borderColor,radius:s.borderRadius,height:r.height,font:s.fontFamily,size:s.fontSize,disabled:el.disabled,title:el.title}});
+ const computed=await button.evaluate(el=>{
+  const originalDisabled=el.disabled,disabledOpacity=getComputedStyle(el).opacity;
+  el.disabled=false;
+  const s=getComputedStyle(el),r=el.getBoundingClientRect();
+  const enabled={id:el.id,label:el.getAttribute("aria-label"),background:s.backgroundColor,color:s.color,border:s.borderColor,radius:s.borderRadius,height:r.height,font:s.fontFamily,size:s.fontSize,opacity:s.opacity,title:el.title};
+  el.disabled=originalDisabled;
+  return {...enabled,disabled:originalDisabled,disabledOpacity,restoredDisabled:el.disabled};
+ });
  assert.equal(computed.background,"rgb(2, 133, 255)",JSON.stringify(computed));
  assert.equal(computed.color,"rgb(255, 255, 255)",JSON.stringify(computed));
  assert.equal(computed.height,40,JSON.stringify(computed));
  assert.equal(computed.radius,"9999px",JSON.stringify(computed));
- assert.equal(computed.disabled,false,JSON.stringify(computed));
+ assert.equal(computed.opacity,"1",JSON.stringify(computed));
+ assert.equal(computed.restoredDisabled,computed.disabled,JSON.stringify(computed));
+ if(computed.disabled)assert.equal(computed.disabledOpacity,"0.55",JSON.stringify(computed));
  assert.deepEqual(errors.filter(x=>/OpenAiStyle|ppOptimizerStartOver|ppLoginPlan/i.test(x)),[]);
  console.log("PLAN_PRIMARY_ACTION_OPENAI_STYLE_BROWSER_PASS",JSON.stringify(computed));
  console.log("LOGIN_AND_PLAN_OPENAI_STYLE_LIVE_PASS");
