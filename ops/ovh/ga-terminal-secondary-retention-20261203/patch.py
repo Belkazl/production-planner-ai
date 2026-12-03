@@ -86,10 +86,17 @@ if "PP_GA_VERIFIED_LIVE_METRICS_V3" not in s:
                                 normalized,ga.get('_PP_SERVER_CONTINUATION_FLOOR'))))):"""
     s=replace(s,old,new)
     old="            _pp_metric_publish_original({**_pp_metric_status, 'candidate_metrics': _pp_live_metrics})"
-    new="""            _pp_live_metrics=_pp_verified_metric_payload(_pp_live_metrics,state.get('verified_checkpoint'),normalized)
+    new="""            pass  # Drain the obsolete raw-candidate slot; never publish it.
+        checkpoint=state.get('verified_checkpoint')
+        checkpoint_seq=int(state.get('best_seq') or 0)
+        if checkpoint is not None and checkpoint_seq>last_verified_metric_seq:
+            _pp_live_metrics=_pp_verified_metric_payload({'sequence':checkpoint_seq},checkpoint,normalized)
             if _pp_live_metrics is not None:
+                last_verified_metric_seq=checkpoint_seq
                 _pp_metric_publish_original({**_pp_metric_status, 'candidate_metrics': _pp_live_metrics})"""
     s=replace(s,old,new)
+    s=replace(s,"    last_candidate_seq=0\n    while task.is_alive():",
+        "    last_candidate_seq=0\n    last_verified_metric_seq=0\n    while task.is_alive():")
 ast.parse(s)
 (out/name).write_text(s,encoding="utf-8")
 
@@ -162,7 +169,10 @@ if "PP_GA_SERVER_DEADLINE_BEST_V3" not in s:
         args._pp_server_continuation_floor=floor;"""
     s=replace(s,old,new)
     old="return {sequence:raw.sequence,metrics:Object.fromEntries(keys.map(k=>[k,raw[k]]))};"
-    new="""const ship=raw.ship_by;
+    new="""// Maintain the legacy read-only API shape without promoting it to a verified plan.
+ const metrics=Object.fromEntries(keys.map(k=>[k,raw[k]]));
+ if(raw.verified_best===undefined&&raw.ship_by===undefined)return {sequence:raw.sequence,metrics};
+ const ship=raw.ship_by;
  if(raw.verified_best!==true||!ship||!['total','on_time','late','not_planned'].every(k=>Number.isSafeInteger(ship[k])&&ship[k]>=0)||
     ship.on_time+ship.late+ship.not_planned!==ship.total||ship.not_planned!==0)return null;
  return {sequence:raw.sequence,metrics:Object.fromEntries(keys.map(k=>[k,raw[k]])),
@@ -175,6 +185,16 @@ s=(root/name).read_text(encoding="utf-8")
 if "PP_GA_UI_DEADLINE_TIE_V2" not in s:
     old=' const deadline=window.__PP_ORDER_SHIP_BY_V1__?.compare?.(candidate,existing);if(deadline!=null)return deadline<0;'
     new=' // PP_GA_UI_DEADLINE_TIE_V2: equal deadlines must not bypass secondary metrics.\n const deadline=window.__PP_ORDER_SHIP_BY_V1__?.compare?.(candidate,existing);if(typeof deadline==="number"&&Number.isFinite(deadline)&&deadline!==0)return deadline<0;'
+    s=replace(s,old,new)
+if "PP_GA_UI_VERIFIED_METRICS_V3" not in s:
+    old=' if(!msg||msg.job_id===closedJob||!/^[a-f0-9]{32}$/.test(String(msg.job_id||""))||'
+    new=""" // PP_GA_UI_VERIFIED_METRICS_V3: old metric-only payloads are API-compatible
+ // but never become live KPI values. All five values describe one verified plan.
+ if(!msg||msg.verified_best!==true||!msg.ship_by||
+   !["total","on_time","late","not_planned"].every(k=>Number.isSafeInteger(msg.ship_by[k])&&msg.ship_by[k]>=0)||
+   msg.ship_by.on_time+msg.ship_by.late+msg.ship_by.not_planned!==msg.ship_by.total||
+   msg.ship_by.not_planned!==0||
+   msg.job_id===closedJob||!/^[a-f0-9]{32}$/.test(String(msg.job_id||""))||"""
     s=replace(s,old,new)
 (out/name).write_text(s,encoding="utf-8")
 print("GA_TERMINAL_SECONDARY_ALL_LAYERS_PATCH_PASS",flush=True)

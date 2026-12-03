@@ -48,4 +48,25 @@ assert.equal(reject(p1,tradeoff,"duration",dated,p0),false);
 assert.equal(reject({...p1,duration_minutes:16231,operations:[{order:"A",end_min:1500},p0.operations[1]]},p0,"duration",dated,p0),true);
 const datedFloor=testBridge(true,{...job,result:{...p0,batch_genome:genome}},"same",{...supplied},dated,x=>x);
 assert.deepEqual(datedFloor.operations,[{order:"A",end_min:1000,phase:"process"},{order:"B",end_min:3000,phase:"process"}]);
+const parserStart=bridge.search(/(?:function ppReadCandidateMetrics\(raw\)|const ppReadCandidateMetrics\s*=\s*(?:function\s*)?\(?raw\)?\s*(?:=>)?\s*)\{/);
+assert(parserStart>=0,"actual bridge metric reader must exist");
+const open=bridge.indexOf("{",parserStart);
+let depth=1,close=open+1;
+for(;close<bridge.length&&depth;close++){
+ if(bridge[close]==="{")depth++;
+ if(bridge[close]==="}")depth--;
+}
+const parse=new Function("raw",bridge.slice(open+1,close-1));
+const raw={sequence:8,duration_minutes:16232,batch_count:124,operator_wait_minutes:1002769,machine_idle_minutes:195197};
+const oldWire=parse(raw);
+assert.equal(oldWire.sequence,8);
+assert.equal(oldWire.verified_best,undefined);
+assert.equal(oldWire.ship_by,undefined);
+const summary={total:2,on_time:2,late:0,not_planned:0};
+const checkedWire=parse({...raw,verified_best:true,ship_by:summary});
+assert.deepEqual(checkedWire,{...oldWire,verified_best:true,ship_by:summary});
+assert.equal(parse({...raw,verified_best:true,ship_by:{...summary,on_time:1}}),null);
+assert.equal(parse({...raw,verified_best:false,ship_by:summary}),null);
+assert(source.includes("PP_GA_UI_VERIFIED_METRICS_V3"));
+console.log("GA_VERIFIED_METRIC_COMPATIBILITY_PASS");
 console.log("GA_ACTUAL_UI_AND_TRUSTED_BRIDGE_REFERENCE_REGRESSION_PASS");

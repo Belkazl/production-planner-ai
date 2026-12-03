@@ -33,6 +33,7 @@ try:
     assert status==202 and data.get("started"),("start",status,data.get("error"))
     running=True
     seen=[]
+    seen_seq=0
     result=None
     for _ in range(240):
         status,data=qa.call("/api/plan-progress")
@@ -43,6 +44,9 @@ try:
             if v:
                 assert raw.get("verified_best") is True, "unverified candidate KPI leaked"
                 assert raw.get("ship_by")=={"total":2,"on_time":2,"late":0,"not_planned":0},("shipment KPI",raw.get("ship_by"))
+                sequence=raw.get("sequence")
+                assert isinstance(sequence,int) and sequence>=seen_seq and sequence>0,("metric sequence",sequence)
+                seen_seq=sequence
                 seen.append(v)
         running=bool(data.get("running"))
         if not running and data.get("success"):
