@@ -170,7 +170,7 @@ try{
    observed.push({path,status:r.status(),error:data.error,ok:data.ok,started:data.started});
   }
  });
- const ackPromise=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:35000});
+ const ackPromise=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:12000});
  const injected=await page.evaluate(()=>{
   modelReady=false;
   const btn=document.getElementById("ppOptimizerStartOver");
@@ -179,7 +179,38 @@ try{
   btn.click();
   return marker;
  });
- const ack=await ackPromise,data=await ack.json();
+ let ack;
+ try{ack=await ackPromise}catch(e){
+  const diagnostics=await page.evaluate(async()=>{
+   const norm=v=>Array.isArray(v)?v.map(norm):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).filter(k=>k!=="__ppid").sort().map(k=>[k,norm(v[k])])):v;
+   const difference=(a,b,path="model",out=[])=>{
+    if(out.length>=30)return out;
+    if(a===b)return out;
+    if(a&&b&&typeof a==="object"&&typeof b==="object"){
+     for(const k of new Set([...Object.keys(a),...Object.keys(b)]))difference(a[k],b[k],path+"."+k,out);
+    }else out.push({path,kind:[typeof a,typeof b],equal:false});
+    return out;
+   };
+   const id=localStorage.getItem("prodplan.project.active.v2");
+   const local=JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id);
+   const get=async path=>{const r=await fetch(path,{cache:"no-store"});return {status:r.status,data:await r.json()}};
+   const [db,api]=await Promise.all([get("/api/db-storage"),get("/api/model")]);
+   const store=db.data.storage||{};let rows=store["prodplan.projects.v2"];
+   if(typeof rows==="string")rows=JSON.parse(rows);
+   const remote=rows?.find(p=>p.id===id);
+   return {validator:document.getElementById("validator")?.textContent,
+    status:window.__PP_FRESH_RESET_TRANSPORT_V1__?.(),stats:window.__PP_RESTART_READINESS_V2__?.(),
+    flags:{modelReady,busy,hasResult,optimizationInFlight:window.__ppOptimizationInFlight,stop:window.__PP_STOP_DEBUG__?.()},
+    remoteActiveMatches:store["prodplan.project.active.v2"]===id,localRev:local?.revision,remoteRev:remote?.revision,
+    serverReady:api.data.model_ready,apiStatus:api.status,dbStatus:db.status,
+    localRuntimeDiff:difference(norm(local?.model),norm(model)),
+    localServerDiff:difference(norm(local?.model),norm(api.data.model)),
+    localRemoteDiff:difference(norm(local?.model),norm(remote?.model))};
+  });
+  console.log("RESTART_LIVE_FAILURE_DIAGNOSTICS",JSON.stringify({diagnostics,observed,errors,posts}));
+  throw e;
+ }
+ const data=await ack.json();
  assert.equal(ack.status(),202,JSON.stringify({data,observed,errors}));
  assert.equal(data.started,true);
  await page.waitForFunction(before=>window.__PP_RESTART_READINESS_V2__().recoveries>before.recoveries,injected,{timeout:15000});
