@@ -3,7 +3,7 @@ on:
   push:
     branches: [fix/secondary-objective-and-login-sdk-20261203]
     paths:
-      - ops/ovh/secondary-objective-and-login-sdk-20261203/inspect.mjs
+      - ops/ovh/secondary-objective-and-login-sdk-20261203/inspect.mjs\n      - ops/ovh/secondary-objective-and-login-sdk-20261203/browser_login_inspect.mjs
       - .github/workflows/inspect-secondary-objective-login-selector-20261203.yml
 permissions:
   contents: read
