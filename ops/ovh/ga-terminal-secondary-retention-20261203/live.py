@@ -21,8 +21,8 @@ project="ga-secondary-"+uuid.uuid4().hex
 m=qa.model(81.25,"m2",40.0)
 for i,q in [(2,62.5),(3,47.25),(4,95.75),(5,112.5),(6,84.25)]:
     m["orders"].append(dict(m["orders"][0],id="QA"+str(i),quantity=q,area=q))
-m["orders"][0]["ship_by"]="2026-12-10T08:00:00"
-m["orders"][1]["ship_by"]="2026-12-10T10:30:00"
+m["orders"][0]["ship_by"]="2026-12-10T08:00"
+m["orders"][1]["ship_by"]="2026-12-10T10:30"
 status,data=qa.call("/api/db-storage","POST",{"storage":{"prodplan.projects.v2":json.dumps([{"id":project,"name":"Secondary objective synthetic QA","model":m,"revision":1}]),"prodplan.project.active.v2":project}})
 assert status==200 and data.get("ok"),("store",status)
 status,data=qa.call("/api/model")

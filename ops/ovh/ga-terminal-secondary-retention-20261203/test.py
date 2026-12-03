@@ -49,8 +49,8 @@ assert ns["result"]["resume_state"]==checkpoint["resume_state"]
 assert ns["result"]["optimization_run"]==8
 assert ns["result"]["operator_wait_minutes"]==735483
 
-dated={"start":"2026-12-04T08:00:00","orders":[{"id":"QA1","ship_by":"2026-12-05T08:30:00"},
-                                               {"id":"QA2","ship_by":"2026-12-07T10:30:00"}]}
+dated={"start":"2026-12-04T08:00:00","orders":[{"id":"QA1","ship_by":"2026-12-05T08:30"},
+                                               {"id":"QA2","ship_by":"2026-12-07T10:30"}]}
 ops=[{"order":"QA1","end_min":1000,"phase":"process"},{"order":"QA2","end_min":3000,"phase":"process"}]
 ref2=dict(valid=True,partial=False,duration_minutes=16232,batch_count=124,
           operator_wait_minutes=1010098,machine_idle_minutes=195301,operations=ops)
