@@ -51,6 +51,7 @@ try{
  if(!live)await page.route("**/",async route=>{
   if(!route.request().isNavigationRequest()||new URL(route.request().url()).pathname!=="/")return route.continue();
   const response=await route.fetch(),html=await response.text(),out=patchPreview(html);
+  assert(out.includes("PP_PLAN_TAB_LABELS_NATIVE_V2"),"Short labels must be part of the actual localization script");
   assert.notEqual(out,html);assert.equal(patchPreview(out),out);
   await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
  });
@@ -65,12 +66,12 @@ try{
  },{fixture:model,plan});
  const tabs=page.locator("#planView .tabs > div");assert.equal(await tabs.count(),6);
 
- await page.waitForFunction(()=>window.__PP_PLAN_TAB_LABELS_V1__===true,null,{timeout:15000});
+ await page.waitForFunction(()=>window.__PP_PLAN_TAB_LABELS_V1__===true&&document.getElementById("ppLanguageUiJs")?.textContent.includes("PP_PLAN_TAB_LABELS_NATIVE_V2"),null,{timeout:15000});
  const verify=async(expected)=>{
-  await page.waitForFunction(expected=>{
+  try{await page.waitForFunction(expected=>{
    const els=[...document.querySelectorAll("#planView .tabs > div")];
    return els.length===6&&els[0].textContent.trim()===expected[0]&&els[1].textContent.trim()===expected[1];
-  },expected,{timeout:15000});
+  },expected,{timeout:15000})}catch(e){console.log("PLAN_TAB_LABELS_DIAGNOSTICS",JSON.stringify(await page.evaluate(()=>({language:document.getElementById("ppLanguageSelect")?.value,labels:[...document.querySelectorAll("#planView .tabs > div")].map(e=>({label:e.textContent,html:e.outerHTML.slice(0,700)})),patched:document.getElementById("ppLanguageUiJs")?.textContent.includes("PP_PLAN_TAB_LABELS_NATIVE_V2")}))));throw e}
   const result=await tabs.allTextContents();
   assert.equal(result.length,6);
   assert.deepEqual(result.slice(0,2).map(s=>s.trim()),expected);
