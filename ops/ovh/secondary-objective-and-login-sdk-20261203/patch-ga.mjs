@@ -6,10 +6,11 @@ export function compareNative(candidate,prior,objective){
  const keys={duration:"duration_minutes",wait:"operator_wait_minutes",idle:"machine_idle_minutes",cycles:"batch_count"};
  const key=keys[objective];if(!key)return false;
  const a=Number(candidate?.[key]),b=Number(prior?.[key]);
- if(!Number.isFinite(a)||!Number.isFinite(b))return false;
- const eps=(x,y)=>0.01*Math.max(1,Math.abs(x),Math.abs(y));
- if(a>b+eps(a,b))return true;
- if(a<b-eps(a,b))return false;
+ if(!Number.isFinite(a))return true;
+ if(!Number.isFinite(b))return false;
+ const EPS=0.01;
+ if(a>b+EPS)return true;
+ if(a<b-EPS)return false;
  const secondary={
   duration:["operator_wait_minutes","machine_idle_minutes","batch_count"],
   wait:["duration_minutes","machine_idle_minutes","batch_count"],
@@ -20,8 +21,8 @@ export function compareNative(candidate,prior,objective){
  for(const metric of secondary){
   const x=Number(candidate?.[metric]),y=Number(prior?.[metric]);
   if(!Number.isFinite(x)||!Number.isFinite(y))continue;
-  if(x>y+eps(x,y))return true;
-  if(x<y-eps(x,y))improved=true;
+  if(x>y+EPS)return true;
+  if(x<y-EPS)improved=true;
  }
  return !improved;
 }
