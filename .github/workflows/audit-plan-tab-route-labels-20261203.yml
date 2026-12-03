@@ -1,0 +1,44 @@
+name: Inspect native planning tab route labels
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-plan-tab-route-labels-20261203.yml]
+permissions: {contents: read}
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Read exact localization source for two tab labels
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path.home()/'liftorbit-migration/sources/ovh-app/current/language-ui.js'
+          lines=p.read_text().splitlines()
+          keys=['Equipment Gantt','Employee Gantt','Гантт оборудования','Гантт сотрудников','pp-i18n-route-label','pp-en-label','ppEnLabel','ppEn','routeLabels','RouteLabels','#planView .tabs']
+          hits=[i for i,l in enumerate(lines) if any(k in l for k in keys)]
+          print('ROUTE_LABEL_HITS',len(hits),len(lines))
+          selected=set()
+          for i in hits:
+              selected.update(range(max(0,i-12),min(len(lines),i+18)))
+          for i in sorted(selected):
+              l=lines[i]
+              if len(l)>2500 or re.search(r'password|secret|private.key|api.key|database_url|authorization|cookie|Bearer',l,re.I):continue
+              print('ROUTE_SOURCE',i+1,l)
+          PY
