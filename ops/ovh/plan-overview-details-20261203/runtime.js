@@ -1,8 +1,8 @@
 (function(){
 "use strict";
 if(window.__PP_PLAN_OVERVIEW_DETAILS_V1__)return;
-const info=window.__PP_PLAN_OVERVIEW_DETAILS_V1__={layout:false,details:false,version:3};
-let lastFull=null,lastScope=null,liveBest=null,rangeObserver=null,rangeText="",metricCard=null,hooked=false,kpiObserver=null,overviewQueued=false,resetScope=null;
+const info=window.__PP_PLAN_OVERVIEW_DETAILS_V1__={layout:false,details:false,version:4};
+let lastFull=null,lastScope=null,liveBest=null,rangeObserver=null,rangeText="",metricCard=null,shipLabelNode=null,hooked=false,kpiObserver=null,overviewQueued=false,resetScope=null;
 function activeProject(){
  try{
   const id=localStorage.getItem("prodplan.project.active.v2");
@@ -99,13 +99,16 @@ function refreshOverview(plan){
  metricCard.dataset.onTime=String(summary.on_time);
  const value=summary.total===0?"—":summary.not_planned===summary.total?"— / "+summary.total:summary.on_time+" / "+summary.total;
  setText(metricCard.querySelector("#ppShipByKpi"),value);
- setText(metricCard.querySelector(".pp-ship-label"),ru?"Заказы в срок":"Orders on time");
+ setText(shipLabelNode,ru?"Заказы в срок":"Orders on time");
  const state=summary.total===0?"neutral":summary.not_planned?"pending":summary.late?"late":"on-time";
  const sub=summary.total===0?(ru?"Нет заданных сроков":"No deadlines set"):
   summary.not_planned?(ru?summary.not_planned+" не рассчитано":summary.not_planned+" not planned"):
   summary.late?(ru?summary.late+" с опозданием":summary.late+" late"):
   ru?"Все сроки соблюдены":"All deadlines met";
- setText(metricCard.querySelector(".pp-ship-status"),sub);
+ const status=metricCard.querySelector(".pp-ship-status");
+ setText(status,sub);
+ const statusClass="kpi-delta pp-ship-status "+(state==="late"?"bad":state==="on-time"?"good":"neutral");
+ if(status.className!==statusClass)status.className=statusClass;
  metricCard.dataset.shipState=state;
  rangeText=liveBest?durationRange(m?.start,liveBest.duration):planRange(m,full);
  paintRange();
@@ -117,11 +120,33 @@ function scheduleOverview(){
 function installOverviewHooks(grid){
  if(hooked)return;
  hooked=true;
- metricCard=document.createElement("div");metricCard.className="kpi pp-ship-kpi";
- const value=document.createElement("b");value.id="ppShipByKpi";
- const label=document.createElement("div");label.className="pp-ship-label";
- const status=document.createElement("div");status.className="pp-ship-status";
- metricCard.append(value,label,status);grid.append(metricCard);
+ // Use the real native KPI template, including its value tag, label
+ // typography and delta class. Do not copy IDs, data or event handlers.
+ const nativeValue=document.getElementById("dur"),nativeDelta=document.getElementById("durDelta");
+ const nativeCard=nativeValue?.closest(".kpi");
+ if(!nativeCard||!nativeDelta||!nativeCard.contains(nativeDelta)){
+  hooked=false;return;
+ }
+ metricCard=document.createElement(nativeCard.localName);metricCard.className=nativeCard.className+" pp-ship-kpi";
+ const value=document.createElement(nativeValue.localName);value.id="ppShipByKpi";value.className=nativeValue.className;
+ // In the native card the label can be a plain text node or a styled
+ // child. Preserve that structure rather than introducing a new line box.
+ const walker=document.createTreeWalker(nativeCard,NodeFilter.SHOW_TEXT);
+ let sampleLabel=null,node;
+ while(node=walker.nextNode()){
+  if(node.nodeValue.trim()&&!nativeValue.contains(node)&&!nativeDelta.contains(node)){sampleLabel=node;break}
+ }
+ const status=document.createElement(nativeDelta.localName);status.className="kpi-delta pp-ship-status neutral";
+ metricCard.append(value);
+ if(sampleLabel?.parentElement&&sampleLabel.parentElement!==nativeCard){
+  const label=document.createElement(sampleLabel.parentElement.localName);
+  label.className=sampleLabel.parentElement.className+" pp-ship-label";
+  shipLabelNode=label;metricCard.append(label);
+ }else{
+  shipLabelNode=document.createTextNode("");metricCard.append(shipLabelNode);
+ }
+ metricCard.append(status);grid.append(metricCard);
+ info.nativeKpiTypography=true;
  const range=document.getElementById("range");
  if(range){
   rangeObserver=new MutationObserver(paintRange);

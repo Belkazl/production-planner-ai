@@ -182,12 +182,35 @@ try{
    assert.equal(s.shadow,"none",JSON.stringify(styles));
    assert(s.width>0&&s.height>0&&s.scrollWidth<=s.clientWidth+1,JSON.stringify(styles));
   }
+  const typography=await page.evaluate(()=>{
+   const value=document.getElementById("dur"),shipment=document.getElementById("ppShipByKpi"),delta=document.getElementById("durDelta"),status=document.querySelector(".pp-ship-status");
+   const properties=["fontFamily","fontSize","fontWeight","lineHeight","letterSpacing","marginTop","marginBottom","display"];
+   const read=(el,keys=properties)=>Object.fromEntries(keys.map(k=>[k,getComputedStyle(el)[k]]));
+   const label=(el,v,d)=>{
+    const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;
+    while(n=walk.nextNode())if(n.nodeValue.trim()&&!v.contains(n)&&!d.contains(n))return n.parentElement;
+    return null;
+   };
+   const nativeLabel=label(value.closest(".kpi"),value,delta),shipLabel=label(shipment.closest(".kpi"),shipment,status);
+   const typography=properties.slice(0,5);
+   return {native:read(value),ship:read(shipment),nativeLabel:nativeLabel&&read(nativeLabel,typography),shipLabel:shipLabel&&read(shipLabel,typography),nativeDelta:read(delta,typography),shipStatus:read(status,typography),statusClass:status.className,
+    heights:[...shipment.closest(".pp-plan-kpi-grid").children].map(el=>el.getBoundingClientRect().height),nativeTemplate:window.__PP_PLAN_OVERVIEW_DETAILS_V1__?.nativeKpiTypography===true};
+  });
+  assert(typography.nativeTemplate,JSON.stringify(typography));
+  assert.deepEqual(typography.ship,typography.native,JSON.stringify(typography));
+  assert.deepEqual(typography.shipLabel,typography.nativeLabel,JSON.stringify(typography));
+  assert.deepEqual(typography.shipStatus,typography.nativeDelta,JSON.stringify(typography));
+  assert(typography.statusClass.includes("kpi-delta"));
+  assert(Math.max(...typography.heights)-Math.min(...typography.heights)<=1,JSON.stringify(typography));
+  console.log("PLAN_OVERVIEW_NATIVE_KPI_TYPOGRAPHY_PASS",JSON.stringify(typography));
   console.log("PLAN_OVERVIEW_INDIVIDUAL_WHITE_KPI_CARDS_PASS",JSON.stringify(styles));
  }
  await verifyCardStyles();
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("pp:candidate-metrics",{detail:{verified_best:true,metrics:{duration_minutes:2880},ship_by:{total:2,on_time:1,late:1,not_planned:0}}})));
  await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent.replace(/\s/g,"")==="1/2");
  assert.equal(await page.locator(".pp-ship-kpi").getAttribute("data-ship-state"),"late");
+ assert.match(await page.locator(".pp-ship-status").getAttribute("class"),/\bbad\b/);
+ await verifyCardStyles();
  await page.evaluate(plan=>renderKpisWithDelta(plan),plan);
  await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent.replace(/\s/g,"")==="2/2");
  // Large values shown in the user's screenshot must fit the separate cards.

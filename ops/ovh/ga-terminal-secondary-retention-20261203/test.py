@@ -74,4 +74,14 @@ assert payload["verified_best"] is True and payload["batch_count"]==124
 assert m._pp_verified_metric_payload(raw,good2,dated) is None
 print("GA_DATED_REFERENCE_AND_VERIFIED_METRICS_PASS",flush=True)
 
+# New search leaders are no longer suppressed by the legacy time gate.
+adapter_src=(root/"full_runtime_adapter.py").read_text(encoding="utf-8")
+adapter_ast=ast.parse(adapter_src)
+best_callbacks=[n for n in ast.walk(adapter_ast) if isinstance(n,ast.FunctionDef) and n.name=="captured_progress_best"]
+assert len(best_callbacks)==1
+best_callback=ast.get_source_segment(adapter_src,best_callbacks[0])
+assert "PP_GA_IMMEDIATE_BEST_CHECKPOINT_V4" in best_callback
+assert "now_check-state['best_checked_at']>=1.5" not in best_callback
+assert "_live_scheduler_preview" in best_callback and "_pp_joint_verified_prefers" in best_callback
+print("GA_IMMEDIATE_VERIFIED_LEADER_CHECK_PASS",flush=True)
 print("GA_ACTUAL_WORKER_AND_TERMINAL_CHECKPOINT_REGRESSION_PASS",flush=True)

@@ -97,6 +97,19 @@ if "PP_GA_VERIFIED_LIVE_METRICS_V3" not in s:
     s=replace(s,old,new)
     s=replace(s,"    last_candidate_seq=0\n    while task.is_alive():",
         "    last_candidate_seq=0\n    last_verified_metric_seq=0\n    while task.is_alive():")
+if "PP_GA_IMMEDIATE_BEST_CHECKPOINT_V4" not in s:
+    old="""                if (joint_best or now_check-state['best_checked_at']>=1.5 or not state.get('verified_checkpoint') or
+                    _pp_joint_checkpoint_needs_genome(ga,state.get('verified_checkpoint'),sim_arg,objective_arg)):
+"""
+    # This callback is invoked only for search leaders, not all evaluated
+    # candidates. Verify each leader immediately; never delay a new best
+    # because another best was verified less than 1.5 seconds ago.
+    start=s.index(old)
+    end=s.index("\n            except Exception:pass\n            return out",start)
+    body=s[start+len(old):end]
+    assert body and all(not line.strip() or line.startswith("                    ") for line in body.splitlines())
+    body="\n".join(line[4:] if line.strip() else line for line in body.splitlines())
+    s=s[:start]+"                # PP_GA_IMMEDIATE_BEST_CHECKPOINT_V4\n"+body+s[end:]
 ast.parse(s)
 (out/name).write_text(s,encoding="utf-8")
 
