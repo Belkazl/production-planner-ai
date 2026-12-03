@@ -45,7 +45,7 @@ from html.parser import HTMLParser
 import re, json, sys
 src = Path(sys.argv[1]).read_text(encoding="utf-8")
 html = Path(sys.argv[3]).read_text(encoding="utf-8")
-badge = '<a data-liftorbit-uneed="1" href="https://www.uneed.best/tool/liftorbit" target="_blank" rel="noopener" style="display:inline-block"><img src="https://www.uneed.best/EMBED3.png" alt="Launching Soon on Uneed" style="width: 250px; max-width: 100%; height: auto;" /></a>'
+badge = '<a data-liftorbit-uneed="1" href="https://www.uneed.best/tool/liftorbit" target="_blank" rel="noopener" style="display:block; width:250px; max-width:100%; margin-top:20px"><img src="https://www.uneed.best/EMBED3.png" alt="Launching Soon on Uneed" style="display:block; width: 250px; max-width: 100%; height: auto;" /></a>'
 class Footer(HTMLParser):
     void = {"area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr"}
     def __init__(self):
@@ -85,23 +85,19 @@ def matches(node, selector):
     if selector.startswith("#"): return attrs.get("id") == selector[1:]
     t, c = selector.split(".", 1)
     return tag == t and c in attrs.get("class","").split()
-selector = None
-# The outermost unique footer ancestor containing the real footer copy wins.
-for stack in p.hits:
-    for node in stack:
-        for s in selectors(node):
-            if sum(matches(n,s) for n in p.nodes) == 1:
-                selector = s
-                break
-        if selector: break
-    if selector: break
-if not selector:
-    raise SystemExit("No unique footer ancestor found in rendered landing; unchanged.")
+selector = ".site-footer .footer-brand"
+if sum(1 for tag,attrs in p.nodes if tag=="footer" and "site-footer" in attrs.get("class","").split()) != 1 or sum(1 for tag,attrs in p.nodes if "footer-brand" in attrs.get("class","").split()) != 1:
+    raise SystemExit("Cannot uniquely identify the public footer brand column; unchanged.")
 print("LANDING_UNEED_FOOTER_SELECTOR", selector)
 if "/* LIFTORBIT_UNEED_FOOTER_V2 */" in src:
     if 'data-liftorbit-uneed="1"' not in html:
         raise SystemExit("Existing Uneed patch is not active; unchanged.")
-    result = src
+    result, count = re.subn(r'^const ppUneedFooterSelector = [^\n]+;$', lambda m:"const ppUneedFooterSelector = "+json.dumps(selector)+";", src, flags=re.M)
+    if count!=1: raise SystemExit("Existing Uneed selector anchor drift; unchanged.")
+    result, count = re.subn(r'^const ppUneedBadge = [^\n]+;$', lambda m:"const ppUneedBadge = "+json.dumps(badge)+";", result, flags=re.M)
+    if count!=1: raise SystemExit("Existing Uneed markup anchor drift; unchanged.")
+    # An authorized preview may retain its noindex header. Never modify the gate itself.
+    result=result.replace(' ||\n     /noindex/i.test(response.headers.get("x-robots-tag")||"")', '', 1)
 else:
     if "https://www.uneed.best/tool/liftorbit" in html or "https://www.uneed.best/tool/liftorbit" in src:
         raise SystemExit("Different Uneed markup already exists; unchanged.")
@@ -114,8 +110,7 @@ const ppUneedFooterSelector = SELECTOR;
 const ppUneedBadge = BADGE;
 async function ppUneedPublicFooter(req, response) {
   if(req.method!=="GET" || new URL(req.url).pathname!=="/" || !response.ok ||
-     !response.headers.get("content-type")?.toLowerCase().includes("text/html") ||
-     /noindex/i.test(response.headers.get("x-robots-tag")||"")) return response;
+     !response.headers.get("content-type")?.toLowerCase().includes("text/html")) return response;
   const html=await response.text();
   const headers=new Headers(response.headers);
   const original=()=>new Response(html,{status:response.status,statusText:response.statusText,headers});
@@ -183,6 +178,7 @@ for(const country of ["US","SI","XX"]){
  if(r.status!==200||html.toLowerCase().includes("this is a private preview")!==locked||!!r.headers.get("x-robots-tag")!==locked)throw Error("Landing protection mismatch");
  const badge=html.includes("data-liftorbit-uneed=\"1\"")&&html.includes("https://www.uneed.best/tool/liftorbit")&&html.includes("https://www.uneed.best/EMBED3.png")&&html.includes("Launching Soon on Uneed");
  if(badge&&(html.match(/data-liftorbit-uneed="1"/g)||[]).length!==1)throw Error("Duplicate Uneed badge");
+ if(badge){let placed=0;await new HTMLRewriter().on(".site-footer .footer-brand a[data-liftorbit-uneed]",{element(){placed++;}}).transform(new Response(html,{headers:{"content-type":"text/html"}})).text();if(placed!==1)throw Error("Badge not inside footer brand column");}
  if(badge!==!locked||locked&&html.includes("https://www.uneed.best/tool/liftorbit"))throw Error("Uneed badge missing or on locked page");
  const robots=await get("/robots.txt");if(!robots.ok||robots.headers.get("x-robots-tag")||!(await robots.text()).includes("Allow: /"))throw Error("Robots changed");
 }
