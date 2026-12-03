@@ -47,6 +47,23 @@ jobs:
               if p.is_file():
                   b=p.read_bytes()
                   print('SOURCE',p.parent.name,len(b),max(map(len,b.splitlines())),hashlib.sha256(b).hexdigest())
+          # Identify the exact invariant and where the staged source changes the
+          # existing server build transform. Never print secret values or the bundle.
+          stage=root/'sources/ovh-app/openai-datetime-sdk-47086130719-1/auth-runtime.js'
+          for path in (backup/'auth-runtime.js',stage):
+              src=path.read_text()
+              for needle in ('ppActiveObjectiveRun=null','const UPSTREAM=(typeof Bun','await handler(req)}catch(e)','ppAuthenticatedHandler(req)','ppBeginObjectiveRun(goal,model)','const state=ppActiveObjectiveRun;','PP_OPENAI_DATETIME_SDK_V1'):
+                  print('INVARIANT_SOURCE',path.parent.name,repr(needle),src.count(needle))
+          app=root/'sources/ovh-app/current'
+          for path in sorted(app.glob('*')):
+              if path.is_file() and (path.name=='Dockerfile' or path.suffix in ('.js','.mjs','.ts','.sh')):
+                  if path.stat().st_size>10000000:continue
+                  src=path.read_text(errors='replace')
+                  if path.name=='Dockerfile' or 'UNPROTECTED_SERVER_INVARIANT' in src:
+                      print('BUILD_SOURCE',path.name,len(src))
+                      for i,l in enumerate(src.splitlines(),1):
+                          if len(l)>700 or re.search(r'password|secret|token|credential|cookie|authorization|private.key|api.key|database_url|email|https?://|\.env|Bearer|@',l,re.I):continue
+                          if path.name=='Dockerfile' or re.search(r'UNPROTECTED_SERVER_INVARIANT|once\(|readFile|writeFile|ppActiveObjectiveRun|ppAuthenticatedHandler|handler\(req\)|source\s*[=+]|auth-runtime|server\.ts',l):print('BUILD_LINE',i,l[:700])
           p=Path('/usr/local/sbin/liftorbit-ops')
           if p.is_file():
               for i,l in enumerate(p.read_text(errors='replace').splitlines(),1):
