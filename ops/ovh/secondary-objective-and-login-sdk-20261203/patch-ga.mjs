@@ -63,8 +63,8 @@ export function patchSource(source){
  ].join("\n");
  source=source.slice(0,rs)+remember+source.slice(re);
 
- const candidateOld="if(owned(liveCandidate,model))state.candidate=liveCandidate;";
- assert.equal(source.split(candidateOld).length,2,"Candidate promotion anchor drift");
+ const candidateOld=/(const liveCandidate\s*=\s*publicPlan\(((?:status|data)\.candidate_preview)(?:,\s*model)?\);\s*)if\(owned\(liveCandidate,model\)\)state\.candidate=liveCandidate;/g;
+ assert.match(source,candidateOld,"Candidate promotion anchor drift");
  const candidateNew=[
   "if(owned(liveCandidate,model)){",
   "        state.candidate=liveCandidate;",
@@ -78,7 +78,7 @@ export function patchSource(source){
   "        }",
   "      }"
  ].join("\n");
- source=source.replace(candidateOld,candidateNew);
+ source=source.replace(candidateOld,(_,prefix,preview)=>prefix+candidateNew.replace("status.candidate_preview",preview));
 
  const stopOld="const stoppedBest=checkedChoice(r.body.best_preview)||checkedChoice(job.best);";
  assert.equal(source.split(stopOld).length,2,"Stopped best selection anchor drift");

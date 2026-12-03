@@ -21,6 +21,7 @@ const fixture=[
  "const sameConstraints=()=>true;",
  "const rememberWorkerBest = (raw,model,state) => {const checked=verifiedWorkerCheckpoint(raw,model);if(checked){state.best=checked;return true}return false;};",
  "  const publicCheckpoint = (plan,model) => plan;",
+ "    if(data.candidate_preview){const liveCandidate=publicPlan(data.candidate_preview);if(owned(liveCandidate,model))state.candidate=liveCandidate;}",
  "    if(status.best_preview){if(!rememberWorkerBest(status.best_preview,model,state))console.warn('discard')}",
  "    if(status.candidate_preview){const liveCandidate=publicPlan(status.candidate_preview,model);if(owned(liveCandidate,model))state.candidate=liveCandidate;else{state.candidate=null;}}",
  "      const stoppedBest=checkedChoice(r.body.best_preview)||checkedChoice(job.best);",
@@ -33,6 +34,8 @@ const fixture=[
 const patched=patchSource(fixture);
 assert.ok(patched.includes("PP_GA_SECONDARY_TIEBREAK_V1"));
 assert.ok(patched.includes("PP_GA_SECONDARY_TIEBREAK_PROMOTED"));
+assert.ok(patched.includes("verifiedWorkerCheckpoint(data.candidate_preview,model)"));
+assert.ok(patched.includes("verifiedWorkerCheckpoint(status.candidate_preview,model)"));
 assert.ok(patched.includes("let stoppedBest="));
 assert.ok(patched.includes("if(!stoppedBest||!compareNative(checked,stoppedBest,stopObjective))"));
 assert.equal(patchSource(patched),patched,"GA bridge patch must be idempotent");
