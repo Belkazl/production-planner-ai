@@ -1,0 +1,50 @@
+name: LiftOrbit login and Plan OpenAI style
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ops/ovh/login-plan-openai-style-20261203/**
+      - .github/workflows/release-login-plan-openai-style-20261203.yml
+  push:
+    branches: [main, fix/login-plan-openai-style-20261203]
+    paths:
+      - ops/ovh/login-plan-openai-style-20261203/**
+      - .github/workflows/release-login-plan-openai-style-20261203.yml
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'liftorbit-production-etalon-repair' || format('liftorbit-login-plan-style-check-{0}', github.ref) }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          bash -n ops/ovh/login-plan-openai-style-20261203/release.sh
+          node --check ops/ovh/login-plan-openai-style-20261203/patch.mjs
+          node ops/ovh/login-plan-openai-style-20261203/unit.mjs
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Install and verify login and Plan styling on OVH
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/login-plan-openai-style-20261203/release.sh
