@@ -3,6 +3,40 @@ import {chromium} from "playwright-core";
 import {randomUUID,randomBytes} from "node:crypto";
 import {readFileSync,writeFileSync,existsSync} from "node:fs";
 import {patchPreview} from "./patch.mjs";
+async function verifySearchFrameChain(searchField,phase,index){
+ const frame=await searchField.evaluate(input=>{
+  const search=input.closest('[class*="Search"]');
+  if(!search)throw Error("Official SDK Search container not found");
+  const owner=search.querySelector('[data-variant="outline"][data-has-start-adornment]');
+  if(!owner||!owner.contains(input))throw Error("Official SDK Input.Container not found");
+  const snap=(node,pseudo)=>{
+   const s=getComputedStyle(node,pseudo);
+   const widths=["Top","Right","Bottom","Left"].map(x=>s["border"+x+"Width"]);
+   const styles=["Top","Right","Bottom","Left"].map(x=>s["border"+x+"Style"]);
+   return {display:s.display,borders:widths,styles,shadow:s.boxShadow,outline:s.outlineStyle,outlineWidth:s.outlineWidth,content:pseudo?s.content:undefined};
+  };
+  const chain=[];
+  for(let n=input;n;n=n.parentElement){
+   chain.push({tag:n.tagName,cls:typeof n.className==="string"?n.className:"",owner:n===owner,
+    main:snap(n),before:snap(n,"::before"),after:snap(n,"::after")});
+   if(n===search)break;
+  }
+  return {chain,ownerWidth:owner.getBoundingClientRect().width,inputWidth:input.getBoundingClientRect().width};
+ });
+ const hasBorder=s=>s.borders.some((n,i)=>parseFloat(n)>0&&s.styles[i]!=="none"&&s.styles[i]!=="hidden");
+ const paints=s=>s.display!=="none"&&s.display!=="contents"&&(hasBorder(s)||s.shadow!=="none"||(s.outline!=="none"&&parseFloat(s.outlineWidth)>0));
+ const actual=frame.chain.filter(node=>paints(node.main));
+ assert.equal(actual.length,1,JSON.stringify({phase,index,frame}));
+ assert.equal(actual[0].owner,true,JSON.stringify({phase,index,frame}));
+ assert.equal((actual[0].main.shadow.match(/inset/g)||[]).length,1,JSON.stringify({phase,index,frame}));
+ for(const node of frame.chain){
+  for(const p of [node.before,node.after]){
+   if(p.content!=="none"&&p.content!=="normal")assert.equal(paints(p),false,JSON.stringify({phase,index,node}));
+  }
+ }
+ assert.ok(frame.ownerWidth>=140&&frame.inputWidth>=60,JSON.stringify({phase,index,frame}));
+ console.log("OPENAI_DATETIME_SEARCH_FRAME_CHAIN_PASS",JSON.stringify({phase,index,chain:frame.chain.map(x=>({cls:x.cls,owner:x.owner,display:x.main.display,borders:x.main.borders,shadow:x.main.shadow}))}));
+}
 async function verifyTimeMenu(page,index){
  const menu=page.locator(".pp-dt-time-options-menu:visible");
  await menu.waitFor({state:"visible"});
@@ -54,6 +88,13 @@ async function verifyTimeMenu(page,index){
  assert.equal(border.outerOutline,"none",JSON.stringify(border));
  assert.equal((border.outerShadow.match(/inset/g)||[]).length,1,JSON.stringify(border));
  assert.notEqual(border.outerRadius,"0px",JSON.stringify(border));
+ // Let legacy DOM decoration and delayed CSS/focus transitions finish.
+ await page.waitForTimeout(900);
+ await verifySearchFrameChain(searchField,"settled-focused",index);
+ await searchField.blur();
+ await page.waitForTimeout(180);
+ await verifySearchFrameChain(searchField,"settled-unfocused",index);
+ await searchField.focus();
  console.log("OPENAI_DATETIME_SEARCH_SINGLE_OUTLINE_PASS",JSON.stringify({index,...border}));
  console.log("OPENAI_DATETIME_NUMERIC_MENU_LAYOUT_PASS",JSON.stringify({...metrics,labels:metrics.labels.slice(0,2)}));
 }
@@ -147,7 +188,7 @@ try{
  await planTime.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
  const fields=await inspect("Plan");assert(fields.some(f=>f.type==="date")&&fields.some(f=>f.type==="time"));
  for(const field of [planDate,planTime])assert.equal(await field.locator('+ .pp-dt-root button[aria-label="Clear current value"]').count(),0,"No clear buttons on planning start");
- assert.equal(await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.version),"openai-apps-sdk-ui-0.2.2-incremental-v4");
+ assert.equal(await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.version),"openai-apps-sdk-ui-0.2.2-incremental-v5");
  await page.waitForTimeout(750);
  const beforeGantt=await page.evaluate(()=>window.__PP_DATE_TIME_SDK__.stats());
  await page.evaluate(async()=>{

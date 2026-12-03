@@ -41,3 +41,25 @@ html body [data-pp-dt-wrapper="1"]::before,html body [data-pp-dt-wrapper="1"]::a
 .pp-dt-portal .pp-dt-time-option{box-sizing:border-box!important;display:block!important;width:100%!important;min-width:0!important;max-width:none!important;padding:8px 12px!important;white-space:nowrap!important;overflow-wrap:normal!important}
 .pp-dt-portal .pp-dt-time-option [class*="PressableInner"],.pp-dt-portal .pp-dt-time-option [class*="OptionInner"]{box-sizing:border-box!important;width:100%!important;min-width:0!important;max-width:none!important;padding:0!important;margin:0!important;white-space:nowrap!important}
 .pp-dt-portal .pp-dt-time-option-label{display:inline-block!important;flex:0 0 auto!important;min-width:2ch!important;white-space:nowrap!important;overflow:visible!important;font-variant-numeric:tabular-nums;font-size:14px!important;line-height:20px!important}
+
+/* Native controls may be wrapped asynchronously by the legacy application.
+   The SDK's outer Input.Container alone owns the search field outline.
+   Flatten only intervening generic wrappers, preserving the original React
+   input node, its focus behavior, icon, keyboard handling and filtering. */
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu [class*="Search"]:has(input[role="combobox"]){
+ border:0!important;outline:0!important;box-shadow:none!important;background:transparent!important;
+}
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu [data-variant="outline"][data-has-start-adornment] :is(div,span,label):has(input[role="combobox"]){
+ display:contents!important;border:0!important;border-radius:0!important;outline:0!important;box-shadow:none!important;background:transparent!important;padding:0!important;margin:0!important;
+}
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu [class*="Search"] :is(div,span,label):has(input[role="combobox"]):not([data-variant="outline"][data-has-start-adornment]){
+ border:0!important;outline:0!important;box-shadow:none!important;background:transparent!important;
+}
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu [class*="Search"]:has(input[role="combobox"])::before,
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu [class*="Search"]:has(input[role="combobox"])::after,
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu [class*="Search"] :is(div,span,label):has(input[role="combobox"])::before,
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu [class*="Search"] :is(div,span,label):has(input[role="combobox"])::after,
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu input[role="combobox"]::before,
+:is(#pp-dt-specificity,.pp-dt-portal) .pp-dt-time-options-menu input[role="combobox"]::after{
+ content:none!important;display:none!important;border:0!important;outline:0!important;box-shadow:none!important;
+}

@@ -1,6 +1,40 @@
 import assert from "node:assert/strict";
 import {chromium} from "playwright-core";
 import {readFileSync} from "node:fs";
+async function verifySearchFrameChain(searchField,phase,index){
+ const frame=await searchField.evaluate(input=>{
+  const search=input.closest('[class*="Search"]');
+  if(!search)throw Error("Official SDK Search container not found");
+  const owner=search.querySelector('[data-variant="outline"][data-has-start-adornment]');
+  if(!owner||!owner.contains(input))throw Error("Official SDK Input.Container not found");
+  const snap=(node,pseudo)=>{
+   const s=getComputedStyle(node,pseudo);
+   const widths=["Top","Right","Bottom","Left"].map(x=>s["border"+x+"Width"]);
+   const styles=["Top","Right","Bottom","Left"].map(x=>s["border"+x+"Style"]);
+   return {display:s.display,borders:widths,styles,shadow:s.boxShadow,outline:s.outlineStyle,outlineWidth:s.outlineWidth,content:pseudo?s.content:undefined};
+  };
+  const chain=[];
+  for(let n=input;n;n=n.parentElement){
+   chain.push({tag:n.tagName,cls:typeof n.className==="string"?n.className:"",owner:n===owner,
+    main:snap(n),before:snap(n,"::before"),after:snap(n,"::after")});
+   if(n===search)break;
+  }
+  return {chain,ownerWidth:owner.getBoundingClientRect().width,inputWidth:input.getBoundingClientRect().width};
+ });
+ const hasBorder=s=>s.borders.some((n,i)=>parseFloat(n)>0&&s.styles[i]!=="none"&&s.styles[i]!=="hidden");
+ const paints=s=>s.display!=="none"&&s.display!=="contents"&&(hasBorder(s)||s.shadow!=="none"||(s.outline!=="none"&&parseFloat(s.outlineWidth)>0));
+ const actual=frame.chain.filter(node=>paints(node.main));
+ assert.equal(actual.length,1,JSON.stringify({phase,index,frame}));
+ assert.equal(actual[0].owner,true,JSON.stringify({phase,index,frame}));
+ assert.equal((actual[0].main.shadow.match(/inset/g)||[]).length,1,JSON.stringify({phase,index,frame}));
+ for(const node of frame.chain){
+  for(const p of [node.before,node.after]){
+   if(p.content!=="none"&&p.content!=="normal")assert.equal(paints(p),false,JSON.stringify({phase,index,node}));
+  }
+ }
+ assert.ok(frame.ownerWidth>=140&&frame.inputWidth>=60,JSON.stringify({phase,index,frame}));
+ console.log("OPENAI_DATETIME_SEARCH_FRAME_CHAIN_PASS",JSON.stringify({phase,index,chain:frame.chain.map(x=>({cls:x.cls,owner:x.owner,display:x.main.display,borders:x.main.borders,shadow:x.main.shadow}))}));
+}
 async function verifyTimeMenu(page,index){
  const menu=page.locator(".pp-dt-time-options-menu:visible");
  await menu.waitFor({state:"visible"});
@@ -52,6 +86,32 @@ async function verifyTimeMenu(page,index){
  assert.equal(border.outerOutline,"none",JSON.stringify(border));
  assert.equal((border.outerShadow.match(/inset/g)||[]).length,1,JSON.stringify(border));
  assert.notEqual(border.outerRadius,"0px",JSON.stringify(border));
+ // Let legacy DOM decoration and delayed CSS/focus transitions finish.
+ await page.waitForTimeout(900);
+ await verifySearchFrameChain(searchField,"settled-focused",index);
+ await searchField.blur();
+ await page.waitForTimeout(180);
+ await verifySearchFrameChain(searchField,"settled-unfocused",index);
+ // Reproduce the reported nested outline even when an old decorator
+ // wraps the real SDK search input after its initial render.
+ await searchField.evaluate(input=>{
+  const wrapper=document.createElement("span");
+  wrapper.className="pp-sdk-InputContainer pp-dt-legacy-wrap-test";
+  wrapper.dataset.variant="outline";wrapper.dataset.pill="";
+  wrapper.style.cssText="display:flex;border:1px solid red!important;box-shadow:0 0 0 1px red!important;border-radius:9999px!important;outline:1px solid red!important;background:white!important;padding:12px!important";
+  // A legacy class, rather than inline !important, models real app CSS.
+  wrapper.removeAttribute("style");
+  input.before(wrapper);wrapper.append(input);
+ });
+ const hostileStyle=await page.addStyleTag({content:'html body .pp-dt-legacy-wrap-test{display:flex!important;border:1px solid red!important;box-shadow:0 0 0 1px red!important;border-radius:9999px!important;outline:1px solid red!important;background:white!important;padding:12px!important}.pp-dt-legacy-wrap-test::before{content:"";position:absolute;inset:0;border:1px solid red!important}'});
+ try{
+  await verifySearchFrameChain(searchField,"legacy-nested-wrapper",index);
+  assert.equal(await searchField.evaluate(input=>getComputedStyle(input.parentElement).display),"contents");
+ }finally{
+  await searchField.evaluate(input=>{const wrapper=input.parentElement;wrapper.before(input);wrapper.remove()});
+  await hostileStyle.evaluate(el=>el.remove());
+ }
+ await searchField.focus();
  console.log("OPENAI_DATETIME_SEARCH_SINGLE_OUTLINE_PASS",JSON.stringify({index,...border}));
  console.log("OPENAI_DATETIME_NUMERIC_MENU_LAYOUT_PASS",JSON.stringify({...metrics,labels:metrics.labels.slice(0,2)}));
 }

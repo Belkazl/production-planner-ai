@@ -26,7 +26,7 @@ export function patchPreview(html){
 }
 export function patchSource(source){
  const marker="/* PP_OPENAI_DATETIME_SDK_V1 */";
- const version="/* PP_OPENAI_DATETIME_SDK_INCREMENTAL_V4 */";
+ const version="/* PP_OPENAI_DATETIME_SDK_INCREMENTAL_V5 */";
  const cssLine="const ppDateTimeCss=Buffer.from("+JSON.stringify(Buffer.from(css,"utf8").toString("base64"))+",\"base64\").toString(\"utf8\");";
  const jsLine="const ppDateTimeJs=Buffer.from("+JSON.stringify(Buffer.from(js,"utf8").toString("base64"))+",\"base64\").toString(\"utf8\");";
  if(source.includes(marker)){
@@ -43,7 +43,7 @@ export function patchSource(source){
  assert.equal(source.split(anchor).length,2,"Authenticated handler anchor drift");
  return source.replace(anchor,"async function ppDateTimeOriginalHandler(req){")+"\n"+[
   "/* PP_OPENAI_DATETIME_SDK_V1 */",
-  "/* PP_OPENAI_DATETIME_SDK_INCREMENTAL_V4 */",
+  "/* PP_OPENAI_DATETIME_SDK_INCREMENTAL_V5 */",
   // auth-bridge.ts inserts this entire runtime via String.replace(from,to).
   // Encode the opaque browser assets so replacement-string metacharacters
   // cannot interpolate any pre-authentication server source. Decode once,
