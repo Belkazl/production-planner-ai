@@ -48,4 +48,30 @@ assert ns["result"]["operations"]==checkpoint["operations"]
 assert ns["result"]["resume_state"]==checkpoint["resume_state"]
 assert ns["result"]["optimization_run"]==8
 assert ns["result"]["operator_wait_minutes"]==735483
+
+dated={"start":"2026-12-04T08:00:00","orders":[{"id":"QA1","ship_by":"2026-12-05T08:30:00"},
+                                               {"id":"QA2","ship_by":"2026-12-07T10:30:00"}]}
+ops=[{"order":"QA1","end_min":1000,"phase":"process"},{"order":"QA2","end_min":3000,"phase":"process"}]
+ref2=dict(valid=True,partial=False,duration_minutes=16232,batch_count=124,
+          operator_wait_minutes=1010098,machine_idle_minutes=195301,operations=ops)
+good2=dict(ref2,operator_wait_minutes=1002769,machine_idle_minutes=195197)
+bad2=dict(ref2,operator_wait_minutes=1002700,machine_idle_minutes=195500)
+def dated_prefer(a,b):
+    return m._pp_joint_reference_prefers("duration",m.deadline_score(dated,a,(a["duration_minutes"],)),a,
+        m.deadline_score(dated,b,(b["duration_minutes"],)),b,dated,ref2)
+assert len(m.deadline_report(dated,ref2))==2
+assert dated_prefer(good2,ref2) and not dated_prefer(ref2,good2)
+assert dated_prefer(good2,bad2) and not dated_prefer(bad2,good2)
+late2=dict(good2,duration_minutes=16231,operations=[{"order":"QA1","end_min":1500,"phase":"process"},ops[1]])
+assert not dated_prefer(late2,ref2) and dated_prefer(ref2,late2)
+assert dated_prefer(dict(good2,duration_minutes=16232.005),ref2), "equal to hundredths must consider secondary metrics"
+checkpoint2=dict(good2,_pp_verified_checkpoint_v1=True,resume_state={"identity":"good"})
+raw=dict(ref2,sequence=8,operator_wait_minutes=1,machine_idle_minutes=1)
+payload=m._pp_verified_metric_payload(raw,checkpoint2,dated)
+assert payload["operator_wait_minutes"]==1002769 and payload["machine_idle_minutes"]==195197
+assert payload["ship_by"]=={"total":2,"on_time":2,"late":0,"not_planned":0}
+assert payload["verified_best"] is True and payload["batch_count"]==124
+assert m._pp_verified_metric_payload(raw,good2,dated) is None
+print("GA_DATED_REFERENCE_AND_VERIFIED_METRICS_PASS",flush=True)
+
 print("GA_ACTUAL_WORKER_AND_TERMINAL_CHECKPOINT_REGRESSION_PASS",flush=True)

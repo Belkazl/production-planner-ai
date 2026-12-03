@@ -17,6 +17,17 @@ if "PP_GA_REFERENCE_TIEBREAK_V2" not in s:
     new="if best is None or _pp_joint_reference_prefers(objective, score, sim, best[0], best[2], normalized, ga.get('_PP_SERVER_CONTINUATION_FLOOR')):"
     s=replace(s,old,new)
     s+="\n"+Path(__file__).with_name("worker_helper.py").read_text(encoding="utf-8")+"\n"
+if "PP_GA_REFERENCE_TIEBREAK_V3" not in s:
+    # V2 is already installed on OVH. Remove only its two function
+    # definitions, preserving all other worker source and later patches.
+    tree=ast.parse(s)
+    old=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in
+         ("_pp_joint_reference_prefers","_pp_joint_verified_prefers")]
+    assert len(old)==2, "installed V2 reference helpers not found"
+    lines=s.splitlines(keepends=True)
+    for n in sorted(old,key=lambda n:n.lineno,reverse=True):
+        del lines[n.lineno-1:n.end_lineno]
+    s="".join(lines)+"\n"+Path(__file__).with_name("worker_helper.py").read_text(encoding="utf-8")+"\n"
 ast.parse(s)
 (out/name).write_text(s,encoding="utf-8")
 
@@ -61,6 +72,24 @@ if "PP_GA_TERMINAL_CHECKPOINT_V2" not in s:
             try: result['resume_state']=export_resume_state(result,normalized,objective,pins,ga=ga)
             except ContinuationError as ex:raise FullGAError(str(ex)) from ex"""
     s=replace(s,old,new)
+if "PP_GA_VERIFIED_LIVE_METRICS_V3" not in s:
+    s=replace(s,"    from .joint_minibatch import _pp_joint_verified_prefers\n",
+        "    from .joint_minibatch import _pp_joint_verified_prefers, _pp_verified_metric_payload\n")
+    old="""                        if ((joint_best and live.get('_pp_verified_checkpoint_v1')) or
+                            old is None or (not joint_best and (objective_arg!='duration' or
+                            float(live['duration_minutes'])<=float(old['duration_minutes'])+1e-8))):"""
+    new="""                        # PP_GA_VERIFIED_LIVE_METRICS_V3: compare actual verified
+                        # schedules, not raw pre-verification simulator metrics.
+                        recognized=objective_arg in ('duration','wait','idle','cycles')
+                        if (old is None or (live.get('_pp_verified_checkpoint_v1') is True and
+                            (not recognized or _pp_joint_verified_prefers(live,old,objective_arg,
+                                normalized,ga.get('_PP_SERVER_CONTINUATION_FLOOR'))))):"""
+    s=replace(s,old,new)
+    old="            _pp_metric_publish_original({**_pp_metric_status, 'candidate_metrics': _pp_live_metrics})"
+    new="""            _pp_live_metrics=_pp_verified_metric_payload(_pp_live_metrics,state.get('verified_checkpoint'),normalized)
+            if _pp_live_metrics is not None:
+                _pp_metric_publish_original({**_pp_metric_status, 'candidate_metrics': _pp_live_metrics})"""
+    s=replace(s,old,new)
 ast.parse(s)
 (out/name).write_text(s,encoding="utf-8")
 
@@ -94,6 +123,50 @@ if "PP_GA_SERVER_REFERENCE_V2" not in s:
     new="""          const finalPlan=publicPlan(selected,fresh);
           const objective=finalPlan?._pp_native_schedule_v1?.context?.objective||'duration';
           state.result=keepNativeIncumbent(keepNativeIncumbent(finalPlan,state.continuationFloor,objective,state.modelKey,p=>owned(p,fresh)),state.best,objective,state.modelKey,p=>owned(p,fresh));state.best=state.result;state.progress=100;"""
+    s=replace(s,old,new)
+if "PP_GA_SERVER_DEADLINE_BEST_V3" not in s:
+    a=s.index("const compareNative=function compareNative(candidate,prior,objective){")
+    b=s.index("\n    function keepNativeIncumbent",a)
+    s=s[:a]+"/* PP_GA_SERVER_DEADLINE_BEST_V3 */\nfunction ppDeadlineRank(plan,model){\n const orders=(model?.orders||[]).filter(o=>typeof o.ship_by==='string'&&o.ship_by.trim());\n if(!orders.length)return [0,0];\n const parse=value=>{\n  if(typeof value!=='string'||!value.trim())return NaN;\n  const s=value.trim().replace(' ','T');\n  return Date.parse(/(?:Z|[+-]\\d\\d:\\d\\d)$/i.test(s)?s:s+(s.length===10?'T00:00:00Z':'Z'));\n };\n const start=parse(model.start||plan?.start);\n if(!Number.isFinite(start)||!Array.isArray(plan?.operations))return null;\n const due=new Set(orders.map(o=>String(o.id))),ends=new Map();\n for(const op of plan.operations){\n  if(op.is_setup||String(op.phase||op.type||'').toLowerCase()==='setup')continue;\n  const id=String(op.order??op.order_id),end=Number(op.end_min);\n  if(due.has(id)&&Number.isFinite(end)&&end>=0)ends.set(id,Math.max(ends.get(id)??0,end));\n }\n let late=0,sum=0;\n for(const o of orders){\n  const limit=parse(o.ship_by),end=ends.get(String(o.id));\n  if(!Number.isFinite(limit)||end===undefined)return null;\n  const delay=Math.max(0,end-(limit-start)/60000);\n  if(delay>1e-7){late++;sum+=delay}\n }\n return [late,sum];\n}\nfunction ppDeadlineCompare(a,b){\n if(a[0]!==b[0])return a[0]<b[0]?-1:1;\n return Math.abs(a[1]-b[1])>1e-7?(a[1]<b[1]?-1:1):0;\n}\nconst compareNative=function compareNative(candidate,prior,objective,model,reference){\n const keys={duration:\"duration_minutes\",wait:\"operator_wait_minutes\",idle:\"machine_idle_minutes\",cycles:\"batch_count\"};\n const key=keys[objective];if(!key)return false;\n const a=Number(candidate?.[key]),b=Number(prior?.[key]);\n if(candidate?.[key]==null||!Number.isFinite(a))return true;\n if(prior?.[key]==null||!Number.isFinite(b))return false;\n const cd=ppDeadlineRank(candidate,model),pd=ppDeadlineRank(prior,model);\n if(!cd)return true;\n if(!pd)return false;\n const order=ppDeadlineCompare(cd,pd);\n if(order)return order>0;\n const EPS=0.01;\n if(a>b+EPS)return true;\n if(a<b-EPS)return false;\n const metricKeys=Object.values(keys);\n const rd=reference&&ppDeadlineRank(reference,model);\n if(rd&&metricKeys.every(k=>typeof reference[k]==='number'&&Number.isFinite(reference[k]))){\n  const admissible=(plan,rank)=>{\n   const d=ppDeadlineCompare(rank,rd);if(d)return d<0;\n   const x=Number(plan[key]),r=reference[key];\n   if(x<r-EPS)return true;if(x>r+EPS)return false;\n   return metricKeys.every(k=>k===key||(typeof plan[k]==='number'&&Number.isFinite(plan[k])&&plan[k]<=reference[k]+EPS));\n  };\n  const ca=admissible(candidate,cd),pa=admissible(prior,pd);\n  if(ca!==pa)return !ca;\n }\n let improved=false;\n for(const metric of metricKeys){\n  if(metric===key)continue;\n  const x=Number(candidate?.[metric]),y=Number(prior?.[metric]);\n  if(candidate?.[metric]==null||prior?.[metric]==null||!Number.isFinite(x)||!Number.isFinite(y))return true;\n  if(x>y+EPS)return true;\n  if(x<y-EPS)improved=true;\n }\n return !improved;\n};"+s[b:]
+    s=replace(s,"function keepNativeIncumbent(candidate,prior,objective,modelKey,owns){",
+        "function keepNativeIncumbent(candidate,prior,objective,modelKey,owns,model,reference){")
+    s=replace(s,"!compareNative(candidate,prior,objective))return candidate;",
+        "!compareNative(candidate,prior,objective,model,reference))return candidate;")
+    s=replace(s,"if(!state.best||!compareNative(checked,state.best,objective))state.best=checked;",
+        "if(!state.best||state.best._pp_verified_checkpoint_v1!==true||!compareNative(checked,state.best,objective,model,state.continuationFloor))state.best=checked;")
+    old="if(!state.best||!compareNative(checkedCandidate,state.best,objective)){"
+    assert s.count(old)==2, "candidate comparison anchor drift"
+    s=s.replace(old,"if(!state.best||state.best._pp_verified_checkpoint_v1!==true||!compareNative(checkedCandidate,state.best,objective,model,state.continuationFloor)){")
+    s=replace(s,"compareNative(remoteBest,localBest,stopObjective)?localBest:remoteBest",
+        "compareNative(remoteBest,localBest,stopObjective,stoppedModel,job.continuationFloor)?localBest:remoteBest")
+    s=replace(s,"compareNative(checked,stoppedBest,stopObjective))stoppedBest=checked;",
+        "compareNative(checked,stoppedBest,stopObjective,stoppedModel,job.continuationFloor))stoppedBest=checked;")
+    for scope in ("fresh","model"):
+        old=f"keepNativeIncumbent(keepNativeIncumbent(finalPlan,state.continuationFloor,objective,state.modelKey,p=>owned(p,{scope})),state.best,objective,state.modelKey,p=>owned(p,{scope}))"
+        new=f"keepNativeIncumbent(keepNativeIncumbent(finalPlan,state.continuationFloor,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor),state.best,objective,state.modelKey,p=>owned(p,{scope}),{scope},state.continuationFloor)"
+        s=replace(s,old,new)
+    old="        args._pp_server_continuation_floor=Object.fromEntries(metricKeys.map(k=>[k,continuationFloor[k]]));"
+    new="""        const floor=Object.fromEntries(metricKeys.map(k=>[k,continuationFloor[k]]));
+        // A compact per-order completion witness lets the worker compare the
+        // trusted reference's deadlines without copying the complete schedule.
+        const due=new Set((model.orders||[]).filter(o=>typeof o.ship_by==='string'&&o.ship_by.trim()).map(o=>String(o.id)));
+        if(due.size){
+          const ends=new Map();
+          for(const op of continuationFloor.operations){
+            if(op.is_setup||String(op.phase||op.type||'').toLowerCase()==='setup')continue;
+            const id=String(op.order??op.order_id),end=Number(op.end_min);
+            if(due.has(id)&&Number.isFinite(end)&&end>=0)ends.set(id,Math.max(ends.get(id)??0,end));
+          }
+          if(ends.size===due.size)floor.operations=[...ends].map(([order,end_min])=>({order,end_min,phase:'process'}));
+        }
+        args._pp_server_continuation_floor=floor;"""
+    s=replace(s,old,new)
+    old="return {sequence:raw.sequence,metrics:Object.fromEntries(keys.map(k=>[k,raw[k]]))};"
+    new="""const ship=raw.ship_by;
+ if(raw.verified_best!==true||!ship||!['total','on_time','late','not_planned'].every(k=>Number.isSafeInteger(ship[k])&&ship[k]>=0)||
+    ship.on_time+ship.late+ship.not_planned!==ship.total||ship.not_planned!==0)return null;
+ return {sequence:raw.sequence,metrics:Object.fromEntries(keys.map(k=>[k,raw[k]])),
+    ship_by:{total:ship.total,on_time:ship.on_time,late:ship.late,not_planned:ship.not_planned},verified_best:true};"""
     s=replace(s,old,new)
 (out/name).write_text(s,encoding="utf-8")
 

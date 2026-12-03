@@ -34,4 +34,18 @@ const expected=Object.fromEntries(["duration_minutes","batch_count","operator_wa
 assert.deepEqual(testBridge(true,job,"same",supplied,{},x=>x),expected);
 assert.equal(testBridge(false,job,"same",{...supplied},{},x=>x),undefined);
 assert.equal(testBridge(true,job,"different",{...supplied},{},x=>x),undefined);
+const d0=bridge.indexOf("/* PP_GA_SERVER_DEADLINE_BEST_V3 */");
+const d1=bridge.indexOf("\n    function keepNativeIncumbent",d0);
+assert(d0>=0&&d1>d0);
+const reject=new Function(bridge.slice(d0,d1)+"\nreturn compareNative;")();
+const dated={start:"2026-12-04T08:00:00",orders:[{id:"A",ship_by:"2026-12-05T08:30:00"},{id:"B",ship_by:"2026-12-07T10:30:00"}]};
+const p0={...base,duration_minutes:16232,operator_wait_minutes:1010098,machine_idle_minutes:195301,operations:[{order:"A",end_min:1000},{order:"B",end_min:3000}]};
+const p1={...p0,operator_wait_minutes:1002769,machine_idle_minutes:195197};
+const tradeoff={...p0,operator_wait_minutes:1002700,machine_idle_minutes:195500};
+assert.equal(reject(p1,p0,"duration",dated,p0),false);
+assert.equal(reject(p0,p1,"duration",dated,p0),true);
+assert.equal(reject(p1,tradeoff,"duration",dated,p0),false);
+assert.equal(reject({...p1,duration_minutes:16231,operations:[{order:"A",end_min:1500},p0.operations[1]]},p0,"duration",dated,p0),true);
+const datedFloor=testBridge(true,{...job,result:{...p0,batch_genome:genome}},"same",{...supplied},dated,x=>x);
+assert.deepEqual(datedFloor.operations,[{order:"A",end_min:1000,phase:"process"},{order:"B",end_min:3000,phase:"process"}]);
 console.log("GA_ACTUAL_UI_AND_TRUSTED_BRIDGE_REFERENCE_REGRESSION_PASS");
