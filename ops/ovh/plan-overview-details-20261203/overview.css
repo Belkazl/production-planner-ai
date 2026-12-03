@@ -4,12 +4,12 @@
 #ppPlanOverview .pp-plan-overview-row{display:flex;flex-wrap:wrap;align-items:stretch;gap:12px 20px;min-width:0}
 #ppPlanOverviewControls{flex:1 1 530px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:12px}
 #ppPlanOverviewControls #ppPlanningStart,#ppPlanOverviewControls .tabs{margin:0!important;min-width:0;max-width:100%;flex-wrap:wrap}
-#ppPlanOverview .pp-plan-kpi-card{flex:1 1 520px;min-width:0;max-width:100%;width:auto!important;margin:0!important;box-sizing:border-box;padding:12px 14px!important}
+#ppPlanOverview .pp-plan-kpi-card{flex:1 1 520px;min-width:0;max-width:100%;width:auto!important;margin:0!important;box-sizing:border-box;padding:12px 14px!important;border:1px solid var(--color-border,#e5e5e5);border-radius:16px;background:var(--color-surface-elevated,#fff);color:var(--color-text,#0d0d0d)}
 #ppPlanOverview .pp-plan-kpi-grid{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:8px!important}
 #ppPlanOverview .pp-plan-kpi-grid>*{min-width:0;overflow-wrap:normal}
 #ppPlanOverview :is(#dur,#cycles,#waitKpi,#idleKpi){font-variant-numeric:tabular-nums}
 #planView .pp-plan-validator-only{grid-template-columns:minmax(0,1fr)!important}
-#planView .pp-plan-validator-only>.card{width:100%;flex:1 1 auto;min-width:0}
+#planView .pp-plan-validator-only>:is(.panel,.card){width:100%;flex:1 1 auto;min-width:0;box-sizing:border-box}
 #ppGanttOperationDetails .pgd-value{font-variant-numeric:tabular-nums}
 #ppGanttOperationDetails .pgd-value.pp-readable-interval{white-space:pre-line!important;line-height:1.55!important;overflow-wrap:anywhere}
 @media(max-width:720px){#ppPlanOverview .pp-plan-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}

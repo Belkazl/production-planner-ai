@@ -79,18 +79,18 @@ try{
   const card=document.querySelector("#ppPlanOverview .pp-plan-kpi-card"),controls=document.getElementById("ppPlanOverviewControls");
   return {range:getComputedStyle(document.getElementById("range")).display,card:rect(card),controls:rect(controls),toolbar:rect(document.querySelector("#planView .toolbar")),
    metrics:["dur","cycles","waitKpi","idleKpi"].map(id=>({id,count:document.querySelectorAll("#"+id).length,inCard:card.contains(document.getElementById(id)),text:document.getElementById(id).textContent,rect:rect(document.getElementById(id))})),
-   validator:!!document.getElementById("validator"),start:document.getElementById("ppPlanningStartDate").value};
+   validator:!!document.getElementById("validator"),validatorOutsideKpi:!card.contains(document.getElementById("validator")),originalPanel:card.classList.contains("panel"),remainingPanels:document.querySelectorAll("#planView .krow > .panel").length,start:document.getElementById("ppPlanningStartDate").value};
  });
  await page.evaluate(plan=>renderKpisWithDelta(plan),plan);
  let l=await layout();
  assert.equal(l.range,"none");
  assert(l.card.x>=l.controls.right-1&&l.card.y<l.toolbar.y&&l.card.bottom<=l.toolbar.y+1,JSON.stringify(l));
  assert(l.metrics.every(m=>m.count===1&&m.inCard&&m.rect.width>0&&m.rect.height>0),JSON.stringify(l));
- assert(l.validator&&l.start);
- assert(l.metrics[0].text.includes("2880")&&l.metrics[1].text.includes("118"),JSON.stringify(l));
+ assert(l.validator&&l.validatorOutsideKpi&&l.originalPanel&&l.remainingPanels===1&&l.start,JSON.stringify(l));
+ assert(l.metrics[0].text.replace(/\s|,/g,"").includes("2880")&&l.metrics[1].text.includes("118"),JSON.stringify(l));
  console.log("PLAN_OVERVIEW_TOP_RIGHT_PASS",JSON.stringify(l));
  await page.evaluate(plan=>renderKpisWithDelta({...plan,duration_minutes:2879,operator_wait_minutes:413120}),plan);
- assert((await layout()).metrics[0].text.includes("2879"),"Original KPI renderer must still update the relocated fields");
+ assert((await layout()).metrics[0].text.replace(/\s|,/g,"").includes("2879"),"Original KPI renderer must still update the relocated fields");
  await tabs.nth(1).click();await page.waitForFunction(()=>window.__PP_UNIFIED_GANTT_V2__.activeMode===1,null,{timeout:15000});
  await tabs.nth(0).click();await page.waitForFunction(()=>window.__PP_UNIFIED_GANTT_V2__.activeMode===0,null,{timeout:15000});
  await page.setViewportSize({width:1120,height:900});

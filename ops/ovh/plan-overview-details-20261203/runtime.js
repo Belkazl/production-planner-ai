@@ -12,9 +12,11 @@ function layout(){
  let common=metrics[0];
  while(common&&common!==view&&!metrics.every(el=>common.contains(el)))common=common.parentElement;
  if(!common||common===view)return;
- const card=common.closest(".card");
- if(!card||card===view||card.contains(document.getElementById("validator")))return;
- const parent=card.parentElement;
+ // The native production markup is .krow > .panel > .kpis > .kpi.
+ // Locate the original KPI panel by the four existing metric nodes.
+ const card=common.closest(".panel,.card");
+ const parent=card?.parentElement;
+ if(!card||!parent?.classList.contains("krow")||!view.contains(card)||card.contains(document.getElementById("validator")))return;
  const outer=document.createElement("div");outer.id="ppPlanOverview";
  const row=document.createElement("div");row.className="pp-plan-overview-row";
  const controls=document.createElement("div");controls.id="ppPlanOverviewControls";
@@ -23,7 +25,7 @@ function layout(){
  controls.append(start,tabs);
  card.classList.add("pp-plan-kpi-card");
  if(common!==card&&common.children.length===4)common.classList.add("pp-plan-kpi-grid");
- if(parent!==view&&parent.children.length===1&&parent.contains(document.getElementById("validator")))parent.classList.add("pp-plan-validator-only");
+ if(parent.children.length===1&&parent.contains(document.getElementById("validator")))parent.classList.add("pp-plan-validator-only");
  info.layout=true;
 }
 const datePattern="(\\d{2}\\.\\d{2}\\.\\d{4})";
