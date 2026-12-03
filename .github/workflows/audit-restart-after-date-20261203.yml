@@ -2,7 +2,7 @@ name: Diagnose fresh optimizer after planning start changes
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/audit-restart-after-date-20261203.yml]
+    paths: [.github/workflows/audit-restart-after-date-20261203.yml, ops/ovh/restart-after-date-20261203/probe.mjs]
 permissions: {contents: read}
 jobs:
   audit:
