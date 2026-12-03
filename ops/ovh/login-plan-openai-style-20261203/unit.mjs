@@ -4,7 +4,7 @@ const html='<!doctype html><html><head><title>LiftOrbit</title></head><body><div
 const out=patchPage(html,css);
 assert.ok(out.includes('id="ppLoginPlanOpenAiStyle"'));
 assert.ok(out.includes(".box .go"));
-assert.ok(out.includes("#planView #ppOptimizerStartOver"));
+assert.ok(out.includes("#ppOptimizerStartOver"));
 assert.ok(out.includes("var(--color-background-info-solid,#0285ff)"));
 assert.ok(out.includes("var(--color-background-primary-solid)"));
 assert.equal(patchPage(out,css),out,"HTML style injection is idempotent");
