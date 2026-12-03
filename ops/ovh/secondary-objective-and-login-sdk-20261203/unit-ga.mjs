@@ -17,7 +17,8 @@ assert.equal(compareNative({...base,duration_minutes:NaN,machine_idle_minutes:1}
 
 const fixture=[
  "const compareNative=(candidate,prior,objective)=>{const keys={duration:'duration_minutes'};return false;};",
- "  function keepNativeIncumbent(candidate,prior,objective,modelKey,owns){if(!candidate)return prior;return candidate;}",\n "const sameConstraints=()=>true;",
+ "  function keepNativeIncumbent(candidate,prior,objective,modelKey,owns){if(!candidate)return prior;return candidate;}",
+ "const sameConstraints=()=>true;",
  "const rememberWorkerBest = (raw,model,state) => {const checked=verifiedWorkerCheckpoint(raw,model);if(checked){state.best=checked;return true}return false;};",
  "  const publicCheckpoint = (plan,model) => plan;",
  "    if(status.best_preview){if(!rememberWorkerBest(status.best_preview,model,state))console.warn('discard')}",
