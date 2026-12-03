@@ -43,7 +43,7 @@ try{
   await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
  });
  const errors=[];
- page.on("pageerror",e=>errors.push(e.message.slice(0,200)));
+ page.on("pageerror",e=>{errors.push(e.message.slice(0,200));console.log("OPENAI_DATETIME_REAL_PAGE_ERROR",e.message.slice(0,300))});
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.waitForFunction(()=>window.__PP_DATE_TIME_SDK__?.installed&&window.__PP_LANGUAGE__?.installed&&typeof model==="object"&&model?.orders?.length===2,null,{timeout:35000});
  await page.locator("#ppLanguageSelect").selectOption("en");
@@ -91,10 +91,32 @@ try{
  await planDate.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
  await planTime.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
  const fields=await inspect("Plan");assert(fields.some(f=>f.type==="date")&&fields.some(f=>f.type==="time"));
- await chooseDate(planDate.locator("+ .pp-dt-root .pp-dt-date-trigger"),25);
- await page.waitForFunction(()=>document.querySelector('#planView input[type=date]')?.value==="2026-11-25");
- await chooseTime(planTime.locator("+ .pp-dt-root .pp-dt-time-trigger"),"09","15");
- await page.waitForFunction(()=>document.querySelector('#planView input[type=time]')?.value==="09:15");
+ // The planner initializes its date/time from the current planning context,
+ // not necessarily the synthetic model's historical start date.
+ const actualStart=await planDate.inputValue();
+ const dateTarget=await planDate.evaluate(el=>{
+  const [year,month,day]=el.value.split("-").map(Number);
+  const end=new Date(year,month,0).getDate();
+  const candidates=[25,...Array.from({length:end},(_,i)=>i+1)];
+  for(const n of candidates){
+   if(n===day||n>end)continue;
+   const v=el.value.slice(0,8)+String(n).padStart(2,"0"),probe=el.cloneNode(false);
+   probe.value=v;
+   if(probe.validity.valid)return {value:v,day:n};
+  }
+  throw Error("No alternative valid date in the currently selected month");
+ });
+ async function waitValue(locator,expected,label){
+  try{
+   await page.waitForFunction(({id,expected})=>document.getElementById(id)?.value===expected,{id:await locator.getAttribute("id"),expected},{timeout:10000});
+  }catch(e){console.log("OPENAI_DATETIME_REAL_VALUE_DIAGNOSTICS",JSON.stringify({label,expected,actual:await locator.inputValue(),errors,adapter:await page.evaluate(()=>window.__PP_DATE_TIME_SDK__?.inspect())}));throw e}
+ }
+ await chooseDate(planDate.locator("+ .pp-dt-root .pp-dt-date-trigger"),dateTarget.day);
+ await waitValue(planDate,dateTarget.value,"planning start date");
+ const timeTarget=await planTime.inputValue()==="09:15"?"10:30":"09:15";
+ await chooseTime(planTime.locator("+ .pp-dt-root .pp-dt-time-trigger"),...timeTarget.split(":"));
+ await waitValue(planTime,timeTarget,"planning start time");
+ console.log("OPENAI_DATETIME_REAL_PLANNING_DATE_CHANGE",JSON.stringify({before:actualStart,after:dateTarget.value,time:timeTarget}));
  console.log("OPENAI_DATETIME_REAL_PLANNING_START_PASS");
  await nav("orders").click();
  const deadline=page.locator('#sectionView input[data-f="ship_by"]').first();
