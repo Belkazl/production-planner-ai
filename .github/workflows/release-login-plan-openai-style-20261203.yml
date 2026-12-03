@@ -34,6 +34,47 @@ jobs:
           node --check ops/ovh/secondary-objective-and-login-sdk-20261203/patch-ga.mjs
           node ops/ovh/login-plan-openai-style-20261203/unit.mjs
           node ops/ovh/secondary-objective-and-login-sdk-20261203/unit-ga.mjs
+  dry-run:
+    needs: verify
+    if: github.ref != 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Patch the exact live OVH source without installing it
+        env:
+          DEPLOY_HOST: \${{ vars.OVH_HOST }}
+          DEPLOY_USER: \${{ vars.OVH_USER }}
+          DEPLOY_KEY: \${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: \${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$DEPLOY_HOST" = 51.255.163.121
+          test "$DEPLOY_USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$d/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$d/known"
+          chmod 600 "$d/key" "$d/known"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$@"; }
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          app=/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current
+          scp_call "$target:$app/auth-runtime.js" "$d/auth-before.js"
+          scp_call "$target:$app/python-ga-upstream.mjs" "$d/ga-before.mjs"
+          node ops/ovh/login-plan-openai-style-20261203/patch.mjs "$d/auth-before.js" "$d/auth-after.js"
+          node ops/ovh/secondary-objective-and-login-sdk-20261203/patch-ga.mjs "$d/ga-before.mjs" "$d/ga-after.mjs"
+          node --check "$d/auth-after.js"
+          node --check "$d/ga-after.mjs"
+          node ops/ovh/login-plan-openai-style-20261203/unit.mjs
+          node ops/ovh/secondary-objective-and-login-sdk-20261203/unit-ga.mjs
+          echo OVH_LIVE_SOURCE_DRY_RUN_PASS
   release:
     needs: verify
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
