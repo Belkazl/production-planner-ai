@@ -1,0 +1,44 @@
+name: LiftOrbit analytics headings with existing Solar sidebar icons
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ops/ovh/analytics-solar-icons-20261203/**
+      - .github/workflows/release-analytics-solar-icons-20261203.yml
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          bash -n ops/ovh/analytics-solar-icons-20261203/release.sh
+          node --check ops/ovh/analytics-solar-icons-20261203/patch.mjs
+          node --check ops/ovh/analytics-solar-icons-20261203/browser_accept.mjs
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Validate six Solar headings in the actual app, deploy, and repeat browser checks
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/analytics-solar-icons-20261203/release.sh
