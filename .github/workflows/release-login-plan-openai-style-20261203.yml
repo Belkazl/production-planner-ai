@@ -1,20 +1,22 @@
-name: LiftOrbit login and Plan OpenAI style
+name: LiftOrbit login SDK selector and optimizer tie-break
 on:
   workflow_dispatch:
   pull_request:
     branches: [main]
     paths:
       - ops/ovh/login-plan-openai-style-20261203/**
+      - ops/ovh/secondary-objective-and-login-sdk-20261203/**
       - .github/workflows/release-login-plan-openai-style-20261203.yml
   push:
-    branches: [main, fix/login-plan-openai-style-20261203]
+    branches: [main, fix/secondary-objective-and-login-sdk-20261203]
     paths:
       - ops/ovh/login-plan-openai-style-20261203/**
+      - ops/ovh/secondary-objective-and-login-sdk-20261203/**
       - .github/workflows/release-login-plan-openai-style-20261203.yml
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'liftorbit-production-etalon-repair' || format('liftorbit-login-plan-style-check-{0}', github.ref) }}
+  group: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'liftorbit-production-etalon-repair' || format('liftorbit-login-sdk-ga-check-{0}', github.ref) }}
   cancel-in-progress: false
 jobs:
   verify:
@@ -26,14 +28,57 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: |
-          bash -n ops/ovh/login-plan-openai-style-20261203/release.sh
+          bash -n ops/ovh/secondary-objective-and-login-sdk-20261203/release.sh
           node --check ops/ovh/login-plan-openai-style-20261203/patch.mjs
+          node --check ops/ovh/secondary-objective-and-login-sdk-20261203/sdk-select.js
+          node --check ops/ovh/secondary-objective-and-login-sdk-20261203/patch-ga.mjs
           node ops/ovh/login-plan-openai-style-20261203/unit.mjs
+          node ops/ovh/secondary-objective-and-login-sdk-20261203/unit-ga.mjs
+  dry-run:
+    needs: verify
+    if: github.ref != 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Patch the exact live OVH source without installing it
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$DEPLOY_HOST" = 51.255.163.121
+          test "$DEPLOY_USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          printf '%s\n' "$DEPLOY_KEY" > "$d/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$d/known"
+          chmod 600 "$d/key" "$d/known"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$@"; }
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          app=/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current
+          scp_call "$target:$app/auth-runtime.js" "$d/auth-before.js"
+          scp_call "$target:$app/python-ga-upstream.mjs" "$d/ga-before.mjs"
+          node ops/ovh/login-plan-openai-style-20261203/patch.mjs "$d/auth-before.js" "$d/auth-after.js"
+          node ops/ovh/secondary-objective-and-login-sdk-20261203/patch-ga.mjs "$d/ga-before.mjs" "$d/ga-after.mjs"
+          node --check "$d/auth-after.js"
+          node --check "$d/ga-after.mjs"
+          node ops/ovh/login-plan-openai-style-20261203/unit.mjs
+          node ops/ovh/secondary-objective-and-login-sdk-20261203/unit-ga.mjs
+          echo OVH_LIVE_SOURCE_DRY_RUN_PASS
   release:
     needs: verify
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -41,10 +86,10 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
-      - name: Install and verify login and Plan styling on OVH
+      - name: Install and verify login SDK and optimizer tie-break on OVH
         env:
           DEPLOY_HOST: ${{ vars.OVH_HOST }}
           DEPLOY_USER: ${{ vars.OVH_USER }}
           DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
-        run: bash ops/ovh/login-plan-openai-style-20261203/release.sh
+        run: bash ops/ovh/secondary-objective-and-login-sdk-20261203/release.sh

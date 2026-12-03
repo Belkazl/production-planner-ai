@@ -10,10 +10,13 @@ try{
  page.on("pageerror",e=>errors.push(String(e).slice(0,240)));
  await page.goto(origin+"/?openai-style-qa=20261203",{waitUntil:"domcontentloaded",timeout:45000});
  const login=await page.locator(".box").evaluate(el=>{
-  const style=getComputedStyle(el),body=getComputedStyle(document.body),button=el.querySelector(".go"),input=el.querySelector("input:not([type=checkbox])"),select=el.querySelector("select");
-  return {styleId:!!document.getElementById("ppLoginPlanOpenAiStyle"),body:body.backgroundColor,card:style.backgroundColor,border:style.borderColor,radius:style.borderRadius,button:button?{background:getComputedStyle(button).backgroundColor,color:getComputedStyle(button).color,height:getComputedStyle(button).height,radius:getComputedStyle(button).borderRadius}:null,input:input?{height:getComputedStyle(input).height,radius:getComputedStyle(input).borderRadius}:null,select:select?{height:getComputedStyle(select).height,radius:getComputedStyle(select).borderRadius}:null}
+  const style=getComputedStyle(el),body=getComputedStyle(document.body),button=el.querySelector(".go"),input=el.querySelector("input:not([type=checkbox])"),select=el.querySelector("#ppLanguageSelect"),trigger=select?.nextElementSibling;
+  const ts=trigger?getComputedStyle(trigger):null,tr=trigger?.getBoundingClientRect();
+  return {styleId:!!document.getElementById("ppLoginPlanOpenAiStyle"),sdkStyle:!!document.getElementById("ppLoginLanguageSdkStyle"),sdkScript:!!document.getElementById("ppLoginLanguageSdkScript"),body:body.backgroundColor,card:style.backgroundColor,border:style.borderColor,radius:style.borderRadius,button:button?{background:getComputedStyle(button).backgroundColor,color:getComputedStyle(button).color,height:getComputedStyle(button).height,radius:getComputedStyle(button).borderRadius}:null,input:input?{height:getComputedStyle(input).height,radius:getComputedStyle(input).borderRadius}:null,select:select?{hidden:select.classList.contains("pp-sdk-native-select"),value:select.value}:null,trigger:trigger?{className:trigger.className,height:tr.height,radius:ts.borderRadius,fontSize:ts.fontSize,text:trigger.textContent.trim()}:null}
  });
  assert.equal(login.styleId,true,JSON.stringify(login));
+ assert.equal(login.sdkStyle,true,JSON.stringify(login));
+ assert.equal(login.sdkScript,true,JSON.stringify(login));
  assert.equal(login.body,"rgb(247, 247, 248)",JSON.stringify(login));
  assert.equal(login.card,"rgb(255, 255, 255)",JSON.stringify(login));
  assert.equal(login.radius,"16px",JSON.stringify(login));
@@ -21,8 +24,25 @@ try{
  assert.equal(login.button.color,"rgb(255, 255, 255)",JSON.stringify(login));
  assert.equal(login.button.height,"44px",JSON.stringify(login));
  assert.equal(login.input.height,"44px",JSON.stringify(login));
- if(login.select)assert.equal(login.select.height,"36px",JSON.stringify(login));
+ assert.equal(login.select.hidden,true,JSON.stringify(login));
+ assert.equal(login.trigger.className,"pp-sdk-SelectControl",JSON.stringify(login));
+ assert.equal(login.trigger.height,40,JSON.stringify(login));
+ assert.equal(login.trigger.radius,"9999px",JSON.stringify(login));
  console.log("LOGIN_OPENAI_STYLE_BROWSER_PASS",JSON.stringify(login));
+ const loginTrigger=page.locator("#pp-sdk-login-language-trigger");
+ await loginTrigger.click();
+ await page.waitForFunction(()=>document.getElementById("pp-sdk-login-language-options")?.matches(":popover-open"));
+ const loginMenu=page.locator("#pp-sdk-login-language-options");
+ assert.equal(await loginMenu.locator(".pp-sdk-Option").count(),2);
+ await loginMenu.locator(".pp-sdk-Option").filter({hasText:"Русский"}).click();
+ await page.waitForFunction(()=>document.documentElement.lang==="ru"&&document.getElementById("ppLanguageSelect")?.value==="ru");
+ assert.equal((await loginTrigger.textContent()).trim(),"Русский");
+ await loginTrigger.click();
+ await page.waitForFunction(()=>document.getElementById("pp-sdk-login-language-options")?.matches(":popover-open"));
+ await loginMenu.locator(".pp-sdk-Option").filter({hasText:"English"}).click();
+ await page.waitForFunction(()=>document.documentElement.lang==="en"&&document.getElementById("ppLanguageSelect")?.value==="en");
+ assert.equal((await loginTrigger.textContent()).trim(),"English");
+ console.log("LOGIN_LANGUAGE_SHARED_SDK_BROWSER_PASS");
  // Verify the tab logic remains active before creating a disposable QA account.
  const regTab=page.locator("#regTab");if(await regTab.count()){await regTab.click();await page.locator("#companyWrap").waitFor({state:"visible"});await page.locator("#loginTab").click()}
  const email="login-plan-style-qa-"+randomUUID()+"@liftorbit.invalid",password=randomBytes(25).toString("base64url");
@@ -44,6 +64,12 @@ try{
  assert.equal(seeded,200);
  await page.goto(origin+"/",{waitUntil:"domcontentloaded",timeout:45000});
  await page.waitForFunction(()=>window.__PP_ASYNC_DB_SYNC__===true&&typeof model==="object",null,{timeout:35000});
+ const headerTrigger=page.locator('#ppProtectedAccount .pp-sdk-SelectControl[data-pp-shared-select="language"]');
+ await headerTrigger.waitFor({state:"visible",timeout:20000});
+ const headerStyle=await headerTrigger.evaluate(el=>({height:el.getBoundingClientRect().height,radius:getComputedStyle(el).borderRadius,text:el.textContent.trim()}));
+ assert.equal(headerStyle.height,40,JSON.stringify(headerStyle));
+ assert.equal(headerStyle.radius,"9999px",JSON.stringify(headerStyle));
+ console.log("HEADER_LANGUAGE_SDK_UNCHANGED_PASS",JSON.stringify(headerStyle));
  const open=async()=>{
   if(await page.evaluate(()=>document.body.classList.contains("projects-mode"))){
    await page.locator('.pm-card[data-project="'+id+'"] [data-action="open"]').click({timeout:20000});
