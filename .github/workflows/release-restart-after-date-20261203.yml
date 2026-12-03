@@ -1,0 +1,50 @@
+name: LiftOrbit restore confirmed model readiness after edits
+on:
+  push:
+    branches: [main]
+    paths:
+      - ops/ovh/restart-after-date-20261203/patch.mjs
+      - ops/ovh/restart-after-date-20261203/unit.cjs
+      - ops/ovh/restart-after-date-20261203/browser_accept.mjs
+      - ops/ovh/restart-after-date-20261203/release.sh
+      - .github/workflows/release-restart-after-date-20261203.yml
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          bash -n ops/ovh/restart-after-date-20261203/release.sh
+          node --check ops/ovh/restart-after-date-20261203/patch.mjs
+          node --check ops/ovh/restart-after-date-20261203/unit.cjs
+          node --check ops/ovh/restart-after-date-20261203/browser_accept.mjs
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+          node ops/ovh/restart-after-date-20261203/browser_accept.mjs
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Install only the guarded restart client, then verify actual worker completion
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/restart-after-date-20261203/release.sh
