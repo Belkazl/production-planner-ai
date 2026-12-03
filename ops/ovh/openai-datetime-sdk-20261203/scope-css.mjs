@@ -24,7 +24,9 @@ root.walkRules(rule=>{
  rule.selectors=[...new Set(next)];
 });
 const output=root.toString()+"\n"+readFileSync(new URL("adapter.css",dir),"utf8");
-if(/@import\s|@theme\s|@mixin\s/.test(output))throw Error("Uncompiled SDK CSS directive");
+const uncompiled=[];
+root.walkAtRules(rule=>{if(["import","theme","mixin"].includes(rule.name))uncompiled.push(rule.toString().slice(0,200))});
+if(uncompiled.length)throw Error("Uncompiled SDK CSS directives: "+JSON.stringify(uncompiled.slice(0,12)));
 if(!output.includes("CalendarWrapper")||!output.includes("SelectControl")||!output.includes("--color-text:"))throw Error("Missing official component CSS");
 writeFileSync(file,output);
 console.log("OPENAI_SDK_DATETIME_SCOPED_CSS_PASS",output.length);
