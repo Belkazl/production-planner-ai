@@ -38,7 +38,9 @@ jobs:
           ssh_call(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$@"; }
           scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$@"; }
           app=/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current
-          ssh_call "$USER@$HOST" 'set -e; test -f /home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/auth-runtime.js; test -f /home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/python-ga-upstream.mjs; test -f /home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/ga_workers/full_runtime_adapter.py'
-          for f in auth-runtime.js python-ga-upstream.mjs restart-optimizer-ui.js;do scp_call "$USER@$HOST:$app/$f" "$d/$f";done
-          scp_call "$USER@$HOST:$app/ga_workers/full_runtime_adapter.py" "$d/full_runtime_adapter.py"
+          ssh_call "$USER@$HOST" "set -e; app='$app'; echo REMOTE_APP_FILES; find \"\$app\" -maxdepth 3 -type f -printf '%P\\n' | sort | head -120"
+          for f in auth-runtime.js python-ga-upstream.mjs restart-optimizer-ui.js;do
+            if scp_call "$USER@$HOST:$app/$f" "$d/$f";then echo "FETCHED_$f";else echo "MISSING_$f";fi
+          done
+          if scp_call "$USER@$HOST:$app/ga_workers/full_runtime_adapter.py" "$d/full_runtime_adapter.py";then echo FETCHED_full_runtime_adapter.py;else echo MISSING_full_runtime_adapter.py;fi
           node ops/ovh/secondary-objective-and-login-sdk-20261203/inspect.mjs "$d/auth-runtime.js" "$d/python-ga-upstream.mjs" "$d/full_runtime_adapter.py" "$d/restart-optimizer-ui.js"
