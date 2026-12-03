@@ -51,7 +51,7 @@ try{
  if(!live)await page.route("**/",async route=>{
   if(!route.request().isNavigationRequest()||new URL(route.request().url()).pathname!=="/")return route.continue();
   const response=await route.fetch(),html=await response.text(),out=patchPreview(html);
-  assert(out.includes("PP_PLAN_TAB_LABELS_NATIVE_V2"),"Short labels must be part of the actual localization script");
+  assert(out.includes("PP_PLAN_TAB_LABELS_NATIVE_V3"),"Short labels must be part of the actual localization script");
   assert.notEqual(out,html);assert.equal(patchPreview(out),out);
   await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
  });
@@ -66,17 +66,49 @@ try{
  },{fixture:model,plan});
  const tabs=page.locator("#planView .tabs > div");assert.equal(await tabs.count(),6);
 
- await page.waitForFunction(()=>window.__PP_PLAN_TAB_LABELS_V1__===true&&document.getElementById("ppLanguageUiJs")?.textContent.includes("PP_PLAN_TAB_LABELS_NATIVE_V2"),null,{timeout:15000});
+ await page.waitForFunction(()=>window.__PP_PLAN_TAB_LABELS_V1__===true&&document.getElementById("ppLanguageUiJs")?.textContent.includes("PP_PLAN_TAB_LABELS_NATIVE_V3"),null,{timeout:15000});
+ // English is rendered from data-pp-en via native CSS, not textContent.
+ // The latter must stay Russian to avoid breaking navigation and routing.
+ const readLabels=()=>page.evaluate(()=>{
+  const lang=document.documentElement.lang;
+  return [...document.querySelectorAll("#planView .tabs > div")].map(el=>{
+   const label=el.querySelector(":scope > .pp-i18n-route-label");
+   const main=label?getComputedStyle(label):null;
+   const pseudos=label?["::before","::after"].map(p=>{
+    const s=getComputedStyle(label,p);let content=s.content;
+    try{content=JSON.parse(content)}catch{}
+    return {pseudo:p,content,fontSize:parseFloat(s.fontSize),display:s.display,visibility:s.visibility};
+   }):[];
+   const visible=pseudos.find(p=>p.content&&p.content!=="normal"&&p.content!=="none"&&p.fontSize>0&&p.display!=="none"&&p.visibility!=="hidden");
+   return {lang,raw:el.textContent.trim(),aria:el.getAttribute("aria-label"),en:el.dataset.ppEnLabel,ru:el.dataset.ppRuLabel,pseudo:visible?.content,hiddenTextSize:main?parseFloat(main.fontSize):null,rect:el.getBoundingClientRect().width,pseudos};
+  });
+ });
  const verify=async(expected)=>{
   try{await page.waitForFunction(expected=>{
    const els=[...document.querySelectorAll("#planView .tabs > div")];
-   return els.length===6&&els[0].textContent.trim()===expected[0]&&els[1].textContent.trim()===expected[1];
-  },expected,{timeout:15000})}catch(e){console.log("PLAN_TAB_LABELS_DIAGNOSTICS",JSON.stringify(await page.evaluate(()=>({language:document.getElementById("ppLanguageSelect")?.value,labels:[...document.querySelectorAll("#planView .tabs > div")].map(e=>({label:e.textContent,html:e.outerHTML.slice(0,700)})),patched:document.getElementById("ppLanguageUiJs")?.textContent.includes("PP_PLAN_TAB_LABELS_NATIVE_V2")}))));throw e}
-  const result=await tabs.allTextContents();
+   return els.length===6&&els.slice(0,2).every((el,i)=>{
+    const label=el.querySelector(":scope > .pp-i18n-route-label");
+    if(!label||el.getAttribute("aria-label")!==expected[i])return false;
+    return ["::before","::after"].some(p=>{
+     const s=getComputedStyle(label,p);
+     let content=s.content;try{content=JSON.parse(content)}catch{}
+     return content===expected[i]&&parseFloat(s.fontSize)>0&&s.display!=="none"&&s.visibility!=="hidden";
+    });
+   });
+  },expected,{timeout:15000})}catch(e){console.log("PLAN_TAB_LABELS_DIAGNOSTICS",JSON.stringify(await readLabels()));throw e}
+  const result=await readLabels();
   assert.equal(result.length,6);
-  assert.deepEqual(result.slice(0,2).map(s=>s.trim()),expected);
-  console.log("PLAN_TAB_LABELS",JSON.stringify(result));
-  return result.map(s=>s.trim());
+  assert.deepEqual(result.slice(0,2).map(s=>s.pseudo),expected);
+  assert.deepEqual(result.slice(0,2).map(s=>s.aria),expected);
+  assert.match(result[0].raw,/^Гантт? оборудования$/);
+  assert.match(result[1].raw,/^Гантт? сотрудников$/);
+  for(const s of result.slice(0,2)){
+   assert.equal(s.hiddenTextSize,0,"The underlying route label must be visually hidden");
+   assert.ok(s.rect>0);
+  }
+  assert.deepEqual(result.slice(2).map(s=>s.en),["Materials","Orders","Resource utilization","Bottlenecks"]);
+  console.log("PLAN_TAB_LABELS_VISIBLE_AND_ROUTING_PASS",JSON.stringify(result.map(s=>({raw:s.raw,aria:s.aria,en:s.en,ru:s.ru,visible:s.pseudo,lang:s.lang}))));
+  return result.map(s=>s.aria);
  };
  await page.locator("#ppLanguageSelect").selectOption("en");
  const en=await verify(["Equipment","Employee"]);

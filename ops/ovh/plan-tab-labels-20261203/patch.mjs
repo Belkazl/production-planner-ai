@@ -1,44 +1,43 @@
 import assert from "node:assert/strict";
 import {readFileSync,writeFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
-// Integrate with the existing translation pass instead of competing with
-// its MutationObserver. No new polling, observers, or tab event listeners.
-function translatePlanTab(parent,node,lang){
- const tab=parent.closest("#planView .tabs > div");
- if(!tab)return false;
- const index=Array.prototype.indexOf.call(tab.parentElement.children,tab);
- if(index!==0&&index!==1)return false;
- const wanted=lang==="ru"?["Оборудование","Сотрудники"][index]:["Equipment","Employee"][index];
- if(tab.textContent.trim()!==wanted){
-  // Keep the original tab element, markup, selection classes and handlers.
-  const walk=document.createTreeWalker(tab,NodeFilter.SHOW_TEXT);
-  const nodes=[];
-  let t;
-  while((t=walk.nextNode())){
-   if(!t.parentElement?.closest("svg,script,style")&&t.nodeValue.trim())nodes.push(t);
-  }
-  if(nodes.length){
-   if(nodes[0].nodeValue!==wanted)nodes[0].nodeValue=wanted;
-   for(const extra of nodes.slice(1))extra.nodeValue="";
-  }
- }
- return true;
-}
-function transform(html,translate){
- if(typeof html!=="string"||html.includes("PP_PLAN_TAB_LABELS_NATIVE_V2")||!html.includes('id="ppGanttOpenAiSdkStyle"'))return html;
+// Modify the actual route-label constructor, not the generic text walker.
+// The native app explicitly requires the underlying Russian text for routing.
+function transform(html){
+ if(typeof html!=="string"||html.includes("PP_PLAN_TAB_LABELS_NATIVE_V3")||!html.includes('id="ppGanttOpenAiSdkStyle"'))return html;
  const matches=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].filter(m=>/\bid=["']ppLanguageUiJs["']/.test(m[1]));
  if(matches.length!==1)throw Error("Native localization script missing");
- const match=matches[0],source=match[2];
- const anchor=' if(parent.closest("#messages")&&!String(node.nodeValue||"").trim().startsWith("Демо «"))return;';
- if(source.split(anchor).length!==2)throw Error("Native text translation anchor drift");
- const addition="\n /* PP_PLAN_TAB_LABELS_NATIVE_V2 */\n if(("+translate+")(parent,node,lang))return;\n";
+ const match=matches[0];
+ let source=match[2];
+ function once(anchor,replacement){
+  if(source.split(anchor).length!==2)throw Error("Native route label anchor drift: "+anchor);
+  source=source.replace(anchor,()=>replacement);
+ }
+ once(' const ru=child.nodeValue.trim();\n const en=translate(ru);',[
+  ' const ru=child.nodeValue.trim();',
+  ' /* PP_PLAN_TAB_LABELS_NATIVE_V3: preserve the DOM text that the chart router uses. */',
+  ' const shortTab=el.matches("#planView .tabs > div")?(',
+  '  /^(Гантт? оборудования)$/.test(ru)?{en:"Equipment",ru:"Оборудование"}:',
+  '  /^(Гантт? сотрудников)$/.test(ru)?{en:"Employee",ru:"Сотрудники"}:null):null;',
+  ' const en=shortTab?shortTab.en:translate(ru);'
+ ].join("\n"));
+ once(' label.dataset.ppEn=en;',' label.dataset.ppEn=en;\n if(shortTab)label.dataset.ppRu=shortTab.ru;');
+ once(' el.dataset.ppEnLabel=en;\n el.setAttribute("aria-label",lang==="en"?en:ru);',' el.dataset.ppEnLabel=en;\n if(shortTab)el.dataset.ppRuLabel=shortTab.ru;\n el.setAttribute("aria-label",lang==="en"?en:(shortTab?.ru||ru));');
+ once('   el.setAttribute("aria-label",lang==="en"?el.dataset.ppEnLabel:el.textContent.trim());','   el.setAttribute("aria-label",lang==="en"?el.dataset.ppEnLabel:(el.dataset.ppRuLabel||el.textContent.trim()));');
  const offset=match.index+match[0].indexOf(">")+1;
- const updated=source.replace(anchor,()=>addition+anchor);
- const out=html.slice(0,offset)+updated+html.slice(offset+source.length);
- // Mark the integrated version separately without any DOM observer.
+ let out=html.slice(0,offset)+source+html.slice(offset+match[2].length);
+ // Mirror the native English route-label technique for Russian, without
+ // touching its hidden text, the Gantt renderers, or any other route.
+ const css=[
+  'html[lang="ru"] #planView .tabs > div > .pp-i18n-route-label[data-pp-ru]{font-size:0!important}',
+  'html[lang="ru"] #planView .tabs > div > .pp-i18n-route-label[data-pp-ru]::before{content:none!important}',
+  'html[lang="ru"] #planView .tabs > div > .pp-i18n-route-label[data-pp-ru]::after{content:attr(data-pp-ru)!important;font-size:var(--pp-lang-font-size,14px)!important;font-weight:inherit;white-space:nowrap;visibility:visible}'
+ ].join("\n");
+ if(!/<\/head\s*>/i.test(out)||!/<\/body\s*>/i.test(out))throw Error("Planning HTML anchors missing");
+ out=out.replace(/<\/head\s*>/i,()=>'<style id="ppPlanTabLabelsStyle">'+css+'</style></head>');
  return out.replace(/<\/body\s*>/i,()=>'<script id="ppPlanTabLabelsScript">window.__PP_PLAN_TAB_LABELS_V1__=true;</script></body>');
 }
-export const patchPreview=html=>transform(html,translatePlanTab.toString());
+export const patchPreview=html=>transform(html);
 export function patchSource(source){
  if(source.includes("/* PP_PLAN_TAB_LABELS_V1 */"))return source;
  assert(source.includes("PP_GANTT_OPENAI_SDK_V1"),"Existing Gantt surface missing");
@@ -46,13 +45,12 @@ export function patchSource(source){
  assert.equal(source.split(anchor).length,2,"Authenticated handler anchor drift");
  return source.replace(anchor,"async function ppPlanTabLabelsOriginalHandler(req){")+"\n"+[
   "/* PP_PLAN_TAB_LABELS_V1 */",
-  "const ppPlanTabLabelsJs="+JSON.stringify(translatePlanTab.toString())+";",
   "const ppPlanTabLabelsTransform="+transform.toString()+";",
   "async function ppAuthenticatedHandler(req){",
   " const response=await ppPlanTabLabelsOriginalHandler(req);",
   ' if(req.method!=="GET"||new URL(req.url).pathname!=="/"||!response.ok||!response.headers.get("content-type")?.toLowerCase().includes("text/html"))return response;',
   " const html=await response.text();",
-  " const output=ppPlanTabLabelsTransform(html,ppPlanTabLabelsJs);",
+  " const output=ppPlanTabLabelsTransform(html);",
   " const headers=new Headers(response.headers);",
   ' headers.delete("content-length");headers.delete("content-encoding");headers.delete("etag");',
   " return new Response(output,{status:response.status,statusText:response.statusText,headers});",
