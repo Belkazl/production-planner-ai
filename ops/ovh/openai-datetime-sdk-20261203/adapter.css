@@ -1,0 +1,20 @@
+/* Layout integration only; actual controls and popovers use the SDK CSS modules. */
+.pp-dt-root{position:relative;display:none;box-sizing:border-box;vertical-align:middle;align-items:center;gap:8px;width:var(--pp-dt-width);max-width:100%;min-width:0;font:400 14px/20px var(--font-sans,system-ui,sans-serif);color:var(--color-text,#0d0d0d);color-scheme:light}
+.pp-dt-root[data-ready="1"]:not([hidden]){display:inline-flex!important}
+.pp-dt-root[hidden]{display:none!important}
+.pp-dt-root[data-kind="datetime-local"]>.pp-dt-date-trigger{flex:1.35;min-width:0}
+.pp-dt-root[data-kind="datetime-local"]>.pp-dt-time-trigger{flex:1;min-width:0}
+.pp-dt-root .pp-dt-date-trigger,.pp-dt-root .pp-dt-time-trigger{box-sizing:border-box!important;min-height:40px!important;height:40px!important;font-weight:400!important;font-size:14px!important;white-space:nowrap;--select-control-font-weight:var(--font-weight-normal)}
+html body input[data-pp-dt-native="1"]{position:absolute!important;opacity:0!important;pointer-events:none!important;clip-path:inset(50%)!important;width:1px!important;min-width:0!important;max-width:1px!important;height:1px!important;min-height:0!important;max-height:1px!important;margin:0!important;padding:0!important;border:0!important;overflow:hidden!important}
+html body [data-pp-dt-wrapper="1"]{background:transparent!important;box-shadow:none!important;border:0!important;padding:0!important;overflow:visible!important;min-height:40px!important;height:40px!important}
+html body [data-pp-dt-wrapper="1"]::before,html body [data-pp-dt-wrapper="1"]::after{display:none!important}
+[data-pp-dt-wrapper="1"]>.pp-dt-root{width:100%;min-width:0}
+body [data-radix-popper-content-wrapper]{z-index:2147482000!important;color-scheme:light;font:400 14px/20px var(--font-sans,system-ui,sans-serif);color:var(--color-text,#0d0d0d)}
+.pp-dt-time-content{padding:12px;display:flex;flex-direction:column;gap:12px}
+.pp-dt-time-heading{font-size:14px;font-weight:600;line-height:20px}
+.pp-dt-time-select-row{display:flex;gap:8px}
+.pp-dt-time-part{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.pp-dt-time-label{font-size:12px;line-height:16px;color:var(--color-text-secondary)}
+.pp-dt-message,.pp-dt-error{color:var(--color-text-danger,#b42318);font-size:12px;line-height:16px}
+.pp-dt-error{position:absolute;top:100%;left:0;z-index:20;background:var(--color-surface,#fff);padding:4px;border-radius:4px;box-shadow:0 2px 6px #0001}
+@media(max-width:500px){.pp-dt-root{max-width:100%}}

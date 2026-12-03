@@ -1,0 +1,59 @@
+name: LiftOrbit official OpenAI date and time pickers everywhere
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ops/ovh/openai-datetime-sdk-20261203/**
+      - .github/workflows/release-openai-datetime-sdk-20261203.yml
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Build original published SDK with scoped styles
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts @openai/apps-sdk-ui@0.2.2 react@19.0.0 react-dom@19.0.0 luxon@3.7.1 vite@6.2.4 tailwindcss@4.1.13 @tailwindcss/vite@4.1.13 postcss@8.5.6 playwright-core@1.58.2
+          npx --no-install vite build --config ops/ovh/openai-datetime-sdk-20261203/vite.config.mjs
+          node ops/ovh/openai-datetime-sdk-20261203/scope-css.mjs
+          node --check ops/ovh/openai-datetime-sdk-20261203/dist/sdk-datetime.js
+          bash -n ops/ovh/openai-datetime-sdk-20261203/release.sh
+      - name: Browser acceptance of native events, date bounds, time, dynamic editors, and style isolation
+        run: node ops/ovh/openai-datetime-sdk-20261203/fixture.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liftorbit-official-datetime-sdk
+          path: ops/ovh/openai-datetime-sdk-20261203/dist/
+          if-no-files-found: error
+          retention-days: 7
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: liftorbit-official-datetime-sdk
+          path: ops/ovh/openai-datetime-sdk-20261203/dist/
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Verify real application candidate, install on OVH, and repeat the real browser checks
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/openai-datetime-sdk-20261203/release.sh

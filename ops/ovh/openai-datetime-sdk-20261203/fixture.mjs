@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import {chromium} from "playwright-core";
+import {readFileSync} from "node:fs";
+const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
+try{
+ const page=await browser.newPage({viewport:{width:1200,height:850},timezoneId:"Europe/Ljubljana",locale:"en-US"});
+ const errors=[];page.on("pageerror",e=>errors.push(e.message));
+ await page.setContent('<html lang="en"><head><style>body{font-family:Arial;margin:24px}button{background:red}#untouched{height:31px;background:rgb(10,20,30)}.pp-sdk-InputContainer{border:1px solid red;border-radius:20px;display:inline-flex;width:280px;height:40px}form{display:flex;flex-direction:column;align-items:flex-start;gap:14px}input{width:176px;height:40px}</style></head><body><button id="untouched">Original button</button><form><label>Planning start <input id="date" type="date" value="2026-11-30" min="2026-11-01" max="2026-12-31" required></label><label>Planning time <input id="time" type="time" value="08:00" required></label><div class="pp-sdk-InputContainer"><input id="delivery" type="datetime-local" value="2026-12-02T10:00"></div><input id="disabled" type="time" value="09:00" disabled><input id="range" type="time" value="08:00" min="08:00" max="18:00" step="900"><div id="dynamic"></div></form></body></html>');
+ await page.evaluate(()=>{window.changes=[];for(const name of ["input","change"])document.addEventListener(name,e=>{if(e.target instanceof HTMLInputElement&&e.target.id)window.changes.push([e.target.id,name,e.target.value])});document.querySelector("form").addEventListener("submit",e=>{e.preventDefault();throw Error("Picker submitted the form")})});
+ await page.addStyleTag({content:readFileSync(new URL("./dist/sdk-datetime.css",import.meta.url),"utf8")});
+ await page.addScriptTag({content:readFileSync(new URL("./dist/sdk-datetime.js",import.meta.url),"utf8")});
+ const host=id=>page.locator("#"+id+" + .pp-dt-root");
+ const date=id=>host(id).locator(".pp-dt-date-trigger");
+ const time=id=>host(id).locator(".pp-dt-time-trigger");
+ const native=id=>page.locator("#"+id);
+ await page.waitForFunction(()=>window.__PP_DATE_TIME_SDK__?.inspect().length===5&&window.__PP_DATE_TIME_SDK__.inspect().every(e=>e.ready));
+ assert.equal(await date("date").innerText(),"30.11.2026");
+ assert.equal(await time("time").innerText(),"08:00");
+ assert.equal(await native("date").getAttribute("type"),"date");
+ assert.equal(await native("time").getAttribute("type"),"time");
+ assert.equal(await native("delivery").getAttribute("type"),"datetime-local");
+ assert.equal(await native("date").getAttribute("aria-hidden"),"true");
+ assert.equal(await page.locator("#untouched").evaluate(b=>getComputedStyle(b).backgroundColor),"rgb(10, 20, 30)","SDK CSS must not leak");
+ for(const trigger of [date("date"),time("time"),date("delivery"),time("delivery")]){
+  const state=await trigger.evaluate(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius,font:getComputedStyle(e).fontSize,weight:getComputedStyle(e).fontWeight}));
+  assert.equal(state.height,40,JSON.stringify(state));assert.equal(state.radius,"9999px",JSON.stringify(state));assert.equal(state.font,"14px",JSON.stringify(state));
+ }
+ const calendar=page.locator('[data-calendar]:visible');
+ await date("date").click();await calendar.waitFor({state:"visible"});
+ const panel=calendar.locator("..").locator("..").locator("..");
+ const dimensions=await calendar.evaluate(el=>({width:el.getBoundingClientRect().width,selected:!!el.querySelector("[data-is-selected]"),bg:getComputedStyle(el.querySelector("[data-is-selected] button")).backgroundColor}));
+ console.log("OFFICIAL_DATE_CALENDAR_STYLE",JSON.stringify(dimensions));
+ assert.equal(dimensions.selected,true);assert.ok(dimensions.width>=200);assert.notEqual(dimensions.bg,"rgb(255, 0, 0)");
+ await calendar.locator("button").filter({hasText:/^15$/}).click();
+ await page.waitForFunction(()=>document.getElementById("date").value==="2026-11-15");
+ await calendar.waitFor({state:"hidden",timeout:5000});
+ async function choosePart(index,v){
+  const part=page.locator(".pp-dt-time-part-"+index+":visible");
+  await part.click();
+  const option=page.getByRole("option",{name:v,exact:true}).filter({visible:true});
+  await option.click();
+  await page.waitForFunction(({index,v})=>document.querySelector(".pp-dt-time-part-"+index)?.textContent.trim()===v,{index,v});
+ }
+ async function chooseTime(id,h,m){
+  await time(id).click();
+  await page.locator(".pp-dt-time-panel:visible").waitFor();
+  await choosePart(0,h);await choosePart(1,m);
+  await page.locator(".pp-dt-time-panel:visible").getByRole("button",{name:"Apply",exact:true}).click();
+ }
+ await chooseTime("time","19","15");
+ await page.waitForFunction(()=>document.getElementById("time").value==="19:15");
+ await page.locator(".pp-dt-time-panel:visible").waitFor({state:"hidden",timeout:5000});
+ await chooseTime("delivery","17","25");
+ await page.waitForFunction(()=>document.getElementById("delivery").value==="2026-12-02T17:25");
+ await page.locator(".pp-dt-time-panel:visible").waitFor({state:"hidden",timeout:5000});
+ await date("delivery").click();
+ await calendar.waitFor({state:"visible"});
+ await calendar.locator("button").filter({hasText:/^8$/}).click();
+ await page.waitForFunction(()=>document.getElementById("delivery").value==="2026-12-08T17:25");
+ await calendar.waitFor({state:"hidden",timeout:5000});
+ // Exact required native value and events are preserved, not converted to UTC.
+ const changes=await page.evaluate(()=>window.changes);
+ for(const id of ["date","time","delivery"]){assert.ok(changes.some(x=>x[0]===id&&x[1]==="input"));assert.ok(changes.some(x=>x[0]===id&&x[1]==="change"))}
+ assert.equal(await time("disabled").getAttribute("aria-disabled"),"true");
+ await time("disabled").click({force:true});assert.equal(await page.locator(".pp-dt-time-panel:visible").count(),0);
+ await chooseTime("range","07","00");
+ assert.equal(await native("range").inputValue(),"08:00","minimum time must remain authoritative");
+ await page.keyboard.press("Escape");await page.locator(".pp-dt-time-panel:visible").waitFor({state:"hidden",timeout:5000});
+ await page.evaluate(()=>{document.getElementById("date").value="2026-12-03";document.getElementById("dynamic").innerHTML='<label>New break <input id="dynamic-time" type="time" value="12:30"></label>'});
+ await page.waitForFunction(()=>document.querySelector("#date + .pp-dt-root .pp-dt-date-trigger")?.textContent.includes("03.12.2026")&&document.querySelector("#dynamic-time + .pp-dt-root[data-ready]"));
+ assert.equal(await time("dynamic-time").innerText(),"12:30");
+ await page.evaluate(()=>document.getElementById("dynamic").replaceChildren());
+ await page.waitForFunction(()=>!window.__PP_DATE_TIME_SDK__.inspect().some(e=>e.id==="dynamic-time"));
+ assert.deepEqual(errors,[]);
+ console.log("OPENAI_SDK_DATETIME_FIXTURE_INTERACTION_AND_NATIVE_VALIDATION_PASS");
+}finally{await browser.close()}

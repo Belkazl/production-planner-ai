@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import {chromium} from "playwright-core";
+import {randomUUID,randomBytes} from "node:crypto";
+import {readFileSync,writeFileSync,existsSync} from "node:fs";
+import {patchPreview} from "./patch.mjs";
+const origin="https://app.liftorbit.app";
+const candidate=process.argv.includes("--candidate");
+const session=process.env.PP_DATETIME_QA_SESSION;
+assert(session,"Disposable QA session path required");
+const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
+try{
+ const stored=existsSync(session)?JSON.parse(readFileSync(session,"utf8")):null;
+ const context=await browser.newContext({viewport:{width:1600,height:950},timezoneId:"Europe/Ljubljana",locale:"en-US",...(stored?{storageState:stored.state}:{})});
+ const page=await context.newPage();
+ const request=(path,method="GET",body)=>page.evaluate(async({path,method,body})=>{
+  const r=await fetch(path,{method,credentials:"same-origin",cache:"no-store",...(body?{headers:{"content-type":"application/json"},body:JSON.stringify(body)}:{})});
+  return {status:r.status,data:await r.json().catch(()=>({}))};
+ },{path,method,body});
+ await page.goto(origin+"/",{waitUntil:"domcontentloaded",timeout:45000});
+ let id=stored?.id;
+ if(!stored){
+  assert(candidate,"Live QA must reuse the isolated candidate session");
+  const account=await request("/api/auth/register","POST",{email:"datetime-sdk-qa-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Disposable date/time picker QA"});
+  assert.equal(account.status,200);
+  id="prj_start_"+randomUUID().replaceAll("-","").slice(0,13);
+ }
+ // Reset only the disposable QA account's synthetic model before each pass.
+ const m={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-11-30T08:00:00",
+  equipment:[{id:"M1",__ppid:"M1",name:"QA press",kind:"pressing",capacity:200,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:30}}],
+  orders:[{id:"2601",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"},ship_by:"2099-12-01T08:00"},{id:"2602",quantity:200,area:200,unit:"m2",technical_process_id:"P",process_hours:1,parameters:{color:"A"}}],
+  employees:[{id:"E1",name:"QA operator",role:"operator",shift:"day"}],
+  materials:[{id:"M",name:"QA material",unit:"kg",initial_stock:1000,deliveries:[]}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},constraints:[],setup_rules:[],
+  technical_processes:[{id:"P",name:"QA process",operations:[{id:"OP",name:"Press",sequence:1,duration_min:30,resource_requirements:[{resource_type:"equipment",match_mode:"specific",resource_ref:"M1",resource_refs:["M1"],quantity:1,unit:"pcs"},{resource_type:"employee",match_mode:"specific",resource_ref:"E1",resource_refs:["E1"],quantity:1,unit:"pcs",consumption_rule:"during_operation"}]}]}]};
+ m.autoclaves=structuredClone(m.equipment);
+ const record={id,name:"Synthetic date/time picker QA",model:m,revision:1,lastPlan:null};
+ assert.equal((await request("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([record]),"prodplan.project.active.v2":id}})).status,200);
+ writeFileSync(session,JSON.stringify({id,state:await context.storageState()}),{mode:0o600});
+ if(candidate)await page.route("**/",async route=>{
+  if(!route.request().isNavigationRequest()||new URL(route.request().url()).pathname!=="/")return route.continue();
+  const response=await route.fetch(),old=await response.text(),out=patchPreview(old);
+  assert.notEqual(out,old,"Authenticated candidate HTML must contain SDK roots");
+  assert.equal(patchPreview(out),out);
+  await route.fulfill({response,body:out,headers:{...response.headers(),"content-type":"text/html; charset=utf-8"}});
+ });
+ const errors=[];
+ page.on("pageerror",e=>errors.push(e.message.slice(0,200)));
+ await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+ await page.waitForFunction(()=>window.__PP_DATE_TIME_SDK__?.installed&&window.__PP_LANGUAGE__?.installed&&typeof model==="object"&&model?.orders?.length===2,null,{timeout:35000});
+ await page.locator("#ppLanguageSelect").selectOption("en");
+ if(await page.evaluate(()=>document.body.classList.contains("projects-mode"))){
+  const card=page.locator('.pm-card[data-project="'+id+'"] [data-action="open"]');
+  if(await card.count())await card.click();else await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+ }
+ const nav=key=>page.locator(".side .item").filter({has:page.locator('[data-pp-solar-holder="'+key+'"]')});
+ const inspect=async section=>{
+  await page.waitForFunction(()=>{
+   const controls=[...document.querySelectorAll('input:is([type=date],[type=time],[type=datetime-local])')].filter(i=>!i.hidden&&i.getClientRects().length&&getComputedStyle(i).display!=="none");
+   return controls.every(i=>i.dataset.ppDtNative==="1"&&i.nextElementSibling?.matches('.pp-dt-root[data-ready="1"]'));
+  },null,{timeout:20000});
+  const found=await page.evaluate(()=>{
+   const visible=e=>e&&e.getClientRects().length>0&&getComputedStyle(e).display!=="none";
+   return [...document.querySelectorAll('input:is([type=date],[type=time],[type=datetime-local])')].filter(visible).map(i=>{
+    const host=i.nextElementSibling;
+    return {type:i.type,id:i.id,field:i.dataset.f||i.dataset.ppCalendarField||"",value:i.value,managed:i.dataset.ppDtNative==="1",triggers:[...host.querySelectorAll(".pp-dt-date-trigger,.pp-dt-time-trigger")].map(e=>({label:e.textContent.trim(),height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius,font:getComputedStyle(e).fontSize}))};
+   });
+  });
+  for(const field of found){assert(field.managed);assert.equal(field.triggers.length,field.type==="datetime-local"?2:1,JSON.stringify(field));for(const t of field.triggers){assert.ok(Math.abs(t.height-40)<1,JSON.stringify(t));assert.equal(t.radius,"9999px",JSON.stringify(t));assert.equal(t.font,"14px",JSON.stringify(t))}}
+  console.log("OPENAI_DATETIME_REAL_SECTION",section,JSON.stringify(found));
+  return found;
+ };
+ async function chooseDate(trigger,day){
+  await trigger.click();
+  const calendar=page.locator('[data-calendar]:visible').last();await calendar.waitFor({state:"visible"});
+  await calendar.locator("button").filter({hasText:new RegExp("^"+day+"$")}).click();
+  await page.locator('[data-calendar]:visible').waitFor({state:"hidden",timeout:5000});
+ }
+ async function chooseTime(trigger,h,m){
+  await trigger.click();
+  const panel=page.locator(".pp-dt-time-panel:visible");await panel.waitFor({state:"visible"});
+  for(const [index,v] of [[0,h],[1,m]]){
+   await panel.locator(".pp-dt-time-part-"+index).click();
+   await page.getByRole("option",{name:v,exact:true}).filter({visible:true}).click();
+   await page.waitForFunction(({index,v})=>document.querySelector(".pp-dt-time-panel .pp-dt-time-part-"+index)?.textContent.trim()===v,{index,v});
+  }
+  await panel.getByRole("button",{name:"Apply",exact:true}).click();
+  await panel.waitFor({state:"hidden",timeout:5000});
+ }
+ await nav("plan").click();
+ const plan=page.locator("#planView");
+ const planDate=plan.locator('input[type=date]').first(),planTime=plan.locator('input[type=time]').first();
+ await planDate.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
+ await planTime.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
+ const fields=await inspect("Plan");assert(fields.some(f=>f.type==="date")&&fields.some(f=>f.type==="time"));
+ await chooseDate(planDate.locator("+ .pp-dt-root .pp-dt-date-trigger"),25);
+ await page.waitForFunction(()=>document.querySelector('#planView input[type=date]')?.value==="2026-11-25");
+ await chooseTime(planTime.locator("+ .pp-dt-root .pp-dt-time-trigger"),"09","15");
+ await page.waitForFunction(()=>document.querySelector('#planView input[type=time]')?.value==="09:15");
+ console.log("OPENAI_DATETIME_REAL_PLANNING_START_PASS");
+ await nav("orders").click();
+ const deadline=page.locator('#sectionView input[data-f="ship_by"]').first();
+ await deadline.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
+ assert((await inspect("Orders")).some(f=>f.type==="datetime-local"));
+ await chooseDate(deadline.locator("+ .pp-dt-root .pp-dt-date-trigger"),2);
+ await chooseTime(deadline.locator("+ .pp-dt-root .pp-dt-time-trigger"),"19","15");
+ assert.equal(await deadline.inputValue(),"2099-12-02T19:15");
+ const imported=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/project/model/import"&&r.request().method()==="POST",{timeout:30000});
+ await page.locator("#sectionView [data-order-save]").click();assert.ok((await imported).ok());
+ await page.waitForFunction(()=>model?.orders?.[0]?.ship_by==="2099-12-02T19:15",null,{timeout:20000});
+ console.log("OPENAI_DATETIME_REAL_ORDER_DEADLINE_PERSISTENCE_PASS");
+ await nav("employees").click();
+ const calendarPanel=page.locator("[data-pp-weekly-calendar]");
+ await calendarPanel.waitFor({state:"visible"});
+ const start=calendarPanel.locator('input[data-pp-calendar-field="start"]').first();
+ await start.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible",timeout:20000});
+ assert((await inspect("Work schedules")).some(f=>f.type==="time"));
+ await chooseTime(start.locator("+ .pp-dt-root .pp-dt-time-trigger"),"08","30");
+ assert.equal(await start.inputValue(),"08:30");
+ await calendarPanel.locator("[data-pp-add-break]").first().click();
+ await calendarPanel.locator("[data-pp-calendar-break] .pp-dt-time-trigger").last().waitFor({state:"visible",timeout:15000});
+ await inspect("Dynamically added break");
+ // Restore the unsaved work-schedule test by navigating away; no other model is affected.
+ await nav("materials").click();await page.locator("#sectionView").waitFor({state:"visible"});await inspect("Materials");
+ // Exercise every accessible top-level production view. Any native date or time
+ // fields created by another editor are handled by the same global adapter.
+ for(const key of ["equipment","production","analytics"]){
+  const item=nav(key);if(await item.count()&&await item.first().isVisible()){await item.first().click();await page.waitForTimeout(600);await inspect(key)}
+ }
+ await nav("orders").click();await deadline.locator("+ .pp-dt-root[data-ready='1']").waitFor({state:"visible"});
+ await page.locator("#ppLanguageSelect").selectOption("ru");
+ await page.waitForFunction(()=>document.documentElement.lang==="ru");
+ await inspect("Orders RU");
+ await page.locator("#ppLanguageSelect").selectOption("en");
+ assert.deepEqual(errors,[],"No uncaught browser errors in candidate or live application");
+ console.log("OPENAI_DATETIME_ALL_REAL_VIEWS_"+(candidate?"CANDIDATE":"LIVE")+"_PASS");
+}finally{await browser.close()}
