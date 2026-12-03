@@ -100,6 +100,15 @@ try{
   const response=await route.fetch(),html=await response.text();
   const match=html.match(/<script\b[^>]*id=["']pp-restart-optimizer-ui["'][^>]*>([\s\S]*?)<\/script\s*>/i);
   assert(match,"Authenticated reset UI script missing");
+  const original=match[1];
+  for(const key of ["const isBusy","function isBusy","fresh.onclick=async function(){","function updateDisabled","function currentProject"]){
+   const pos=original.indexOf(key);if(pos>=0)console.log("RESTART_ACTUAL_CLICK_GUARD",key,original.slice(pos,pos+1800));
+  }
+  const planning=html.match(/<script\b[^>]*id=["']ppPlanningStartJs["'][^>]*>([\s\S]*?)<\/script\s*>/i)?.[1]||"";
+  for(const key of ["committing=true","committing=false","window.__PP_PLANNING_START_V1__=","addEventListener(\"click\""]){
+   let pos=-1,n=0;
+   while((pos=planning.indexOf(key,pos+1))>=0&&n++<4)console.log("RESTART_ACTUAL_DATE_GUARD",key,planning.slice(Math.max(0,pos-250),pos+1100));
+  }
   const source=patchSource(match[1]);
   const temp=mkdtempSync(join(tmpdir(),"restart-readiness-qa-"));
   try{
@@ -170,15 +179,37 @@ try{
    observed.push({path,status:r.status(),error:data.error,ok:data.ok,started:data.started});
   }
  });
- const ackPromise=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:12000});
+ // A disabled Apply button alone is not evidence that the asynchronous
+ // save has finished. Confirm both the account model and persisted revision.
+ await page.waitForFunction(async({id,revision,start})=>{
+  try{
+   const [r,d]=await Promise.all([fetch("/api/model",{cache:"no-store"}),fetch("/api/db-storage",{cache:"no-store"})]);
+   if(!r.ok||!d.ok)return false;
+   const a=await r.json(),s=(await d.json()).storage||{};
+   let rows=s["prodplan.projects.v2"];if(typeof rows==="string")rows=JSON.parse(rows);
+   const p=Array.isArray(rows)?rows.find(x=>x.id===id):null;
+   return s["prodplan.project.active.v2"]===id&&p?.revision===revision&&p.model?.start===start&&a.model?.start===start&&a.model_ready===true;
+  }catch{return false}
+ },{id:savedBefore.id,revision:savedBefore.revision,start:savedBefore.model.start},{timeout:20000,polling:300});
+ await page.waitForTimeout(1200);
  const injected=await page.evaluate(()=>{
-  modelReady=false;
   const btn=document.getElementById("ppOptimizerStartOver");
   if(btn.disabled)throw Error("Restart must be available after Apply");
   const marker=window.__PP_RESTART_READINESS_V2__();
-  btn.click();
+  // Inject the stale flag immediately before a genuine pointer-generated
+  // click reaches the application; do not call HTMLElement.click().
+  window.__qaClickSeen=0;
+  document.addEventListener("click",event=>{
+   if(event.target.closest("#ppOptimizerStartOver")){
+    modelReady=false;window.__qaClickSeen++;
+    console.log("QA_STALE_FLAG_AT_TRUSTED_CLICK",event.isTrusted);
+   }
+  },{capture:true,once:true});
   return marker;
  });
+ const ackPromise=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/plan"&&r.request().method()==="POST",{timeout:25000});
+ await page.locator("#ppOptimizerStartOver").click({timeout:15000});
+ assert.equal(await page.evaluate(()=>window.__qaClickSeen),1,"Actual restart click reached document");
  let ack;
  try{ack=await ackPromise}catch(e){
   const diagnostics=await page.evaluate(async()=>{
@@ -200,7 +231,7 @@ try{
    const remote=rows?.find(p=>p.id===id);
    return {validator:document.getElementById("validator")?.textContent,
     status:window.__PP_FRESH_RESET_TRANSPORT_V1__?.(),stats:window.__PP_RESTART_READINESS_V2__?.(),
-    flags:{modelReady,busy,hasResult,optimizationInFlight:window.__ppOptimizationInFlight,stop:window.__PP_STOP_DEBUG__?.()},
+    flags:{modelReady,busy,hasResult,qaClickSeen:window.__qaClickSeen,planningStart:typeof window.__PP_PLANNING_START_V1__==="function"?window.__PP_PLANNING_START_V1__():null,optimizationInFlight:window.__ppOptimizationInFlight,stop:window.__PP_STOP_DEBUG__?.()},
     remoteActiveMatches:store["prodplan.project.active.v2"]===id,localRev:local?.revision,remoteRev:remote?.revision,
     serverReady:api.data.model_ready,apiStatus:api.status,dbStatus:db.status,
     localRuntimeDiff:difference(norm(local?.model),norm(model)),
