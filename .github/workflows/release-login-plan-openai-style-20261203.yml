@@ -58,7 +58,7 @@ jobs:
           test "$DEPLOY_USER" = liftorbit-ci
           umask 077
           d=$(mktemp -d)
-          trap 'rm -rf "$d"' EXIT
+          trap 'rm -rf "$d" || true' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$d/key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$d/known"
           chmod 600 "$d/key" "$d/known"
