@@ -156,7 +156,7 @@ function Picker({entry,snapshot}){
 class PickerBoundary extends React.Component{
  constructor(props){super(props);this.state={failed:false}}
  static getDerivedStateFromError(){return {failed:true}}
- componentDidCatch(){this.props.entry.failed=true;restoreNative(this.props.entry)}
+ componentDidCatch(error){console.error("PP_DATE_TIME_SDK_RENDER_FAILED",String(error));this.props.entry.failed=true;restoreNative(this.props.entry)}
  render(){return this.state.failed?null:this.props.children}
 }
 let serial=0,queued=false,observer=null,timer=null;
