@@ -39,7 +39,7 @@
  menu.id="pp-sdk-login-language-options";
  menu.setAttribute("popover","manual");
  menu.setAttribute("role","listbox");
- menu.setAttribute("aria-label",select.getAttribute("aria-label")||"Language");
+ menu.setAttribute("aria-label",select.getAttribute("aria-label")||"Language");\n trigger.setAttribute("aria-controls",menu.id);
  const inner=make("div","pp-sdk-MenuInner");
  inner.tabIndex=-1;
  const options=make("div","pp-sdk-OptionsList");
