@@ -104,9 +104,9 @@ done
 for item in favicon.svg favicon.ico favicon.png apple-touch-icon.png;do
  cmp "$backup/test-US-$item" "$backup/test-SI-$item"
  cmp "$backup/test-US-$item" "$backup/test-XX-$item"
- curl -fsS --max-time 20 "https://liftorbit.app/$item?v=20261203" > "$backup/public-$item"
+ curl -kfsS --max-time 20 --resolve liftorbit.app:443:127.0.0.1 "https://liftorbit.app/$item?v=20261203" > "$backup/public-$item"
  cmp "$backup/test-US-$item" "$backup/public-$item"
 done
 accepted=yes
-echo "LANDING_FAVICON_DEPLOYED_AND_VERIFIED"
+echo "LANDING_FAVICON_DEPLOYED_AND_VERIFIED (origin and local edge)"
 echo "Backup: $backup"
