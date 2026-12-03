@@ -1,0 +1,75 @@
+name: Inspect priority integration contracts
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-lexicographic-priorities-20261203.yml]
+permissions: {contents: read}
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Read current optimizer and project preference contracts
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
+          from pathlib import Path
+          import ast,re
+          root=Path.home()/'liftorbit-migration/sources'
+          worker=root/'current/ga/ga_workers'
+          app=root/'ovh-app/current'
+          for path in [worker/'joint_minibatch.py',worker/'full_runtime_adapter.py',worker/'manager.py',worker/'joint_continuation.py',worker/'continuation.py']:
+              src=path.read_text()
+              print("SOURCE",path.name)
+              tree=ast.parse(src)
+              for n in ast.walk(tree):
+                  if not isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
+                  if n.name in ('_score','deadline_offsets','_pp_joint_secondary_metric','_pp_joint_reference_prefers','_pp_joint_verified_prefers','install_joint_minibatch_search'):
+                      if n.name=='install_joint_minibatch_search':
+                          lines=src.splitlines()[n.lineno-1:n.end_lineno]
+                          for i,l in enumerate(lines,n.lineno):
+                              if re.search(r'objective|score|best|rank|sort|options|opts|normalized|resume|valid|partial',l):print("JOINT_LINE",i,l[:700])
+                      else:print("PY_FUNCTION",n.name,ast.get_source_segment(src,n)[:7000])
+                  if n.name=='optimize':
+                      for i,l in enumerate(src.splitlines()[n.lineno-1:n.end_lineno],n.lineno):
+                          if re.search(r'objective|score|best|rank|sort|opts|options|normalized|resume|valid|partial',l):print("OPTIMIZE_LINE",i,l[:800])
+              for i,l in enumerate(src.splitlines(),1):
+                  if re.search(r"options.get\(['\x22]objective|opts.get\(['\x22]objective|_PP_SERVER_CONTINUATION_FLOOR|objective.*(?:duration|wait|idle|cycles)|normalize_options|job.options",l) and len(l)<1000:print("PY_LINE",i,l)
+          for p in (app/'python-ga-upstream.mjs',app/'restart-optimizer-ui.js',app/'auth-runtime.js',app/'language-ui.js'):
+              src=p.read_text()
+              print("SOURCE",p.name)
+              keys=['const compareNative=','function keepNativeIncumbent','compareNative(','const args=','let args=','args.objective','objective:','opts.objective','continuationFloor','function prefersNew','__ppOptimizerObjectiveAtStart','ppOptimizerObjective','ppObjectiveSelect','ppOptimizerObjectiveSelect','prodplan.projects.v2','/api/db-storage','/api/plan','function receiveMetric','function currentProject','function isBusy','function resetVisiblePlan']
+              for k in keys:
+                  hits=list(re.finditer(re.escape(k),src))
+                  print("HITS",k,len(hits))
+                  for h in hits[:(10 if k in ('compareNative(','prodplan.projects.v2','args.objective','ppOptimizerObjective') else 4)]:
+                      i=h.start()
+                      t=src[max(0,i-280):i+1800]
+                      if re.search(r'password|private.key|api.key|database_url|authorization|cookie|Bearer',t,re.I):continue
+                      print("JS_EXCERPT",p.name,k,t)
+          for p in app.iterdir():
+              if not p.is_file() or p.suffix not in ('.js','.mjs','.ts','.html') or p.stat().st_size>10000000:continue
+              if p.name in ('python-ga-upstream.mjs','restart-optimizer-ui.js','auth-runtime.js','language-ui.js'):continue
+              src=p.read_text(errors='replace')
+              for k in ['ppOptimizerObjective','ppObjectiveSelect','prodplan.projects.v2','function runOpt(','function saveProject(','__ppOptimizerObjectiveAtStart']:
+                  hits=list(re.finditer(re.escape(k),src))
+                  for h in hits[:4]:
+                      i=h.start()
+                      t=src[max(0,i-250):i+1400]
+                      if re.search(r'password|private.key|api.key|database_url|authorization|cookie|Bearer',t,re.I):continue
+                      print("OTHER_EXCERPT",p.name,k,t)
+          PY
