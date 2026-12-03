@@ -20,8 +20,12 @@ export function patchSource(source){
  assert.equal(source.split(anchor).length,2,"Authenticated handler anchor drift");
  return source.replace(anchor,"async function ppDateTimeOriginalHandler(req){")+"\n"+[
   "/* PP_OPENAI_DATETIME_SDK_V1 */",
-  "const ppDateTimeCss="+JSON.stringify(css)+";",
-  "const ppDateTimeJs="+JSON.stringify(js)+";",
+  // auth-bridge.ts inserts this entire runtime via String.replace(from,to).
+  // Encode the opaque browser assets so replacement-string metacharacters
+  // cannot interpolate any pre-authentication server source. Decode once,
+  // on the server, preserving exactly the tested CSS and JS bytes.
+  "const ppDateTimeCss=Buffer.from("+JSON.stringify(Buffer.from(css,"utf8").toString("base64"))+",\"base64\").toString(\"utf8\");",
+  "const ppDateTimeJs=Buffer.from("+JSON.stringify(Buffer.from(js,"utf8").toString("base64"))+",\"base64\").toString(\"utf8\");",
   "const ppDateTimeInject="+injectPickerPage.toString()+";",
   "async function ppAuthenticatedHandler(req){",
   " const response=await ppDateTimeOriginalHandler(req);",
@@ -40,6 +44,27 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  assert(before&&after);
  const src=readFileSync(before,"utf8"),out=patchSource(src);
  assert.equal(patchSource(out),out);
+  // Reproduce the compiler's exact replacement semantics. Do not escape or
+  // remove any security invariant in the server build.
+  const sourceWithPatch=patchSource(src);
+  const anchor="__PP_AUTH_BRIDGE_LITERAL_FIXTURE__";
+  const prefix="/* fixture prefix: not part of the runtime */\n";
+  const suffix="\n/* fixture suffix: not part of the runtime */";
+  assert.equal((prefix+anchor+suffix).replace(anchor,sourceWithPatch),prefix+sourceWithPatch+suffix,"Authentication compiler must insert every byte literally");
+  assert(!["ppActiveObjectiveRun=null","const UPSTREAM=(typeof Bun","await handler(req)}catch(e)"].some(s=>sourceWithPatch.includes(s)),"Authentication source invariant must stay intact");
+  // Exercise the precise appended handler, including decoding of the bundle,
+  // not just a separate HTML preview. Use an isolated fake original handler.
+  const marker="/* PP_OPENAI_DATETIME_SDK_V1 */";
+  const wrapper=sourceWithPatch.slice(sourceWithPatch.indexOf(marker));
+  const html='<html><head></head><body><script id="ppEquipmentSDKScript"></script></body></html>';
+  const protectedHandler=new Function("ppDateTimeOriginalHandler","Buffer",wrapper+"\nreturn ppAuthenticatedHandler;");
+  const original=async req=>new Response(new URL(req.url).pathname==="/"?html:"{}",{headers:{"content-type":new URL(req.url).pathname==="/"?"text/html; charset=utf-8":"application/json"}});
+  const handle=protectedHandler(original,Buffer);
+  assert.equal(await (await handle(new Request("https://fixture.invalid/"))).text(),patchPreview(html),"Encoded production handler and tested browser preview must be byte-identical");
+  assert.equal(await (await handle(new Request("https://fixture.invalid/api/model"))).text(),"{}","API output must remain untouched");
+  const denied=protectedHandler(async()=>new Response("forbidden",{status:403}),Buffer);
+  assert.equal((await denied(new Request("https://fixture.invalid/"))).status,403,"Do not change authentication rejection");
+  console.log("OPENAI_DATETIME_LITERAL_AUTH_COMPILER_AND_HANDLER_PASS");
  writeFileSync(after,out,{mode:0o600});
  console.log("OPENAI_DATETIME_AUTH_SOURCE_PATCH_PASS",out.length-src.length);
 }

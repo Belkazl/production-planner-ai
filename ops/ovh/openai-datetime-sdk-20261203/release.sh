@@ -104,7 +104,21 @@ trap rollback ERR
 echo OPENAI_DATETIME_SDK_INSTALLING
 cp "$stage/auth-runtime.js" "$app/auth-runtime.js"
 test "$(sha "$app/auth-runtime.js")" = "$4"
-sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1
+if sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1;then
+ echo OPENAI_DATETIME_SDK_SERVER_UPDATE_PASS
+else
+ rc=$?
+ # Emit only safe, classified failure reasons, never raw environment or logs.
+ python3 - "$backup/update-private.log" <<'PY'
+from pathlib import Path
+import sys
+log=Path(sys.argv[1]).read_text(errors="replace")
+for key in ("UNPROTECTED_SERVER_INVARIANT","AUTH_RUNTIME_MISSING","SyntaxError","ReferenceError","TypeError","Argument list too long","No space left","Permission denied","ANCHOR_","unhealthy"):
+    if key.lower() in log.lower():
+        print("OPENAI_DATETIME_BUILD_FAILURE_REASON",key,flush=True)
+PY
+ (exit "$rc")
+fi
 wait_smoke
 test "$(sha "$app/auth-runtime.js")" = "$4"
 test "$(sha "$app/tenant-model-runtime.js")" = "$tenant"
