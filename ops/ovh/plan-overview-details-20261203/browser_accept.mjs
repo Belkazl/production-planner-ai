@@ -90,6 +90,43 @@ try{
   const sdk=field.locator("+ .pp-dt-root");
   assert(await sdk.count()?await sdk.isVisible():await field.isVisible(),"Planning date/time control must remain visible: "+id);
  }
+ async function verifyCompactPlanningStart(){
+  const row=page.locator("#ppPlanningStart");
+  await row.locator(".pp-dt-date-trigger").waitFor({state:"visible"});
+  await row.locator(".pp-dt-time-trigger").waitFor({state:"visible"});
+  const dimensions=await row.evaluate(el=>{
+   const rect=node=>{const r=node.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,width:r.width,height:r.height}};
+   const measure=(selector,pattern)=>{
+    const trigger=el.querySelector(selector);
+    const walker=document.createTreeWalker(trigger,NodeFilter.SHOW_TEXT);
+    let node,value=null;
+    while(node=walker.nextNode()){
+     if(pattern.test(node.textContent.trim())){
+      const r=document.createRange();r.selectNodeContents(node);value={...rect(r),text:node.textContent.trim()};break;
+     }
+    }
+    const icon=trigger.querySelector("svg");
+    return {...rect(trigger),text:value,icon:icon?rect(icon):null,scrollWidth:trigger.scrollWidth,clientWidth:trigger.clientWidth};
+   };
+   return {row:rect(el),date:measure(".pp-dt-date-trigger",/^\d{2}\.\d{2}\.\d{4}$/),time:measure(".pp-dt-time-trigger",/^\d{2}:\d{2}$/),
+    label:rect(el.querySelector(".pp-planning-start-label")),now:rect(el.querySelector("#ppPlanningStartNow")),apply:rect(el.querySelector("#ppPlanningStartApply"))};
+  });
+  for(const field of [dimensions.date,dimensions.time]){
+   assert(field.text&&field.icon,JSON.stringify(dimensions));
+   assert(field.text.x>=field.x-1&&field.text.right<=field.right+1,JSON.stringify(dimensions));
+   assert(field.icon.x>=field.x-1&&field.icon.right<=field.text.x+1,JSON.stringify(dimensions));
+   assert(field.width<=field.text.width+field.icon.width+60,JSON.stringify(dimensions));
+   assert(field.scrollWidth<=field.clientWidth+1,JSON.stringify(dimensions));
+   assert(field.height>=38,JSON.stringify(dimensions));
+  }
+  assert(dimensions.date.width>dimensions.time.width,JSON.stringify(dimensions));
+  assert(dimensions.date.width<150&&dimensions.time.width<115,JSON.stringify(dimensions));
+  // At the desktop viewport the original four controls must be on one row.
+  assert(Math.abs(dimensions.apply.y-dimensions.date.y)<3&&Math.abs(dimensions.now.y-dimensions.date.y)<3,JSON.stringify(dimensions));
+  assert(dimensions.apply.right<=dimensions.row.right+1,JSON.stringify(dimensions));
+  console.log("PLAN_OVERVIEW_COMPACT_DATE_TIME_PASS",JSON.stringify(dimensions));
+ }
+ await verifyCompactPlanningStart();
  await page.waitForFunction(()=>document.getElementById("ppShipByKpi")?.textContent.replace(/\s/g,"")==="2/2",null,{timeout:10000}).catch(async e=>{
   console.log("PLAN_OVERVIEW_DEADLINE_DIAGNOSTICS",JSON.stringify(await page.evaluate(()=>{
    const x=window.__PP_PLAN_OVERVIEW_DETAILS_V1__;
@@ -164,6 +201,7 @@ try{
  l=await layout();assert(l.card.y>=l.controls.bottom-1&&l.card.right<=l.toolbar.right+2,JSON.stringify(l));
  await verifyCardStyles();
  await page.setViewportSize({width:1900,height:1000});
+ await verifyCompactPlanningStart();
  const bar=page.locator("#ppGanttToolV2 .pg2-bar").filter({visible:true}).last();
  await bar.click({timeout:15000});
  const overlay=page.locator("#ppGanttOperationDetails");

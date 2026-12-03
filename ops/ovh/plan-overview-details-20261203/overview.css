@@ -24,3 +24,20 @@
 #ppPlanOverview .pp-ship-status{font-size:10px;font-weight:600;line-height:1.4;margin-top:8px;overflow-wrap:anywhere;color:var(--color-text-secondary,#6b6b6b)}
 #ppPlanOverview .pp-ship-kpi[data-ship-state="on-time"] .pp-ship-status{color:var(--color-text-success,#137333)}
 #ppPlanOverview .pp-ship-kpi[data-ship-state="late"] .pp-ship-status{color:var(--color-text-danger,#b42318)}
+
+/* Planning start: use the intrinsic width of the SDK icon and value,
+   rather than the old native input's fixed width. Scope to this row only. */
+#ppPlanOverviewControls #ppPlanningStart :is(.pp-dt-root,[data-pp-dt-wrapper="1"]):has(.pp-dt-date-trigger,.pp-dt-time-trigger){
+ width:max-content!important;min-width:0!important;max-width:100%!important;flex:0 0 auto!important;
+}
+#ppPlanOverviewControls #ppPlanningStart .pp-dt-root :is(.pp-dt-date-trigger,.pp-dt-time-trigger){
+ width:max-content!important;min-width:0!important;max-width:100%!important;flex:0 0 auto!important;
+ justify-content:flex-start!important;white-space:nowrap!important;
+}
+#ppPlanOverviewControls #ppPlanningStart .pp-dt-root :is(.pp-dt-date-trigger,.pp-dt-time-trigger) [class*="TriggerText"]{
+ flex:0 0 auto!important;width:auto!important;min-width:max-content!important;overflow:visible!important;
+}
+#ppPlanOverviewControls #ppPlanningStart :is(.pp-planning-start-label,#ppPlanningStartNow,#ppPlanningStartApply){
+ flex:0 0 auto!important;width:max-content!important;white-space:nowrap!important;
+}
+#ppPlanOverviewControls #ppPlanningStart .pp-planning-start-status:empty{display:none!important}
