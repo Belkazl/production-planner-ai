@@ -1,0 +1,56 @@
+name: Diagnose fresh optimizer after planning start changes
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-restart-after-date-20261203.yml]
+permissions: {contents: read}
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Inspect exact readiness and planning-start source paths
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root=Path.home()/'liftorbit-migration/sources'
+          app=root/'ovh-app/current'
+          keys=['ppPlanningStartDate','ppPlanningStartTime','ppPlanningStartApply','model_not_ready','function restartScope','function requestFreshReset','function model_ready','/api/optimizer-reset','function applyPlanningStart','modelReady=false','modelReady = false']
+          for path in app.iterdir():
+              if not path.is_file() or path.suffix not in ('.js','.mjs','.ts','.html'):continue
+              if path.stat().st_size>10000000:continue
+              lines=path.read_text(errors='replace').splitlines()
+              hits=[i for i,l in enumerate(lines) if len(l)<2000 and any(k in l for k in keys)]
+              if not hits:continue
+              print('SOURCE',path.name,'matches',len(hits))
+              selected=set()
+              for i in hits[:45]:
+                  selected.update(range(max(0,i-12),min(len(lines),i+17)))
+              for i in sorted(selected):
+                  l=lines[i]
+                  if len(l)>2000 or re.search(r'password|secret|private.key|api.key|database_url|authorization|cookie|Bearer',l,re.I):continue
+                  print('LINE',i+1,l[:1200])
+          PY
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Reproduce actual apply and restart on a disposable account
+        run: node ops/ovh/restart-after-date-20261203/probe.mjs
