@@ -1,0 +1,68 @@
+name: Inspect optimizer metric acceptance and planning range
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-optimizer-best-and-range-20261203.yml]
+permissions: {contents: read}
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Read current code only, never account or configuration data
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
+          from pathlib import Path
+          import ast,re
+          root=Path.home()/'liftorbit-migration/sources'
+          worker=root/'current/ga/ga_workers'
+          app=root/'ovh-app/current'
+          for path in [worker/'joint_minibatch.py',worker/'full_runtime_adapter.py',worker/'manager.py']:
+              src=path.read_text()
+              tree=ast.parse(src)
+              print("SOURCE",path.name)
+              for n in ast.walk(tree):
+                  if not isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
+                  if n.name in ('_pp_joint_secondary_prefers','_pp_joint_reference_prefers','_pp_joint_verified_prefers','deadline_score','deadline_report','captured_progress_best','captured_progress_candidate','_pp_live_scheduler_preview','_pp_metric_publish','publish_candidate_metrics'):
+                      print("FUNCTION",n.name,ast.get_source_segment(src,n)[:12000])
+                  if n.name=='optimize':
+                      for i,l in enumerate(src.splitlines()[n.lineno-1:n.end_lineno],n.lineno):
+                          if any(k in l for k in ('_pp_progress_candidate','_pp_progress_best','best =','best[','_score(','format_result','fitness','resume','_pp_joint_reference_prefers')):print("OPTIMIZE_LINE",i,l[:800])
+              for i,l in enumerate(src.splitlines(),1):
+                  if re.search(r'candidate_metrics|metric_publish|_pp_progress_candidate|verified_checkpoint|continuation_floor',l):print("WORKER_LINE",i,l[:800])
+          for path in [app/'python-ga-upstream.mjs',app/'restart-optimizer-ui.js']:
+              src=path.read_text()
+              print("SOURCE",path.name)
+              keys=['compareNative','sameConstraints','rememberWorkerBest','keepNativeIncumbent','candidate_metrics','lastMetricSequence','acceptResponse','function prefersNew','const prefersNew','matchingFloor','function receiveMetric','function renderCandidate','function ppNativePresentationPlan']
+              for k in keys:
+                  hits=[m.start() for m in re.finditer(re.escape(k),src)]
+                  print("HITS",k,len(hits))
+                  for i in hits[:6]:
+                      print("EXCERPT",k,src[max(0,i-350):i+1600])
+          keys=[r'\$\(["\x27]range["\x27]\)',r'getElementById\(["\x27]range["\x27]\)',r'\bid=["\x27]range["\x27]',r'function renderPlan\(',r'function renderKpis',r'__PP_ORDER_SHIP_BY_V1__=']
+          for path in app.iterdir():
+              if not path.is_file() or path.suffix not in ('.js','.mjs','.ts','.html') or path.stat().st_size>10000000:continue
+              src=path.read_text(errors='replace')
+              for k in keys:
+                  hits=list(re.finditer(k,src))
+                  for hit in hits[:5]:
+                      i=hit.start()
+                      t=src[max(0,i-220):i+1200]
+                      if re.search(r'password|secret|private.key|api.key|database_url|authorization|cookie|Bearer',t,re.I):continue
+                      print("RANGE_SOURCE",path.name,repr(k),t)
+          PY
