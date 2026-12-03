@@ -1,0 +1,39 @@
+name: LiftOrbit retain equal-duration improvements through worker, bridge and UI
+on:
+  push:
+    branches: [main, fix/ga-terminal-secondary-retention-20261203]
+    paths:
+      - ops/ovh/ga-terminal-secondary-retention-20261203/**
+      - .github/workflows/release-ga-terminal-secondary-retention-20261203.yml
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Check guarded release and regression code
+        run: |
+          bash -n ops/ovh/ga-terminal-secondary-retention-20261203/release.sh
+          python3 -m py_compile ops/ovh/ga-terminal-secondary-retention-20261203/{worker_helper,patch,test,live}.py
+          node --check ops/ovh/ga-terminal-secondary-retention-20261203/test-ui.mjs
+  release:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Test production worker and UI branches; install atomically; require real intermediate metrics
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/ga-terminal-secondary-retention-20261203/release.sh
