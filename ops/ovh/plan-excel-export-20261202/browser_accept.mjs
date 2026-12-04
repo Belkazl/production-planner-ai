@@ -54,7 +54,7 @@ try{
  const model={
   scheduler_mode:"resource",start:"2026-11-17T08:00:00",quantity_unit:"m2",
   equipment,employees,shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},
-  orders:ids.map((id,i)=>({id,quantity:[35.25,40,25,45,30,38][i],unit:"m2",technical_process_id:"PROC",parameters:{color:String(i%4)},...(i===0?{shipment_at:"2026-11-18T16:00:00"}:{})})),
+  orders:ids.map((id,i)=>({id,quantity:[35.25,40,25,45,30,38][i],unit:"m2",technical_process_id:"PROC",parameters:{color:String(i%4)},...(i===0?{ship_by:"2026-11-18T16:00"}:{})})),
   technical_processes:[{id:"PROC",name:"Seven ceramic stages",operations:
    Array.from({length:7},(_,i)=>({id:"STEP-"+i,name:kinds[operationEquipment[i]],sequence:i+1,duration_min:10,
     resource_requirements:[resource("equipment","EQ-"+operationEquipment[i]),resource("employee","EMP-"+(i%6))]}))}],
@@ -62,7 +62,7 @@ try{
   setup_rules:[{id:"COLOR",equipment_ref:"*",setup_parameter:"color",from_state:"*",to_state:"*",duration_min:10,employee_count:0}]
  };
  const ops=[
-  {order:"2601",batch_id:"2601.1",batch_quantity:35.25,operation_id:"STEP-0",operation_name:"=literal text & <test>",phase:"process",start_min:0,end_min:30,processing_minutes:25,equipment_ids:["EQ-0"],employee_ids:["EMP-0","EMP-1"],resources:[{resource_type:"material",id:"MAT-0",quantity:12.34,unit:"kg"}]},
+  {order:"2601",batch_id:"2601.1",batch_quantity:35.25,operation_id:"STEP-0",operation_name:"=literal text & <test>",phase:"process",start_min:0,end_min:30,work_duration_min:25,work_intervals:[{start_min:0,end_min:10},{start_min:15,end_min:30}],equipment_ids:["EQ-0"],employee_ids:["EMP-0","EMP-1"],resources:[{resource_type:"material",id:"MAT-0",quantity:12.34,unit:"kg"}]},
   {order:"2601",batch_id:"2601.1",batch_quantity:35.25,operation_id:"STEP-1",operation_name:"Drying",phase:"process",start_min:30,end_min:50,equipment_ids:["EQ-2"],employee_ids:["EMP-1"]},
   {order:"2602",operation_id:"SETUP",operation_name:"Changeover",is_setup:true,phase:"setup",start_min:30,end_min:45,equipment_ids:["EQ-0"],employee_ids:["EMP-0"]},
   {order:"2602",batch_id:"2602.1",batch_quantity:40,operation_id:"STEP-0",operation_name:"Pressing",phase:"process",start_min:45,end_min:65,equipment_ids:["EQ-0"],employee_ids:["EMP-0"],resources:[{resource_type:"material",id:"MAT-0",quantity:5.66,unit:"kg"}]},
@@ -70,7 +70,7 @@ try{
  ];
  const plan={ok:true,valid:true,partial:false,_revision:10,start:model.start,finish:"2026-11-17T09:10:00",
   duration_minutes:70,batch_count:2,operator_wait_minutes:5,machine_idle_minutes:19,
-  operations:ops,generic_operations:ops.filter(o=>!o.is_setup),blocked_orders:[{order:"2606",reason:"Insufficient material",materials:[{id:"MAT-1",name:"Unused"}]}]};
+  operations:ops,generic_operations:ops.filter(o=>!o.is_setup),order_deadlines:[{order_id:"2601",deadline_min:1920,completion_min:50,late_minutes:0,status:"on_time"}],blocked_orders:[{order:"2606",reason:"Insufficient material",materials:[{id:"MAT-1",name:"Unused"}]}]};
  const project="qa-excel-"+randomUUID().replaceAll("-",""),name="Керамика & Excel";
  const projects=JSON.stringify([{id:project,name,model,revision:10,lastPlan:plan},{id:project+"-empty",name:"Empty project",model,revision:10,lastPlan:null}]);
  const db=await page.evaluate(async({projects,project})=>{
@@ -148,11 +148,20 @@ try{
   const firstPost=posts.length;
   await page.locator("#ppOptimizerStartOver").click({timeout:20000});
   await page.waitForFunction(()=>window.__ppFreshRestartPending===true||window.__PP_SSE_PROGRESS_V1__?.state?.active===true||window.__PP_SSE_PROGRESS_V1__?.state?.completed===true,null,{timeout:30000});
+  try{
   await page.waitForFunction(({id,prior})=>{
    const data=JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id);
    const p=data?.lastPlan,ops=p?.operations||p?.generic_operations||[];
    return p&&p.valid!==false&&p.partial!==true&&ops.length>prior&&!window.__ppOptimizationInFlight&&window.__PP_PLAN_EXCEL_V1__.available();
   },{id:project,prior:plan.operations.length},{timeout:100000});
+  }catch(error){
+   const state=await page.evaluate(async()=>{
+    const r=await fetch("/api/plan-progress"),p=await r.json().catch(()=>({}));
+    return {http:r.status,running:p.running,success:p.success,phase:p.phase,error:typeof p.error==="string"?p.error.slice(0,120):null,valid:p.result?.valid,operations:p.result?.operations?.length};
+   }).catch(()=>null);
+   console.error("EXCEL_NATIVE_CALCULATION_DIAGNOSTIC",JSON.stringify({state,posts,responses,errors:errors.slice(-5)}));
+   throw error;
+  }
   assert.ok(posts.length>firstPost,"Native optimization was actually launched");
   const actual=await page.evaluate(id=>JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id),project);
   assert.ok(actual.lastPlan.duration_minutes>0);

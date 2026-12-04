@@ -1,6 +1,7 @@
 ;(function ppPlanExcelExport(){
 "use strict";
 if(window.__PP_PLAN_EXCEL_V1__)return;
+// PP_PLAN_EXCEL_AUDIT_FIELDS_V2: deadlines, work intervals, and input evidence.
 const MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const arr=v=>Array.isArray(v)?v:[];
 const str=v=>v==null?"":String(v);
@@ -51,6 +52,21 @@ function workbookData(project,plan,language){
  const sheets=[];
  const add=(name,headers,rows,widths)=>sheets.push({name,headers,rows,widths});
  const finish=value(p.finish,p.end_at);
+ const dueOf=o=>value(o.ship_by,o.shipment_at,o.shipping_at,o.due_at,o.due_date,o.deadline,o.delivery_at);
+ const deadlineRows=new Map(arr(p.order_deadlines).map(r=>[str(value(r.order_id,r.order)),r]));
+ const deadlineFor=o=>{
+  const stored=deadlineRows.get(str(o.id)),due=dueOf(o);
+  if(!due&&!stored)return null;
+  const at=due?dateCell(due):dateCell(start,num(stored?.deadline_min));
+  const rows=ops.filter(x=>orderId(x)===str(o.id)&&!isSetup(x)&&!isBreak(x));
+  const completion=stored?num(stored.completion_min):null;
+  // A partial/blocked order cannot be declared on time merely because its
+  // last scheduled operation happened before the due date.
+  const dueOffset=at&&dateCell(start)?(at.date-dateCell(start).date)*1440:null;
+  const late=stored&&stored.status==="on_time"?0:stored&&stored.status==="late"?num(stored.late_minutes):null;
+  const status=stored?.status==="on_time"?t("On time","Вовремя"):stored?.status==="late"?t("Late","Просрочен"):stored?.status==="not_planned"?t("Not planned","Не запланирован"):t("Not verified","Не проверено");
+  return {at,completion,late,status,verified:!!stored&&["on_time","late","not_planned"].includes(stored.status)};
+ };
  const metricRows=[
   [t("Project","Проект"),str(project.name||project.id),""],
   [t("Planning start","Начало планирования"),dateCell(start),""],
@@ -73,7 +89,7 @@ function workbookData(project,plan,language){
  ];
  add(t("Summary","Сводка"),[t("Indicator","Показатель"),t("Value","Значение"),t("Unit","Ед.")],metricRows,[34,88,16]);
  const headers=[t("Row","Строка"),t("Order","Заказ"),t("Batch","Партия"),t("Operation ID","ID операции"),t("Operation","Операция"),t("Type","Тип"),t("Start","Начало"),t("Finish","Окончание"),t("Start offset, min","От начала, мин"),t("Finish offset, min","Конец, мин от начала"),t("Elapsed, min","Длительность, мин"),t("Processing, min","Обработка, мин"),t("Equipment","Оборудование"),t("Employees","Сотрудники"),t("Batch quantity","Объём партии"),t("Unit","Ед.")];
- const operationRow=({o,n})=>[n,orderId(o),batchId(o),str(o.operation_id),opName(o),type(o),clock(o,"start"),clock(o,"end"),begin(o),end(o),elapsed(o),num(value(o.processing_minutes,o.processing_duration_min,o.work_minutes,o.working_duration_min)),ids(o,"equipment").map(x=>resourceName(eq,x)).join("; "),ids(o,"employee").map(x=>resourceName(em,x)).join("; "),num(value(o.batch_quantity,o.quantity,o.area)),unit(o)];
+ const operationRow=({o,n})=>[n,orderId(o),batchId(o),str(o.operation_id),opName(o),type(o),clock(o,"start"),clock(o,"end"),begin(o),end(o),elapsed(o),num(value(o.work_duration_min,o.processing_minutes,o.processing_duration_min,o.work_minutes,o.working_duration_min)),ids(o,"equipment").map(x=>resourceName(eq,x)).join("; "),ids(o,"employee").map(x=>resourceName(em,x)).join("; "),num(value(o.batch_quantity,o.quantity,o.area)),unit(o)];
  add(t("Operations","Операции"),headers,sorted.map(operationRow),[10,16,16,19,32,18,23,23,19,20,20,20,36,36,18,12]);
  const resourceRows=(kind,items)=>sorted.flatMap(({o,n})=>ids(o,kind).map(id=>[id,resourceName(items,id),n,orderId(o),batchId(o),opName(o),type(o),clock(o,"start"),clock(o,"end"),begin(o),end(o),elapsed(o)]));
  const resourceHeaders=[t("Resource ID","ID ресурса"),t("Resource","Ресурс"),t("Operation row","Строка операции"),t("Order","Заказ"),t("Batch","Партия"),t("Operation","Операция"),t("Type","Тип"),t("Start","Начало"),t("Finish","Окончание"),t("Start offset, min","От начала, мин"),t("Finish offset, min","Конец, мин от начала"),t("Elapsed, min","Длительность, мин")];
@@ -105,9 +121,9 @@ function workbookData(project,plan,language){
  const orderRows=orders.map(o=>{
   const id=str(o.id),rows=ops.filter(x=>orderId(x)===id&&!isSetup(x)&&!isBreak(x));
   const [a,b]=range(rows),bs=new Set(rows.map(batchId).filter(Boolean));
-  return [id,str(value(o.name,o.description)),num(value(o.quantity,o.area,o.volume)),str(value(o.unit,m.quantity_unit)),str(by(proc,o.technical_process_id)?.name||o.technical_process_id||""),bs.size||null,rows.length,dateCell(start,a),dateCell(start,b),dateCell(value(o.shipment_at,o.shipping_at,o.due_at,o.due_date,o.deadline,o.delivery_at)),blocked.some(x=>orderId(x)===id)?t("Blocked","Заблокирован"):rows.length?t("Has scheduled operations","Есть операции в плане"):t("No scheduled operations","Нет операций в плане")];
+  return [id,str(value(o.name,o.description)),num(value(o.quantity,o.area,o.volume)),str(value(o.unit,m.quantity_unit)),str(by(proc,o.technical_process_id)?.name||o.technical_process_id||""),bs.size||null,rows.length,dateCell(start,a),dateCell(start,b),deadlineFor(o)?.at??null,blocked.some(x=>orderId(x)===id)?t("Blocked","Заблокирован"):rows.length?t("Has scheduled operations","Есть операции в плане"):t("No scheduled operations","Нет операций в плане"),deadlineFor(o)?.status??"",deadlineFor(o)?.late??null];
  });
- add(t("Orders","Заказы"),[t("Order","Заказ"),t("Name","Название"),t("Quantity","Объём"),t("Unit","Ед."),t("Process","Техпроцесс"),t("Identified batches","Определённые партии"),t("Operations","Операции"),t("First operation","Первая операция"),t("Last operation","Последняя операция"),t("Shipment / due date","Отгрузка / срок"),t("Schedule status","Статус в плане")],orderRows,[17,32,17,12,30,21,15,23,23,23,30]);
+ add(t("Orders","Заказы"),[t("Order","Заказ"),t("Name","Название"),t("Quantity","Объём"),t("Unit","Ед."),t("Process","Техпроцесс"),t("Identified batches","Определённые партии"),t("Operations","Операции"),t("First operation","Первая операция"),t("Last operation","Последняя операция"),t("Shipment / due date","Отгрузка / срок"),t("Schedule status","Статус в плане"),t("Shipment status","Статус отгрузки"),t("Delay, min","Просрочка, мин")],orderRows,[17,32,17,12,30,21,15,23,23,23,30,25,20]);
  // The native material timeline uses actual operation resource quantities and
  // falls back to explicitly linked legacy batch consumption.
  const events=[],materialRows=[];
@@ -139,6 +155,21 @@ function workbookData(project,plan,language){
  add(t("Materials","Материалы"),[t("Material ID","ID материала"),t("Material","Материал"),t("Unit","Ед."),t("Initial stock","Начальный остаток"),t("Recorded deliveries","Поставки по данным модели"),t("Recorded consumption","Расход по плану"),t("Consumption events","События расхода")],materialRows,[20,35,12,20,27,25,23]);
  events.sort((a,b)=>a[0].localeCompare(b[0])||((a[3]?.date??-Infinity)-(b[3]?.date??-Infinity)));
  add(t("Material events","Движение материалов"),[t("Material ID","ID материала"),t("Material","Материал"),t("Event","Событие"),t("Date and time","Дата и время"),t("Offset, min","От начала, мин"),t("Order","Заказ"),t("Batch","Партия"),t("Quantity","Количество"),t("Unit","Ед.")],events,[20,34,24,23,20,16,16,19,12]);
+ // Export the exact model available to the export, including all nested
+ // parameters, calendars, BOM and setup rules. 8k chunks avoid Excel cell truncation.
+ // A saved model snapshot is authoritative; otherwise identify the current
+ // project model explicitly instead of pretending it is a historical snapshot.
+ const snapshot=p.model_snapshot??p.input_model??project.model_snapshot??null;
+ const modelJson=JSON.stringify(snapshot??m,null,2);
+ const chunks=[];
+ for(let i=0;i<modelJson.length;){let end=Math.min(i+8000,modelJson.length);if(end<modelJson.length&&/[\uD800-\uDBFF]/.test(modelJson[end-1]))end--;chunks.push([chunks.length+1,modelJson.slice(i,end)]);i=end;}
+ add(t("Input model","Входная модель"),[t("Part","Часть"),t("JSON (ordered parts)","JSON (части по порядку)")],chunks,[12,115]);
+ metricRows.push([t("Input model source","Источник входной модели"),snapshot?t("Saved model snapshot","Сохранённый снимок модели"):t("Current project model at export; historical snapshot not guaranteed","Текущая модель проекта при выгрузке; исторический снимок не гарантирован"),""]);
+ for(const [code,en,rr] of [["on_time","Dated orders on time","Заказы со сроком — вовремя"],["late","Dated orders late","Заказы со сроком — просрочены"],["not_planned","Dated orders not planned","Заказы со сроком — не запланированы"]]){
+  metricRows.push([t(en,rr),deadlineRows.size?[...deadlineRows.values()].filter(r=>r.status===code).length:null,""]);
+ }
+ const intervals=sorted.flatMap(({o,n})=>arr(o.work_intervals).map((w,i)=>[n,orderId(o),batchId(o),str(o.operation_id),i+1,num(w.start_min),num(w.end_min),dateCell(start,num(w.start_min)),dateCell(start,num(w.end_min))]));
+ add(t("Work intervals","Рабочие интервалы"),[t("Operation row","Строка операции"),t("Order","Заказ"),t("Batch","Партия"),t("Operation ID","ID операции"),t("Interval","Интервал"),t("Start offset, min","Начало, мин"),t("Finish offset, min","Конец, мин"),t("Start","Начало"),t("Finish","Окончание")],intervals,[18,18,18,22,12,20,20,23,23]);
  if(blocked.length)add(t("Blocked orders","Заблокированные заказы"),[t("Order","Заказ"),t("Reason","Причина"),t("Materials","Материалы"),t("Details","Подробности")],blocked.map(o=>[orderId(o),str(value(o.reason,o.error,o.status)),arr(o.materials).map(x=>str(value(x.name,x.id,x.material_id))).join("; "),JSON.stringify(o)]),[18,32,40,65]);
  return sheets;
 }

@@ -16,7 +16,7 @@ with zipfile.ZipFile(path) as z:
 w = load_workbook(path, data_only=False)
 names = ["Summary", "Operations", "Equipment", "Employees", "Resource totals", "Orders", "Materials", "Material events"]
 ru_names = ["Сводка", "Операции", "Оборудование", "Сотрудники", "Загрузка ресурсов", "Заказы", "Материалы", "Движение материалов"]
-expected_names = names if language == "en" else ru_names
+expected_names = (names + ["Input model", "Work intervals"]) if language == "en" else (ru_names + ["Входная модель", "Рабочие интервалы"])
 if plan.get("blocked_orders"):
     expected_names.append("Blocked orders" if language == "en" else "Заблокированные заказы")
 assert w.sheetnames == expected_names, w.sheetnames
@@ -54,6 +54,24 @@ for i, op in enumerate(source,1):
         assert isinstance(r[6],datetime.datetime) and isinstance(r[7],datetime.datetime)
 assert orders.max_row == len(model.get("orders") or [])+1
 assert materials.max_row == len(model.get("materials") or [])+1
+input_sheet, intervals = w.worksheets[8:10]
+recovered = json.loads("".join(row[1] for row in input_sheet.iter_rows(min_row=2,values_only=True)))
+assert recovered == (plan.get("model_snapshot") or plan.get("input_model") or model), "Input model JSON must round-trip exactly"
+assert intervals.max_row == 1+sum(len(r.get("work_intervals") or []) for r in source)
+for i,op in enumerate(source,1):
+    if op.get("work_duration_min") is not None:
+        assert math.isclose(by_index[i][11],float(op["work_duration_min"]),abs_tol=1e-8)
+by_order={r[0]:r for r in orders.iter_rows(min_row=2,values_only=True)}
+for o in model.get("orders") or []:
+    if o.get("ship_by"):
+        assert by_order[str(o["id"])][9] == datetime.datetime.fromisoformat(o["ship_by"])
+for d in plan.get("order_deadlines") or []:
+    r=by_order[str(d.get("order_id",d.get("order")))]
+    statuses={"on_time":("On time","Вовремя"),"late":("Late","Просрочен"),"not_planned":("Not planned","Не запланирован")}
+    if d.get("status") in statuses:
+        assert r[11] == statuses[d["status"]][language=="ru"], (r,d)
+    if d.get("status") in ("on_time","late"):
+        assert math.isclose(r[12],float(d.get("late_minutes") or 0),abs_tol=1e-8), (r,d)
 if mode == "fixture":
     assert operations.max_row == 6
     row = by_index[1]
