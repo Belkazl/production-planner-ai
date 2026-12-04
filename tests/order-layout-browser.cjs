@@ -1,15 +1,15 @@
 const assert=require("node:assert/strict");
 const {chromium}=require("playwright");
-const URL=process.env.PP_QA_URL;
-assert(URL&&new URL(URL).hostname==="127.0.0.1","local gateway fixture required");
+const qaUrl=process.env.PP_QA_URL;
+assert(qaUrl&&new URL(qaUrl).hostname==="127.0.0.1","local gateway fixture required");
 (async()=>{
  const browser=await chromium.launch({headless:true,args:["--no-sandbox"]});
  try{
   const page=await browser.newPage({viewport:{width:1510,height:950},deviceScaleFactor:1});
   const errors=[],modelWrites=[];page.on("pageerror",err=>errors.push(String(err)));
   page.on("request",req=>{if(req.method()==="POST"&&req.url().includes("/api/project/model/import"))modelWrites.push(req.url())});
-  await page.route("**/*",route=>new URL(route.request().url()).origin===new URL(URL).origin?route.continue():route.abort());
-  const resp=await page.goto(URL,{waitUntil:"domcontentloaded",timeout:90000});
+  await page.route("**/*",route=>new URL(route.request().url()).origin===new URL(qaUrl).origin?route.continue():route.abort());
+  const resp=await page.goto(qaUrl,{waitUntil:"domcontentloaded",timeout:90000});
   assert.equal(resp.status(),200);
   await page.waitForFunction(()=>Boolean(window.__PP_ORDER_PARAMS_ACCORDION_V1__?.installed),{timeout:30000});
   await page.waitForFunction(()=>typeof model!=="undefined"&&Array.isArray(model?.orders)&&model.orders.length>=12,null,{timeout:65000});
