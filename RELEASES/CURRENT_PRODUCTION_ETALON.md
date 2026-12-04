@@ -1,5 +1,43 @@
 # Current production etalon
 
+## Current user-approved live code: LiftOrbit, 4 December 2026
+
+**The user explicitly approved this version as the canonical production etalon.** This supersedes all earlier active code pointers; historical etalons remain preserved.
+
+- **Live planner:** https://app.liftorbit.app/
+- **Infrastructure:** OVH (not Railway).
+- **Pinned release commit:** `39568c1c2318924eb685f8d58614c84b2d6c0d3e`.
+- **Pinned release branch:** [etalon/production-2026-12-04-current-candidate-kpis](https://github.com/Belkazl/production-planner-ai/tree/etalon/production-2026-12-04-current-candidate-kpis). This freezes the Git release history, not every server-side source file.
+- **Verified KPI deployment:** [run 47307184974](https://github.com/Belkazl/production-planner-ai/actions/runs/47307184974), success.
+- **Verified project activation deployment:** [run 47301895835](https://github.com/Belkazl/production-planner-ai/actions/runs/47301895835), success.
+- **Actual OVH source snapshot:** private server directory `~/liftorbit-migration/etalon-snapshots/production-2026-12-04-current-candidate-kpis/`, containing `source.tar.gz` and `manifest.json`.
+- **Snapshot SHA-256:** `9172c24827d7e45a6d9e45002c130e489d75080ea391b2047473b436efd00e8a`.
+- **Snapshot timestamp:** 2026-12-04T09:49:40.664162Z.
+- **Scope:** 149 source/build/asset files, 3,054,295 uncompressed source bytes; 845,388 archive bytes. App and GA source trees only, with non-source files and runtime secrets excluded. Manifest records individual SHA-256, path, size and mode. Archive bytes and live source hashes were independently compared before finalization.
+- **Snapshot verification:** [run 47310116496](https://github.com/Belkazl/production-planner-ai/actions/runs/47310116496), archive verified, server health checked before and after snapshot. No deployment or restart performed.
+
+### Accepted functional contract
+
+1. Five draggable KPI priorities determine the winning valid plan lexicographically: orders on time, production duration, operator wait, equipment idle time, batch/cycle count, in the user's selected order. Priorities remain locked during the run.
+2. Intermediate KPI display shows real evaluated feasible candidates independently of incumbent selection; a worse candidate must be allowed to appear. All five metrics describe the same candidate. Display-only telemetry never becomes the saved plan.
+3. On completion and stop, the best verified plan is selected, not the last displayed candidate. A fresh optimization does not use a previous plan as its comparison baseline; continuation starts from the previous verified plan. Preserve the existing fresh-run delta suppression.
+4. New projects, existing project activation, switching, reload, persistence and isolation are preserved, including empty projects.
+
+### Acceptance evidence
+
+- Real browser: 63 distinct intermediate candidates, all 63 matched displayed KPIs; 48 worse-than-best candidates displayed; terminal rank matched best observed rank.
+- Worker and bridge: all 120 KPI priority permutations passed.
+- Real project browser: existing project opened, new empty project created/opened, reopening/reload and data isolation verified; authentication and cross-origin checks passed.
+- Separate historical order-volume smoke workflow could not run its browser test because Playwright does not support Chromium on its selected Ubuntu 26.04 runner; this does not establish an order-volume regression and is not included in the above passing checks.
+
+### Preservation and recovery
+
+The private source archive is the actual server-side code rollback reference; the Git branch pins the associated release scripts and history. Before restoring, verify the archive digest and per-file manifest, compare the live deployment layout, preserve current user data, and perform guarded tests and health checks. Do not overwrite this frozen archive. Do not use any former Railway deployment as the current rollback mechanism. This is a source-only baseline on the same OVH host, not an off-site disaster-recovery backup, database snapshot, environment/secrets backup, or complete infrastructure image. No user projects or live database state were changed or copied. Future work must preserve the accepted behavior and use a separate rollback checkpoint.
+
+---
+
+## Historical etalons — not the active source pointer
+
 ## Current user-approved live code: LiftOrbit, 15 October 2026
 
 **Production reference confirmed by user after the post-login blank-screen correction.** This supersedes the *code* pointer below; historical snapshots remain preserved.
