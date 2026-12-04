@@ -5,18 +5,21 @@ const {chromium}=require("playwright");
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});
   page.on("pageerror",err=>console.log("PAGE_ERROR",String(err).slice(0,400)));
-  const url="https://pp-progress-fix-qa-20261010-production.up.railway.app/";
+  const url=process.env.PP_QA_URL;
+  assert(url&&new URL(url).hostname==="127.0.0.1","local gateway fixture required");
+  await page.route("**/*",route=>new URL(route.request().url()).origin===new URL(url).origin?route.continue():route.abort());
   const response=await page.goto(url,{waitUntil:"domcontentloaded",timeout:90000});
   assert.equal(response.status(),200);
   await page.waitForFunction(()=>!!window.__PP_GANTT_BLOCK_DETAILS_V1__?.installed,{timeout:50000});
   const real=page.locator(".pg2-bar:visible");
   const count=await real.count();
   console.log("REAL_EQUIPMENT_BLOCKS_VISIBLE",count);
+  assert.equal(count,2,"compiled renderer must create both fixture operations");
   if(count){
    await real.first().click({timeout:10000});
    assert.equal(await page.locator("#ppGanttOperationDetails[hidden]").count(),0);
    const v=await page.locator("#ppGanttOperationDetails").innerText();
-   assert(v.length>25,"real chart operation card lacks details");
+   for(const expected of ["Обжиг","2602","E7P","120 мин"])assert(v.includes(expected),"rendered operation missing "+expected);
    console.log("REAL_GANTT_CLICK_DETAILS_OK",v.slice(0,220));
    await page.locator("#ppGanttOperationDetails .pgd-close").click();
   }
@@ -53,6 +56,6 @@ const {chromium}=require("playwright");
   info=await page.locator("#ppGanttOperationDetails").innerText();
   for(const v of ["Переналадка","SACMI","Зелёный","Синий","25 мин"])assert(info.includes(v),"setup missing "+v);
   await page.locator("#ppGanttOperationDetails .pgd-close").click();
-  console.log("LIVE_BROWSER_GANTT_DETAILS_PASS",JSON.stringify({realBlocks:count,equipment:true,setup:true,esc:true}));
+  console.log("LOCAL_BROWSER_GANTT_DETAILS_PASS",JSON.stringify({realBlocks:count,equipment:true,setup:true,esc:true}));
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
