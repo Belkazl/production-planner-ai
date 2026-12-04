@@ -1,0 +1,24 @@
+name: Header brand mark regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/ovh/header-logo-20261204/**'
+      - '.github/workflows/header-logo-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - run: node --check ops/ovh/header-logo-20261204/patch.mjs
+      - run: node ops/ovh/header-logo-20261204/test.mjs
