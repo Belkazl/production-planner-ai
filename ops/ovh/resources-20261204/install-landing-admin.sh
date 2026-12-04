@@ -38,7 +38,7 @@ old_image=$(docker inspect --format '{{.Image}}' "$cid")
 
 # All input files are downloaded by the administrator from one pinned Git commit.
 bundle=$(cd "$(dirname "$0")" && pwd)
-[[ -f "$bundle/articles.json" && -f "$bundle/patch.py" && -f "$bundle/production-planning-template.xlsx" && -f "$bundle/SHA256SUMS" ]]
+[[ -f "$bundle/articles.json" && -f "$bundle/patch.py" && -f "$bundle/photos.json" && -f "$bundle/PHOTO-CREDITS.md" && -f "$bundle/production-planning-template.xlsx" && -f "$bundle/SHA256SUMS" ]]
 (cd "$bundle" && sha256sum --strict -c SHA256SUMS)
 growth=$(realpath "$context/growth.mjs")
 [[ "$growth" == "$context/growth.mjs" && -f "$growth" && ! -L "$growth" ]]
@@ -49,6 +49,24 @@ for p in "$growth" "$context/assets" "$context/Dockerfile";do
 done
 target="$context/assets/resources/production-planning-template.xlsx"
 [[ ! -e "$target" && ! -L "$target" && ! -L "$context/assets/resources" ]]
+mapfile -t photo_names < <(python3 - "$bundle" <<'PY'
+import json,re,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+rows=json.loads((p/'photos.json').read_text())
+assert len(rows)==10 and len(set(x['slug'] for x in rows))==10
+for row in rows:
+ name=row['slug']+'.webp'
+ assert re.fullmatch(r'[a-z0-9-]+\.webp',name)
+ f=p/'photos'/name
+ assert f.is_file() and not f.is_symlink() and f.stat().st_size<=500000
+ header=f.read_bytes()[:12]
+ assert header[:4]==b'RIFF' and header[8:12]==b'WEBP'
+ print(name)
+PY
+)
+[[ "${#photo_names[@]}" -eq 10 ]]
+for name in "${photo_names[@]}" PHOTO-CREDITS.md;do [[ ! -e "$context/assets/resources/$name" && ! -L "$context/assets/resources/$name" ]];done
 if [[ -d "$context/assets/resources" ]] && sudo -u liftorbit-ci test -w "$context/assets/resources";then echo 'Unsafe resource asset directory.';exit 3;fi
 backup=$(mktemp -d /opt/liftorbit/state/landing-resources.XXXXXXXX)
 cp -p "$source" "$backup/server.ts"
@@ -88,6 +106,7 @@ cleanup(){
   cp -p "$backup/server.ts" "$source"
   cp -p "$backup/growth.mjs" "$growth"
   rm -f -- "$target"
+  for name in "${photo_names[@]}" PHOTO-CREDITS.md;do rm -f -- "$context/assets/resources/$name";done
   docker tag "$old_image" "$image"
   if [[ "$replaced" == yes ]];then "${compose[@]}" up -d --no-deps --force-recreate --no-build landing > "$backup/rollback.log" 2>&1;wait_landing || rc=6;fi
   [[ "$rc" -ne 0 ]] || rc=5
@@ -100,6 +119,8 @@ cp "$backup/candidate/server.ts" "$source"
 cp "$backup/candidate/growth.mjs" "$growth"
 install -d -m 755 "$context/assets/resources"
 install -m 644 "$bundle/production-planning-template.xlsx" "$target"
+for name in "${photo_names[@]}";do install -m 644 "$bundle/photos/$name" "$context/assets/resources/$name";done
+install -m 644 "$bundle/PHOTO-CREDITS.md" "$context/assets/resources/PHOTO-CREDITS.md"
 "${compose[@]}" build landing > "$backup/build.log" 2>&1
 testcid=$(docker run -d --network none -e PORT=3000 "$image")
 for i in $(seq 1 36);do
@@ -123,9 +144,10 @@ for(const country of ["US","SI","XX"]){
   if(path==="/resources/"){for(const p of paths)if(!h.includes("href=\""+p+"\""))throw Error("Resource hub link missing: "+p);}
   if(paths.includes(path)){
    if(!h.includes("rel=\"canonical\" href=\"https://liftorbit.app"+path+"\"")||!h.includes("\"@type\":\"Article\"")||!h.includes("property=\"og:image\"")||!h.includes("Editorial note:"))throw Error("Article SEO missing: "+path);
-   const img=h.match(/<figure[^>]*>[\s\S]*?<img src="([^"]+)"/)?.[1];
-   if(!img||!img.startsWith("/assets/tour/"))throw Error("Missing authentic screenshot");
-   const photo=await get(img);if(!photo.ok||!(photo.headers.get("content-type")||"").includes("image/png"))throw Error("Screenshot route missing");
+   const figures=[...h.matchAll(/<figure[^>]*>[\s\S]*?<img src="([^"]+)"/g)].map(x=>x[1]);
+   if(figures.length!==3||!figures[0].startsWith("/assets/resources/")||figures.filter(x=>x.startsWith("/assets/resources/")&&x.endsWith(".webp")).length!==2||figures.filter(x=>x.startsWith("/assets/tour/")&&x.endsWith(".png")).length!==1)throw Error("Expected two documentary photos and one authentic screenshot: "+path);
+   for(const img of figures){const photo=await get(img);const type=img.endsWith(".webp")?"image/webp":"image/png";if(!photo.ok||!(photo.headers.get("content-type")||"").includes(type))throw Error("Image route missing: "+img);}
+   if(!h.includes("Wikimedia Commons")||!h.includes("creativecommons.org")||!h.includes("Cropped and resized."))throw Error("Photo credit or license missing");
   }
  }
  if(!locked){
@@ -156,6 +178,10 @@ for path in / /resources/ /guides/production-scheduling-small-manufacturers/ /gu
 done
 curl -fsS --max-time 10 -H 'X-LiftOrbit-Country: US' http://127.0.0.1:18080/assets/resources/production-planning-template.xlsx > "$backup/template-check.xlsx"
 cmp "$bundle/production-planning-template.xlsx" "$backup/template-check.xlsx"
+for name in "${photo_names[@]}";do
+ curl -fsS --max-time 10 -H 'X-LiftOrbit-Country: US' "http://127.0.0.1:18080/assets/resources/$name" > "$backup/photo-check.webp"
+ cmp "$bundle/photos/$name" "$backup/photo-check.webp"
+done
 curl -fsS --max-time 10 -H 'X-LiftOrbit-Country: US' http://127.0.0.1:18080/sitemap.xml > "$backup/sitemap-check.xml"
 for path in production-scheduling-small-manufacturers how-to-create-production-schedule free-production-planning-excel-template ai-production-scheduling reduce-machine-idle-time;do grep -q "/guides/$path/" "$backup/sitemap-check.xml";done
 accepted=yes
