@@ -65,14 +65,29 @@ jobs:
              // Same short, session-scoped import grace as the existing nonempty
              // model route. The next serialized db-storage write persists only
              // the client-selected active project; saved models are untouched.
-             ppAccountModelPending.set(session,{at:Date.now(),hash:ppAccountModelHash(empty),model:structuredClone(empty)});
+             ppAccountModelPending.set(session,{at:Date.now(),hash:ppAccountModelHash(empty),model:structuredClone(empty),emptyActivation:true});
              if(ppAccountModelPending.size>128)ppAccountModelPending.delete(ppAccountModelPending.keys().next().value);
              return json({ok:true,model:empty,model_ready:false});
             }catch(e){return json({ok:false,error:"account_model_unavailable"},503);}
            }
           """
           assert 'function ppAccountModelSession(req)' in s
-          Path(sys.argv[2]).write_text(s.replace(anchor,insert+anchor,1))
+          s=s.replace(anchor,insert+anchor,1)
+          old=' if(req.method==="POST"&&["/api/db-storage","/api/auth/logout","/api/project/model/clear","/api/chat"].includes(path))ppAccountModelPending.delete(session);'
+          assert s.count(old)==1, 'storage invalidation anchor drift'
+          new=""" // Keep an empty activation authoritative while an older asynchronous
+           // snapshot finishes saving. Clear it once the database confirms the empty model.
+           if(req.method==="POST"&&path==="/api/db-storage"){
+            const pending=ppAccountModelPending.get(session);
+            if(pending?.emptyActivation===true){
+             try{
+              const saved=await result.clone().json();
+              if(saved?.storage&&ppAccountModelHash(ppAccountModelFromStorage(saved))===pending.hash&&ppAccountModelPending.get(session)===pending)ppAccountModelPending.delete(session);
+             }catch{}
+            }else ppAccountModelPending.delete(session);
+           }
+           if(req.method==="POST"&&["/api/auth/logout","/api/project/model/clear","/api/chat"].includes(path))ppAccountModelPending.delete(session);"""
+          Path(sys.argv[2]).write_text(s.replace(old,new,1))
           PY
           node --check "$d/new.js"
           # Unit test the actual inserted branch with isolated session state.
@@ -94,22 +109,107 @@ jobs:
           assert.deepEqual(pending.get("own").model,{orders:[]});
           console.log("EMPTY_PROJECT_ROUTE_UNIT_PASS");
           JS
+          # Patch the actual project manager HTML before it reaches the browser.
+          scp_call "$target:$root/current/auth-runtime.js" "$d/auth-old.js"
+          cat > "$d/patch-auth.cjs" <<'JS'
+          const fs=require("node:fs"),assert=require("node:assert/strict"),vm=require("node:vm");
+          const transform=function ppProjectActivationPage(html){
+           if(typeof html!=="string"||html.includes("PP_PROJECT_ACTIVATION_BARRIER_V1")||!html.includes("projectManagerJsV2"))return html;
+           const matches=[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].filter(m=>/\bid=["']projectManagerJsV2["']/.test(m[1]));
+           if(matches.length!==1)throw Error("PROJECT_ACTIVATION_MANAGER_ANCHOR");
+           const m=matches[0],source=m[2];
+           const before="async function openProject(id){\n const p=find(id);if(!p)return;\n try{\n   const d=await apiModel(p.model);\n   setActive(id);model=d.model;modelReady=!!d.model_ready;hasResult=false;";
+           const after=`/* PP_PROJECT_ACTIVATION_BARRIER_V1 */
+          let ppProjectActivationTail=Promise.resolve();
+          async function ppConfirmProjectStorage(id){
+           const response=await fetch('/api/db-storage',{cache:'no-store'});
+           const data=await response.json();
+           if(!response.ok||data?.ok!==true||!data.storage)throw Error('Project storage not confirmed');
+           if(id!=null&&String(data.storage['prodplan.project.active.v2']||'')!==String(id))throw Error('Project selection not saved');
+           return data.storage;
+          }
+          function openProject(id){
+           const run=()=>ppOpenProjectConfirmed(id);
+           const next=ppProjectActivationTail.then(run,run);
+           ppProjectActivationTail=next.catch(()=>{});
+           return next;
+          }
+          async function ppOpenProjectConfirmed(id){
+           const p=find(id);if(!p)return;
+           try{
+             // Flush every older autosave before switching the account model.
+             await ppConfirmProjectStorage();
+             const d=await apiModel(p.model);
+             setActive(id);
+             // The existing serialized storage shim flushes the active-id write
+             // before this GET. Do not enter Planning until the database confirms it.
+             await ppConfirmProjectStorage(id);
+             model=d.model;modelReady=!!d.model_ready;hasResult=false;`;
+           if(source.split(before).length!==2)throw Error("PROJECT_ACTIVATION_FUNCTION_ANCHOR");
+           const createBefore="const p=add(name);setActive(p.id);openProject(p.id)";
+           const createAfter="const p=add(name);openProject(p.id)";
+           if(source.split(createBefore).length!==2)throw Error("PROJECT_ACTIVATION_CREATE_ANCHOR");
+           const updated=source.replace(before,()=>after).replace(createBefore,()=>createAfter);
+           const offset=m.index+m[0].indexOf(">")+1;
+           return html.slice(0,offset)+updated+html.slice(offset+source.length);
+          };
+          const source=fs.readFileSync(process.argv[2],"utf8");
+          assert(!source.includes("PP_PROJECT_ACTIVATION_BARRIER_V1"));
+          const anchor="const assistantHtml=";
+          assert.equal(source.split(anchor).length,2,"authenticated HTML assignment");
+          const lines=source.split("\n"),i=lines.findIndex(l=>l.includes(anchor));
+          assert(lines[i].trimEnd().endsWith(";"));
+          lines[i]=lines[i].replace(anchor,anchor+"ppProjectActivationPage(").replace(/;\s*$/,");");
+          const fixture='<html><script id="projectManagerJsV2">async function openProject(id){\n const p=find(id);if(!p)return;\n try{\n   const d=await apiModel(p.model);\n   setActive(id);model=d.model;modelReady=!!d.model_ready;hasResult=false;\n }catch(e){throw e}\n}\nconst create=name=>{const p=add(name);setActive(p.id);openProject(p.id)};</script></html>';
+          const changed=transform(fixture);
+          assert(changed.includes("PP_PROJECT_ACTIVATION_BARRIER_V1"));
+          assert(changed.includes("await ppConfirmProjectStorage(id);"));
+          assert.equal(transform(changed),changed);
+          assert.equal(transform("<html>login</html>"),"<html>login</html>");
+          const body=changed.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1];
+          new vm.Script(body);
+          const trace=[];
+          let active="old",persisted="old";
+          const ctx={
+           Promise,Error,String,
+           find:id=>({id,model:id}),add:name=>({id:name}),
+           fetch:async()=>{persisted=active;trace.push("confirmed:"+persisted);return {ok:true,json:async()=>({ok:true,storage:{"prodplan.project.active.v2":persisted}})}},
+           apiModel:async id=>{trace.push("import:"+id);return {model:id,model_ready:true}},
+           setActive:id=>{active=id;trace.push("select:"+id)},
+           model:null,modelReady:false,hasResult:false
+          };
+          vm.createContext(ctx);vm.runInContext(body,ctx);
+          (async()=>{
+           await Promise.all([ctx.openProject("first"),ctx.openProject("second")]);
+           assert.deepEqual(trace,["confirmed:old","import:first","select:first","confirmed:first","confirmed:first","import:second","select:second","confirmed:second"]);
+           assert.equal(ctx.model,"second");assert.equal(persisted,"second");
+           fs.writeFileSync(process.argv[3],lines.join("\n")+"\n"+transform.toString()+"\n",{mode:0o600});
+           console.log("PROJECT_ACTIVATION_BARRIER_UNIT_PASS");
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          node "$d/patch-auth.cjs" "$d/auth-old.js" "$d/auth-new.js"
+          node --check "$d/auth-new.js"
           old=$(sha256sum "$d/old.js"|cut -d' ' -f1)
           new=$(sha256sum "$d/new.js"|cut -d' ' -f1)
+          authold=$(sha256sum "$d/auth-old.js"|cut -d' ' -f1)
+          authnew=$(sha256sum "$d/auth-new.js"|cut -d' ' -f1)
           scp_call "$d/new.js" "$target:$stage"
+          scp_call "$d/auth-new.js" "$target:$root/project-clear-auth-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.js"
           deployed=no
           accepted=no
           cleanup(){
             rc=$?
             trap - EXIT
             if test "$deployed" = yes && test "$accepted" != yes;then
-              ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$new" <<'REMOTE'
+              ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$new" "$authnew" <<'REMOTE'
           set -Eeuo pipefail
           root="$HOME/liftorbit-migration"
-          dest="$root/sources/ovh-app/current/tenant-model-runtime.js"
+          dest="$root/sources/ovh-app/current"
           backup="$root/patch-backups/project-clear/$1-$2"
-          test "$(sha256sum "$dest"|cut -d' ' -f1)" = "$3"
-          cp -p "$backup/tenant-model-runtime.js" "$dest"
+          test "$(sha256sum "$dest/tenant-model-runtime.js"|cut -d' ' -f1)" = "$3"
+          test "$(sha256sum "$dest/auth-runtime.js"|cut -d' ' -f1)" = "$4"
+          cp -p "$backup/tenant-model-runtime.js" "$dest/tenant-model-runtime.js"
+          cp -p "$backup/auth-runtime.js" "$dest/auth-runtime.js"
           sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
           for n in $(seq 1 36);do if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo PROJECT_CLEAR_ROLLBACK_HEALTHY;exit 0;fi;sleep 5;done
           exit 6
@@ -119,31 +219,39 @@ jobs:
             exit "$rc"
           }
           trap cleanup EXIT
-          ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$old" "$new" <<'REMOTE'
+          ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$old" "$new" "$authold" "$authnew" <<'REMOTE'
           set -Eeuo pipefail
           umask 077
-          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[a-f0-9]{64}$ && "$4" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ ]]
+          for value in "$3" "$4" "$5" "$6";do [[ "$value" =~ ^[a-f0-9]{64}$ ]];done
           root="$HOME/liftorbit-migration"
-          dest="$root/sources/ovh-app/current/tenant-model-runtime.js"
+          dest="$root/sources/ovh-app/current"
           stage="$root/sources/ovh-app/project-clear-$1-$2.js"
+          authstage="$root/sources/ovh-app/project-clear-auth-$1-$2.js"
           backup="$root/patch-backups/project-clear/$1-$2"
           sha(){ sha256sum "$1"|cut -d' ' -f1; }
-          test "$(sha "$dest")" = "$3"
+          test "$(sha "$dest/tenant-model-runtime.js")" = "$3"
           test "$(sha "$stage")" = "$4"
-          test ! -L "$dest"
+          test "$(sha "$dest/auth-runtime.js")" = "$5"
+          test "$(sha "$authstage")" = "$6"
+          test ! -L "$dest/tenant-model-runtime.js"
+          test ! -L "$dest/auth-runtime.js"
           sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1
           mkdir -m 700 -p "$backup"
-          cp -p "$dest" "$backup/tenant-model-runtime.js"
-          rollback(){ rc=$?;trap - ERR;cp -p "$backup/tenant-model-runtime.js" "$dest";sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1;exit "$rc"; }
+          cp -p "$dest/tenant-model-runtime.js" "$backup/tenant-model-runtime.js"
+          cp -p "$dest/auth-runtime.js" "$backup/auth-runtime.js"
+          rollback(){ rc=$?;trap - ERR;cp -p "$backup/tenant-model-runtime.js" "$dest/tenant-model-runtime.js";cp -p "$backup/auth-runtime.js" "$dest/auth-runtime.js";sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1;exit "$rc"; }
           trap rollback ERR
-          cp "$stage" "$dest"
+          cp "$stage" "$dest/tenant-model-runtime.js"
+          cp "$authstage" "$dest/auth-runtime.js"
           sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1
           healthy=no
           for n in $(seq 1 36);do if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then healthy=yes;break;fi;sleep 5;done
           test "$healthy" = yes
-          test "$(sha "$dest")" = "$4"
+          test "$(sha "$dest/tenant-model-runtime.js")" = "$4"
+          test "$(sha "$dest/auth-runtime.js")" = "$6"
           trap - ERR
-          echo EMPTY_PROJECT_ROUTE_DEPLOYED
+          echo EMPTY_PROJECT_ROUTE_AND_ACTIVATION_BARRIER_DEPLOYED
           REMOTE
           deployed=yes
           cat > .project-clear-qa.mjs <<'JS'
@@ -177,6 +285,7 @@ jobs:
            assert.equal((await api("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify(seed),"prodplan.project.active.v2":id}})).status,200);
            await p.reload({waitUntil:"domcontentloaded"});
            await p.waitForFunction(()=>window.__PP_LANGUAGE__?.installed&&JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length===2,null,{timeout:30000});
+           assert(await p.locator("#projectManagerJsV2").textContent().then(x=>x.includes("PP_PROJECT_ACTIVATION_BARRIER_V1")),"Actual authenticated manager must contain the activation fix");
            await p.locator("#ppLanguageSelect").selectOption("en");
            const projects=p.locator(".top .nav > span").filter({hasText:/^(Projects|Проекты)$/});
            const show=async()=>{if(!await p.evaluate(()=>document.body.classList.contains("projects-mode")))await projects.click();await p.locator(".pm-card:visible").first().waitFor({state:"visible",timeout:10000})};
@@ -217,6 +326,14 @@ jobs:
            await show();await p.locator('.pm-card[data-project="'+blank.id+'"] [data-action="open"]').click();
            await p.waitForFunction(id=>!document.body.classList.contains("projects-mode")&&localStorage.getItem("prodplan.project.active.v2")===id,blank.id,{timeout:15000});
            assert.equal((await api("/api/model")).model?.orders?.length,0);
+           assert.equal((await api("/api/db-storage")).storage["prodplan.project.active.v2"],blank.id);
+           await p.reload({waitUntil:"domcontentloaded"});
+           await p.waitForFunction(id=>!document.body.classList.contains("projects-mode")&&localStorage.getItem("prodplan.project.active.v2")===id&&document.getElementById("activeProjectChip")?.textContent==="QA new project",blank.id,{timeout:30000});
+           const reopened=await api("/api/model");assert.equal(reopened.model_ready,false);assert.equal(reopened.model?.orders?.length,0);
+           const savedAgain=await api("/api/db-storage");
+           const finalRows=JSON.parse(savedAgain.storage["prodplan.projects.v2"]);
+           assert.equal(finalRows.length,3);assert.equal(finalRows.find(x=>x.id===id).model.orders[0].id,"QA1");assert.equal(finalRows.find(x=>x.id===id2).model.orders[0].id,"QA2");assert.equal(finalRows.find(x=>x.id===blank.id).model,null);
+           console.log("PROJECT_REOPEN_AND_RELOAD_ISOLATION_PASS");
            const forbidden=await p.request.post(base+"/api/project/model/clear",{headers:{origin:"https://example.invalid","sec-fetch-site":"cross-site"},data:{}});
            assert.equal(forbidden.status(),403);
            const anon=await b.newContext();const unauthorized=await anon.request.post(base+"/api/project/model/clear",{headers:{origin:base,"sec-fetch-site":"same-origin"},data:{}});assert.equal(unauthorized.status(),401);await anon.close();
