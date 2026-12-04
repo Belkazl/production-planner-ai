@@ -36,16 +36,11 @@ function installFirstPaint(timeout) {
       plan.getClientRects().length > 0;
     const checks = {
       parsed: document.readyState !== "loading",
-      language: !!window.__PP_LANGUAGE__?.installed &&
-        root.lang === language && select?.value === language,
-      shell: !!(window.__PP_HEADER_SIDEBAR_SDK_V1__ && top && side &&
+      language: root.lang === language && select?.value === language,
+      shell: !!(top && side &&
         document.getElementById("ppProtectedAccount") &&
         top.querySelector(".nav>[data-pp-sdk-current]")),
-      navigation: !!window.__PP_PLAN_DEFAULT_NAV_V1__,
-      projects: !!document.getElementById("pmCreate"),
       overview: !planVisible || !!(
-        window.__PP_PLAN_OVERVIEW_DETAILS_V1__?.layout &&
-        window.__PP_PRIORITY_ORDER_V1__?.mounted &&
         document.querySelectorAll("#ppPlanOverview .pp-plan-kpi-grid > .kpi").length === 5
       )
     };
