@@ -32,11 +32,10 @@ jobs:
           import pathlib,re
           root=pathlib.Path("/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current")
           for name,patterns in {
-              "auth-runtime.js":[r'function ppSecureSessionKey',r'function ppAuth.*?Response',r'if\(path\.startsWith\("/api/auth/"\)\)',r'ppChatSession\(',r'ppAuthenticatedHandler\s*\(',r'ppAuthGateway',r'authBridge',r'ppAuthCookie',r'ppSafePlannerUiForAuthenticatedUser',r'ppLoginHtml',r'function ppLoginResponse'],
-              "auth-bridge.ts":[r'ppAuthenticatedHandler',r'auth-runtime\.js'],
-              "python-ga-upstream.mjs":[r'path===["\x27]/api/plan["\x27]',r'/api/plan-progress',r'/api/plan-events',r'emit\("complete"',r'emit\("start"',r'phase:"completed"',r'phase:"running"',r'async function start',r'async function progress'],
-              "async-plan-transport.js":[r'fetch\(',r'EventSource',r'phase.*completed',r'job_id'],
-              "restart-optimizer-ui.js":[r'/api/plan',r'pp:.*(?:complete|finished|start)',r'ppOptimizerCommittedPlan\s*=',r'optimization.*completed'],
+              "auth-runtime.js":[r'function ppRequireSameOrigin',r'if\(path\.startsWith\("/api/auth/"\)\)',r'const ppSecureSessionKey',r'function ppVerifyLogin',r'function ppAuthenticatedHandler',r'pmNew',r'pmCreate',r'ppFlushSave',r'ppWaitForSaves',r'ppDb'],
+              "stop-ui.js":[r'pp:optimizer-finished',r'pp:optimizer-started',r'pp:ga-async-started',r'EventSource',r'pp:ga-sse',r'/api/plan-progress',r'phase==="completed"'],
+              "async-plan-transport.js":[r'pp:ga-async-started',r'data\.success',r'data\?\.success',r'window\.fetch\s*='],
+              "nonblocking-db-shim.js":[r'fetch\(',r'ppFlushSave',r'ppWaitForSaves',r'db-storage']
           }.items():
               p=root/name
               if not p.is_file(): continue
@@ -44,13 +43,8 @@ jobs:
               for pat in patterns:
                   hits=list(re.finditer(pat,s))
                   print("ANCHOR",name,pat,len(hits))
-                  for m in hits[:4]:
-                      v=s[max(0,m.start()-120):min(len(s),m.end()+680)]
+                  for m in hits[:3]:
+                      v=s[max(0,m.start()-120):min(len(s),m.end()+1000)]
                       if re.search(r'(?:secret|token|key|password)\s*[:=]\s*["\x27][A-Za-z0-9_-]{20,}',v,re.I): continue
                       print("SNIP",repr(v))
-              if name=="auth-runtime.js":
-                  tail=s[-7000:]
-                  # Do not log long encoded assets or other high entropy values.
-                  tail=re.sub(r'[A-Za-z0-9+/=]{200,}',"[asset]",tail)
-                  print("AUTH_TAIL",tail)
           PY
