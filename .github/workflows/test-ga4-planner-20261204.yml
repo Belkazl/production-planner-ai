@@ -25,6 +25,19 @@ jobs:
           node --check ops/ovh/ga4-planner-20261204/client.js
           node --check ops/ovh/ga4-planner-20261204/server.js
           node ops/ovh/ga4-planner-20261204/unit.mjs
+          bash -n ops/ovh/ga4-planner-20261204/install-app-admin.sh
+          python3 - <<'PY'
+          import base64,re,pathlib
+          p=pathlib.Path("ops/ovh/ga4-planner-20261204")
+          s=(p/"install-app-admin.sh").read_text()
+          for pattern,name in [(r'client_b64="([A-Za-z0-9+/=]+)"',"client.js"),(r'server=base64.b64decode\("([A-Za-z0-9+/=]+)"\)',"server.js")]:
+              m=re.search(pattern,s)
+              assert m and base64.b64decode(m.group(1))==(p/name).read_bytes(),name
+          print("GA4_PLANNER_INSTALLER_ASSETS_MATCH")
+          PY
+      - run: |
+          npm install --prefix /tmp/lo-ga4-planner-test --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+          node ops/ovh/ga4-planner-20261204/browser_mock.mjs
   source-dry-run:
     needs: verify
     if: github.event_name == 'push'
