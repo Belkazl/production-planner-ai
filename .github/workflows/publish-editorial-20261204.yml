@@ -39,6 +39,40 @@ jobs:
           node --check "$d/pack.mjs"
           node "$d/pack.mjs" content/liftorbit-resources /tmp/liftorbit-snapshot.json
           (cd "$d" && sha256sum --strict -c SHA256SUMS)
+      - name: Verify the exact mount diff across Compose normalization variants
+        run: |
+          set -Eeuo pipefail
+          d=ops/ovh/editorial-autopublish-20261204
+          t=$(mktemp -d)
+          trap 'rm -rf "$t"' EXIT
+          printf 'services:\n  landing:\n    build: .\n    image: liftorbit/landing:fixture\n  other:\n    image: busybox:1.36\n' > "$t/before.yml"
+          printf 'FROM scratch\n' > "$t/Dockerfile"
+          python3 "$d/compose.py" patch "$t/before.yml" "$t/after.yml"
+          grep -q 'create_host_path: false' "$t/after.yml"
+          docker compose --project-name editorial-fixture --project-directory "$t" -f "$t/before.yml" config --format json > "$t/before.json"
+          docker compose --project-name editorial-fixture --project-directory "$t" -f "$t/after.yml" config --format json > "$t/after.json"
+          python3 "$d/compose.py" compare "$t/before.json" "$t/after.json"
+          python3 - "$t" "$d/compose.py" <<'PY'
+          import copy,json,pathlib,subprocess,sys
+          root=pathlib.Path(sys.argv[1])
+          base=json.loads((root/'after.json').read_text())
+          def test(change,expected):
+              candidate=copy.deepcopy(base)
+              change(candidate,candidate['services']['landing']['volumes'][0])
+              f=root/'variant.json'; f.write_text(json.dumps(candidate))
+              r=subprocess.run([sys.executable,sys.argv[2],'compare',str(root/'before.json'),str(f)],capture_output=True)
+              assert (r.returncode==0)==expected, (expected,r.stderr.decode())
+          test(lambda c,v:v.update(bind={'create_host_path':False}),True)
+          test(lambda c,v:v.update(bind={}),True)
+          test(lambda c,v:v.pop('bind',None),True)
+          test(lambda c,v:v.update(bind={'create_host_path':True}),False)
+          test(lambda c,v:v.update(bind={'create_host_path':'false'}),False)
+          test(lambda c,v:v.update(read_only=False),False)
+          test(lambda c,v:v.update(source='/etc'),False)
+          test(lambda c,v:v.update(target='/app'),False)
+          test(lambda c,v:c['services']['other'].update(image='unexpected'),False)
+          print('EDITORIAL_COMPOSE_COMPATIBILITY_PASS')
+          PY
       - name: Recreate the prior landing renderer and exercise the trusted patch
         run: |
           set -Eeuo pipefail
