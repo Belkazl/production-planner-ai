@@ -10,10 +10,15 @@ const css = [
 function installBrandMark() {
   const top = document.querySelector(".top");
   if (!top || top.querySelector(".pp-header-brand-mark")) return;
-  const brand = [...top.children].find(el =>
-    !el.matches(".nav,#ppProtectedAccount,nav") &&
-    /\bLiftOrbit\b/i.test(el.textContent || "")
+  // Adjacent title and tagline nodes can produce "LiftOrbitProduction..."
+  // in textContent. Prefer an explicit direct brand container, then a
+  // direct header child whose visible branding begins with the name.
+  const children = [...top.children].filter(el =>
+    !el.matches(".nav,#ppProtectedAccount,nav,script,style")
   );
+  const hasBrandName = el => /^LiftOrbit/i.test((el.textContent || "").trim());
+  const brand = children.find(el => el.matches(".brand,.logo") && hasBrandName(el)) ||
+    children.find(hasBrandName);
   if (!brand) return;
   const img = document.createElement("img");
   img.className = "pp-header-brand-mark";

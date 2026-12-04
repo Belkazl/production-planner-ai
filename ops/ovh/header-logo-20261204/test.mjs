@@ -30,6 +30,8 @@ try {
       : route.fulfill({contentType:"text/html",body:changed});
   });
   await page.goto("https://liftorbit.test/");
+  assert.equal(await page.locator(".brand").textContent(),"LiftOrbitProduction made clear");
+  assert.equal(await page.locator(".pp-header-brand-mark").count(),1,"Adjacent title and tagline must not prevent mounting");
   for (const width of [1120,1280,1440,1920]) {
     await page.setViewportSize({width,height:900});
     const mark = page.locator(".pp-header-brand-mark");
@@ -53,6 +55,14 @@ try {
   await page.reload();
   await page.locator(".pp-header-brand-mark").waitFor({state:"visible"});
   assert.equal(await page.locator(".pp-header-brand-mark").count(),1);
+  // Exercise an unlabeled native brand container as well as a .brand container.
+  const fallback = patchPreview(fixture.replace('class="brand"','class="native-heading"'));
+  await page.setContent(fallback);
+  assert.equal(await page.locator(".native-heading > .pp-header-brand-mark").count(),1);
+  // Never attach the mark to the navigation or account controls.
+  const navOnly = patchPreview(fixture.replace('<div class="brand"><div>LiftOrbit</div><small>Production made clear</small></div>','').replace('Projects Planning Documents','LiftOrbit Projects'));
+  await page.setContent(navOnly);
+  assert.equal(await page.locator(".pp-header-brand-mark").count(),0);
   assert.deepEqual(errors,[]);
   console.log("HEADER_LOGO_OFFLINE_BROWSER_PASS");
 } finally {
