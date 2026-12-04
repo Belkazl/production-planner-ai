@@ -17,7 +17,36 @@ const api=(path,body)=>page.evaluate(async({path,body})=>{
  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
  return r.status;
 },{path,body});
-const nav=name=>page.locator(".top .nav > span").filter({hasText:name});
+// Resolve the native navigation from its language metadata and visible labels.
+async function nav(name){
+ const entries=await page.locator(".top .nav > span").evaluateAll(items=>items.map((e,i)=>({
+  i,text:e.textContent.trim(),en:e.dataset.ppEnLabel||"",ru:e.dataset.ppRuLabel||"",
+  label:e.getAttribute("aria-label")||"",controls:e.getAttribute("aria-controls")||"",
+  after:getComputedStyle(e,"::after").content,before:getComputedStyle(e,"::before").content,
+  visible:!!e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"
+ })));
+ const patterns={
+  projects:/\bprojects?\b|проекты/i,
+  planning:/\bplanning\b|планирование/i,
+  documents:/\bdocuments?\b|документы/i
+ };
+ const selected=entries.filter(e=>e.visible&&[e.en,e.ru,e.label,e.controls,e.text,e.after,e.before].some(v=>patterns[name].test(v)||name==="documents"&&v==="ppDocumentsView"));
+ assert.equal(selected.length,1,"Navigation "+name+": "+JSON.stringify(entries));
+ return page.locator(".top .nav > span").nth(selected[0].i);
+}
+async function clickNav(name){
+ const item=await nav(name);
+ await item.click({timeout:15000});
+ await item.evaluate(e=>new Promise((resolve,reject)=>{
+  const deadline=performance.now()+10000;
+  const check=()=>{
+   if(e.hasAttribute("data-pp-sdk-current"))return resolve();
+   if(performance.now()>deadline)return reject(Error("Navigation did not become active"));
+   requestAnimationFrame(check);
+  };
+  check();
+ }));
+}
 const ready=()=>page.waitForFunction(()=>window.__PP_FIRST_PAINT_V1__?.phase==="ready"&&window.__PP_HEADER_SIDEBAR_SDK_V1__&&window.__PP_LANGUAGE__?.installed,null,{timeout:45000});
 async function check(label){
  const mark=page.locator(".top .pp-header-brand-mark");
@@ -81,7 +110,7 @@ try{
  await ready();
  await page.waitForFunction(()=>typeof model==="object"&&model?.orders?.length===1,null,{timeout:45000});
  await page.locator("#ppLanguageSelect").selectOption("en");
- if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await nav(/^Planning$/).click();
+ if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await clickNav("planning");
  await page.waitForFunction(()=>!document.body.classList.contains("projects-mode")&&document.getElementById("planView")?.getClientRects().length>0,null,{timeout:20000});
  await check("planning");
  assert.equal(await page.locator("#ppPlanOverview .pp-plan-kpi-grid > .kpi").count(),5);
@@ -93,18 +122,18 @@ try{
   assert.equal(await page.locator("#chatInput").isVisible(),true);
   await check(key);
  }
- await nav(/^Projects$/).click();
+ await clickNav("projects");
  await page.waitForFunction(()=>document.body.classList.contains("projects-mode"));
  await check("projects");
- await nav(/^Planning$/).click();
+ await clickNav("planning");
  await page.waitForFunction(()=>!document.body.classList.contains("projects-mode"));
- const documents=nav(/^Documents$/);
+ const documents=await nav("documents");
  if(await documents.isVisible()){
   await documents.click();
   await page.locator("#ppDocumentsView").waitFor({state:"visible"});
   await page.waitForFunction(()=>document.querySelector(".top .nav>[aria-controls=ppDocumentsView]")?.hasAttribute("data-pp-sdk-current"));
   await check("documents");
-  await nav(/^Planning$/).click();
+  await clickNav("planning");
   await page.locator("#ppDocumentsView").waitFor({state:"hidden"});
  }
  for(const width of [1280,1920,1120,1440]){
