@@ -1,0 +1,68 @@
+name: Audit active project routing and candidate selection
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-project-routes-20261204.yml]
+permissions: {contents: read}
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Inspect bounded source contracts only
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
+          from pathlib import Path
+          import re, ast, base64
+          root=Path.home()/'liftorbit-migration/sources'
+          app=root/'ovh-app/current'
+          keys=['route_not_found','/api/project','/api/optimizer-reset','function pmOpen','function pmNew','function pmCreate','async function openProject','Ошибка открытия проекта','projectManagerJsV2','function ppAuthenticatedHandler','function ppPriorityOrderOriginalHandler','pp:candidate-metrics','function receiveMetric','function renderKpisWithDelta']
+          def scrub(s):
+              s=re.sub(r'[A-Za-z0-9+/=]{200,}','[encoded asset]',s)
+              return s
+          for p in app.iterdir():
+              if not p.is_file() or p.suffix not in ('.js','.mjs','.ts','.html','.txt') or p.stat().st_size>10000000:continue
+              s=p.read_text(errors='replace')
+              for k in keys:
+                  hits=list(re.finditer(re.escape(k),s))
+                  if hits:
+                      print('MATCH',p.name,k,len(hits))
+                  for h in hits[:6]:
+                      i=h.start()
+                      t=s[max(0,i-350):i+2200]
+                      if re.search(r'(?:secret|token|key|password)\s*[:=]\s*["\x27][A-Za-z0-9_-]{20,}',t,re.I):continue
+                      print('EXCERPT',p.name,k,scrub(t))
+              if p.name=='auth-runtime.js':
+                  for m in re.finditer(r'Buffer\.from\("([A-Za-z0-9+/=]{200,})","base64"\)\.toString\("utf8"\)',s):
+                      try:v=base64.b64decode(m.group(1)).decode()
+                      except:continue
+                      for k in ['Ошибка открытия проекта','function pmOpen','/api/project','/api/optimizer-reset','route_not_found','pp:candidate-metrics']:
+                          hits=list(re.finditer(re.escape(k),v))
+                          for h in hits[:4]:
+                              i=h.start();t=v[max(0,i-350):i+1600]
+                              if re.search(r'(?:secret|token|key|password)\s*[:=]\s*["\x27][A-Za-z0-9_-]{20,}',t,re.I):continue
+                              print('DECODED SOURCE',k,scrub(t))
+          ga=root/'current/ga/ga_workers'
+          for fn in ['full_runtime_adapter.py','joint_minibatch.py']:
+              s=(ga/fn).read_text()
+              for i,l in enumerate(s.splitlines(),1):
+                  if any(x in l for x in ('priority_checkpoint_packet','_PP_SERVER_CONTINUATION_FLOOR','_PP_PRIORITY_ORDER','last_verified_metric_seq','_pp_metric_publish_original','_pp_joint_verified_prefers','_pp_joint_reference_prefers','best_seq')):
+                      print('GA LINE',fn,i,l[:1000])
+          PY
