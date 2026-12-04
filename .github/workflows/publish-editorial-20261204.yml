@@ -1,0 +1,156 @@
+name: LiftOrbit content-only editorial publication
+on:
+  push:
+    branches: [main, feature/editorial-autopublish-20261204]
+    paths:
+      - 'content/liftorbit-resources/**'
+      - 'ops/ovh/editorial-autopublish-20261204/**'
+      - '.github/workflows/publish-editorial-20261204.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'content/liftorbit-resources/**'
+      - 'ops/ovh/editorial-autopublish-20261204/**'
+      - '.github/workflows/publish-editorial-20261204.yml'
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-editorial-publication
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate trusted module and structured editorial snapshot
+        run: |
+          set -Eeuo pipefail
+          d=ops/ovh/editorial-autopublish-20261204
+          bash -n "$d/install-admin.sh"
+          python3 -m py_compile "$d/patch.py" "$d/compose.py" "$d/publish.py"
+          node --check "$d/editorial.mjs"
+          node --check "$d/pack.mjs"
+          node "$d/pack.mjs" content/liftorbit-resources /tmp/liftorbit-snapshot.json
+          (cd "$d" && sha256sum --strict -c SHA256SUMS)
+      - name: Verify the exact mount diff across Compose normalization variants
+        run: |
+          set -Eeuo pipefail
+          d=ops/ovh/editorial-autopublish-20261204
+          t=$(mktemp -d)
+          trap 'rm -rf "$t"' EXIT
+          printf 'services:\n  landing:\n    build: .\n    image: liftorbit/landing:fixture\n  other:\n    image: busybox:1.36\n' > "$t/before.yml"
+          printf 'FROM scratch\n' > "$t/Dockerfile"
+          python3 "$d/compose.py" patch "$t/before.yml" "$t/after.yml"
+          grep -q 'create_host_path: false' "$t/after.yml"
+          docker compose --project-name editorial-fixture --project-directory "$t" -f "$t/before.yml" config --format json > "$t/before.json"
+          docker compose --project-name editorial-fixture --project-directory "$t" -f "$t/after.yml" config --format json > "$t/after.json"
+          python3 "$d/compose.py" compare "$t/before.json" "$t/after.json"
+          python3 - "$t" "$d/compose.py" <<'PY'
+          import copy,json,pathlib,subprocess,sys
+          root=pathlib.Path(sys.argv[1])
+          base=json.loads((root/'after.json').read_text())
+          def test(change,expected):
+              candidate=copy.deepcopy(base)
+              change(candidate,candidate['services']['landing']['volumes'][0])
+              f=root/'variant.json'; f.write_text(json.dumps(candidate))
+              r=subprocess.run([sys.executable,sys.argv[2],'compare',str(root/'before.json'),str(f)],capture_output=True)
+              assert (r.returncode==0)==expected, (expected,r.stderr.decode())
+          test(lambda c,v:v.update(bind={'create_host_path':False}),True)
+          test(lambda c,v:v.update(bind={}),True)
+          test(lambda c,v:v.pop('bind',None),True)
+          test(lambda c,v:v.update(bind={'create_host_path':True}),False)
+          test(lambda c,v:v.update(bind={'create_host_path':'false'}),False)
+          test(lambda c,v:v.update(read_only=False),False)
+          test(lambda c,v:v.update(source='/etc'),False)
+          test(lambda c,v:v.update(target='/app'),False)
+          test(lambda c,v:c['services']['other'].update(image='unexpected'),False)
+          print('EDITORIAL_COMPOSE_COMPATIBILITY_PASS')
+          PY
+      - name: Run the production HTTP acceptance command on a read-only root filesystem
+        run: |
+          set -Eeuo pipefail
+          d=ops/ovh/editorial-autopublish-20261204
+          sha=36dc6d2e60d48cd3fda26b5f31bc5bc9b42821fde46f8c70b9f6759fd0d282c9
+          cid=$(docker run -d --read-only --network none -e "LO_FIXTURE_REV=$sha" oven/bun:1.2.20 bun -e '
+            import {createHash} from "node:crypto";
+            const paths=["/guides/production-scheduling-small-manufacturers/","/guides/how-to-create-production-schedule/","/guides/free-production-planning-excel-template/","/guides/ai-production-scheduling/","/guides/reduce-machine-idle-time/","/guides/ceramics-production-planning/","/tools/production-capacity-calculator/"];
+            const js="/* consent fixture */";
+            const head={"content-security-policy":"script-src \x27sha256-"+createHash("sha256").update(js).digest("base64")+"\x27"};
+            const html="<script id=\"lo-ga4-script\">"+js+"</script><meta name=\"liftorbit-editorial-revision\" content=\""+process.env.LO_FIXTURE_REV+"\"><i data-liftorbit-uneed=\"1\" data-liftorbit-apprater=\"1\"></i>"+paths.map(p=>"<a href=\""+p+"\">Guide</a>").join("");
+            Bun.serve({port:3000,fetch(req){const p=new URL(req.url).pathname;
+              if(req.headers.get("X-LiftOrbit-Country")!=="US")return new Response("This is a private preview",{headers:{"x-robots-tag":"noindex"}});
+              if(p==="/sitemap.xml")return new Response("<urlset>"+paths.map(p=>"<url><loc>https://liftorbit.app"+p+"</loc></url>").join("")+"</urlset>");
+              if(p==="/assets/resources/production-planning-template.xlsx")return new Response(new Uint8Array([80,75,3,4]),{headers:{"content-type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}});
+              if(p==="/"||p==="/resources/"||paths.includes(p))return new Response(html,{headers:head});
+              return new Response("not found",{status:404});
+            }});
+          ')
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          for i in $(seq 1 30); do
+            if docker exec "$cid" bun -e 'await fetch("http://127.0.0.1:3000/")' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec -e LO_EDITORIAL_PHASE=base -e "LO_EDITORIAL_EXPECTED=$sha" "$cid" bun -e "$(cat "$d/accept.mjs")"
+          echo EDITORIAL_READONLY_ACCEPTANCE_PASS
+      - name: Recreate the prior landing renderer and exercise the trusted patch
+        run: |
+          set -Eeuo pipefail
+          git fetch origin ops/ovh-landing-staging-20261106:refs/remotes/origin/ops/ovh-landing-staging-20261106
+          git fetch origin e1ccb25980cc967327e6710e3f70aeae563334a5
+          git fetch origin 4e39c1bbbdfb12d87ab4fd306f9d6fbaa7585260
+          mkdir -p /tmp/editorial-prior /tmp/editorial-fixture
+          git archive 4e39c1bbbdfb12d87ab4fd306f9d6fbaa7585260 ops/ovh/resources-20261204 | tar -xf - -C /tmp/editorial-prior
+          old=/tmp/editorial-prior/ops/ovh/resources-20261204
+          python3 "$old/fixture.py" "$old" /tmp/editorial-fixture "$old/articles.json"
+          git show origin/ops/ovh-landing-staging-20261106:Dockerfile > /tmp/editorial-fixture/Dockerfile
+          d=ops/ovh/editorial-autopublish-20261204
+          python3 "$d/patch.py" /tmp/editorial-fixture
+          node --check /tmp/editorial-fixture/growth.mjs
+          node "$d/unit.mjs" "$old/photos" /tmp/editorial-fixture/growth.mjs
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$old/photos:/photos:ro" \
+            -v /tmp/editorial-fixture:/fixture:ro \
+            oven/bun:1.2.20 bun "/repo/$d/unit.mjs" /photos /fixture/growth.mjs
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Publish only validated data through the existing restricted OVH account
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          node ops/ovh/editorial-autopublish-20261204/pack.mjs content/liftorbit-resources "$d/snapshot.json"
+          sha=$(sha256sum "$d/snapshot.json" | cut -d' ' -f1)
+          run="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          opts=(-i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20)
+          ssh "${opts[@]}" "$USER@$HOST" 'test "$(id -u)" -ne 0 && test -w /opt/liftorbit/editorial/publish && test ! -w /opt/liftorbit/editorial'
+          scp -q "${opts[@]}" "$d/snapshot.json" "$USER@$HOST:/opt/liftorbit/editorial/publish/incoming-$run.json"
+          ssh "${opts[@]}" "$USER@$HOST" "python3 - '$run' '$sha'" < ops/ovh/editorial-autopublish-20261204/publish.py
