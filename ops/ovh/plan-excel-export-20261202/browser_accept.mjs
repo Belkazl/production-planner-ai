@@ -54,7 +54,7 @@ try{
  const model={
   scheduler_mode:"resource",start:"2026-11-17T08:00:00",quantity_unit:"m2",
   equipment,employees,shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},
-  orders:ids.map((id,i)=>({id,quantity:[35.25,40,25,45,30,38][i],unit:"m2",technical_process_id:"PROC",parameters:{color:String(i%4)},...(i===0?{ship_by:"2026-11-18T16:00:00"}:{})})),
+  orders:ids.map((id,i)=>({id,quantity:[35.25,40,25,45,30,38][i],unit:"m2",technical_process_id:"PROC",parameters:{color:String(i%4)},...(i===0?{ship_by:"2026-11-18T16:00"}:{})})),
   technical_processes:[{id:"PROC",name:"Seven ceramic stages",operations:
    Array.from({length:7},(_,i)=>({id:"STEP-"+i,name:kinds[operationEquipment[i]],sequence:i+1,duration_min:10,
     resource_requirements:[resource("equipment","EQ-"+operationEquipment[i]),resource("employee","EMP-"+(i%6))]}))}],
@@ -148,11 +148,20 @@ try{
   const firstPost=posts.length;
   await page.locator("#ppOptimizerStartOver").click({timeout:20000});
   await page.waitForFunction(()=>window.__ppFreshRestartPending===true||window.__PP_SSE_PROGRESS_V1__?.state?.active===true||window.__PP_SSE_PROGRESS_V1__?.state?.completed===true,null,{timeout:30000});
+  try{
   await page.waitForFunction(({id,prior})=>{
    const data=JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id);
    const p=data?.lastPlan,ops=p?.operations||p?.generic_operations||[];
    return p&&p.valid!==false&&p.partial!==true&&ops.length>prior&&!window.__ppOptimizationInFlight&&window.__PP_PLAN_EXCEL_V1__.available();
   },{id:project,prior:plan.operations.length},{timeout:100000});
+  }catch(error){
+   const state=await page.evaluate(async()=>{
+    const r=await fetch("/api/plan-progress"),p=await r.json().catch(()=>({}));
+    return {http:r.status,running:p.running,success:p.success,phase:p.phase,error:typeof p.error==="string"?p.error.slice(0,120):null,valid:p.result?.valid,operations:p.result?.operations?.length};
+   }).catch(()=>null);
+   console.error("EXCEL_NATIVE_CALCULATION_DIAGNOSTIC",JSON.stringify({state,posts,responses,errors:errors.slice(-5)}));
+   throw error;
+  }
   assert.ok(posts.length>firstPost,"Native optimization was actually launched");
   const actual=await page.evaluate(id=>JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").find(p=>p.id===id),project);
   assert.ok(actual.lastPlan.duration_minutes>0);
