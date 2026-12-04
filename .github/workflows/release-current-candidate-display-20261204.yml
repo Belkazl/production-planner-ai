@@ -1,0 +1,456 @@
+name: LiftOrbit independent evaluated candidate KPI display
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release-current-candidate-display-20261204.yml
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Separate current candidate display from verified best plan, verify real browser, rollback on failure
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          cat > .current-display-patch.py <<'PY'
+          from pathlib import Path
+          import ast,base64,re,sys,math,types,importlib.util,copy
+          root,out=map(Path,sys.argv[1:3])
+          def edit(s,a,b):
+              assert s.count(a)==1, "candidate display anchor drift: "+a[:100]+" count "+str(s.count(a))
+              return s.replace(a,b,1)
+          def put(name,s):
+              if name.endswith('.py'):ast.parse(s)
+              (out/name).write_text(s,encoding="utf-8")
+          def load(n):return (root/n).read_text(encoding="utf-8")
+          
+          # A current candidate is a disposable measurement of an already evaluated
+          # feasible schedule. Never give it a best-plan marker or a resume envelope.
+          s=load("full_runtime_adapter.py")
+          assert "PP_PRIORITY_RUN_OPTIONS_V1" in s and "PP_GA_IMMEDIATE_BEST_CHECKPOINT_V4" in s
+          assert "PP_CURRENT_CANDIDATE_DISPLAY_V1" not in s
+          helper='''
+          # PP_CURRENT_CANDIDATE_DISPLAY_V1
+          def _pp_current_candidate_display_payload(sim, model, priority, sequence):
+              from .joint_minibatch import _pp_priority_normalize, _pp_joint_secondary_metric, deadline_report
+              priority=_pp_priority_normalize(priority)
+              if priority is None or not isinstance(sim,dict) or sim.get("valid") is False or sim.get("partial") is True:
+                  return None
+              try:
+                  # The native joint search invokes its candidate callback only AFTER
+                  # evaluate_feasibility and scoring. No extra simulation is performed.
+                  rows=sim.get("operations")
+                  if not isinstance(rows,list) or not rows:
+                      return None
+                  owned={str(o["id"]) for o in model.get("orders",[])}
+                  actual={str(r["order"]) for r in rows if not r.get("is_setup") and r.get("phase")!="setup"}
+                  if not owned or actual!=owned:
+                      return None
+                  keys=("duration_minutes","batch_count","operator_wait_minutes","machine_idle_minutes")
+                  values={k:_pp_joint_secondary_metric(sim,k) for k in keys}
+                  if any(v is None or v<0 or v>9007199254740991 for v in values.values()):
+                      return None
+                  if not values["batch_count"].is_integer():
+                      return None
+                  values["batch_count"]=int(values["batch_count"])
+                  report=deadline_report(model,sim)
+                  summary={"total":len(report),"on_time":0,"late":0,"not_planned":0}
+                  for row in report:summary[row["status"]]+=1
+                  if summary["not_planned"]!=0:return None
+                  return {"sequence":sequence,**values,"ship_by":summary,
+                          "display_only":True,"verified_best":False,
+                          "optimization_priorities":list(priority)}
+              except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+                  return None
+          '''
+          s=edit(s,"            out=original_progress_candidate(model_arg,sim_arg,objective_arg)\n            try:",
+          '''            out=original_progress_candidate(model_arg,sim_arg,objective_arg)
+                      try:
+                          if priority is not None:
+                              # Independent sequence for CURRENT candidates, not record improvements.
+                              previous=state.get('display_candidate_packet') or {}
+                              packet=_pp_current_candidate_display_payload(sim_arg,normalized,priority,int(previous.get('sequence') or 0)+1)
+                              if packet is not None:state['display_candidate_packet']=packet''')
+          s=edit(s,"    last_verified_metric_seq=0\n    while task.is_alive():","    last_verified_metric_seq=0\n    last_display_metric_seq=0\n    while task.is_alive():")
+          s=edit(s,"                _pp_metric_publish_original({**_pp_metric_status, 'best_preview':checkpoint, 'candidate_metrics': _pp_live_metrics})",
+          '''                # Keep the actual verified incumbent transport unchanged.
+                          # Priority-mode KPI display is supplied separately below.
+                          if priority is None:
+                              _pp_metric_publish_original({**_pp_metric_status, 'best_preview':checkpoint, 'candidate_metrics': _pp_live_metrics})
+                          else:
+                              _pp_metric_publish_original({**_pp_metric_status, 'best_preview':checkpoint})
+                  packet=state.get('display_candidate_packet')
+                  if priority is not None and packet is not None and packet['sequence']>last_display_metric_seq:
+                      last_display_metric_seq=packet['sequence']
+                      _pp_metric_publish_original({**_pp_metric_status, 'candidate_metrics':packet})''')
+          s+="\n"+helper+"\n"
+          put("full_runtime_adapter.py",s)
+          
+          # Wire compatibility: existing best packets still parse, but a display-only
+          # packet carries a distinct marker and can never be treated as a verified best.
+          s=load("python-ga-upstream.mjs")
+          assert "PP_LEXICOGRAPHIC_RANK_V1" in s
+          s=edit(s,"if(raw.verified_best!==true||!ship||",
+          '''const displayOnly=raw.display_only===true&&raw.verified_best===false;
+           if((raw.verified_best!==true&&!displayOnly)||!ship||''')
+          s=edit(s,"not_planned:ship.not_planned},verified_best:true,\n    ...(priority?{optimization_priorities:priority}:{})};",
+          '''not_planned:ship.not_planned},verified_best:raw.verified_best===true,
+              ...(displayOnly?{display_only:true}:{}),
+              ...(priority?{optimization_priorities:priority}:{})};''')
+          put("python-ga-upstream.mjs",s)
+          
+          # Do not call any plan-commit, Gantt, stop, or terminal selection function.
+          # Use the existing job-scoped text-only KPI receiver for both wire types.
+          s=load("restart-optimizer-ui.js")
+          s=edit(s,'if(!msg||msg.verified_best!==true||!msg.ship_by||',
+          '''if(!msg||(msg.verified_best!==true&&!(msg.display_only===true&&msg.verified_best===false))||!msg.ship_by||''')
+          put("restart-optimizer-ui.js",s)
+          
+          # Fifth KPI is rendered by the native overview injection. Update ONLY its
+          # accepted telemetry envelope and keep its final-plan renderer intact.
+          s=load("auth-runtime.js")
+          seen={"overview":0,"priority":0}
+          def transform(m):
+              try:v=base64.b64decode(m.group(1)).decode("utf-8")
+              except (ValueError,UnicodeDecodeError):return m.group(0)
+              if "function refreshOverview(plan)" in v and "pp:candidate-metrics" in v:
+                  v=edit(v,"if(d?.verified_best!==true||!validShipment(summary)||",
+                         "if((d?.verified_best!==true&&!(d?.display_only===true&&d?.verified_best===false))||!validShipment(summary)||")
+                  seen["overview"]+=1
+              elif "__PP_PRIORITY_ORDER_V1__" in v and "pp:candidate-metrics" in v:
+                  v=edit(v,"if(d?.verified_best===true&&order&&locked()){",
+                         "if((d?.verified_best===true||(d?.display_only===true&&d?.verified_best===false))&&order&&locked()){")
+                  seen["priority"]+=1
+              else:return m.group(0)
+              return 'Buffer.from("'+base64.b64encode(v.encode()).decode('ascii')+'","base64").toString("utf8")'
+          s=re.sub(r'Buffer\.from\("([A-Za-z0-9+/=]+)","base64"\)\.toString\("utf8"\)',transform,s)
+          assert seen=={"overview":1,"priority":1},seen
+          put("auth-runtime.js",s)
+          
+          # Run the real display helper with the actual installed deadline/priority code.
+          pkg=types.ModuleType("ga_workers");pkg.__path__=[str(out)];sys.modules["ga_workers"]=pkg
+          spec=importlib.util.spec_from_file_location("ga_workers.joint_minibatch",out/"joint_minibatch.py")
+          native=importlib.util.module_from_spec(spec);sys.modules[spec.name]=native;spec.loader.exec_module(native)
+          ns={"__package__":"ga_workers"}
+          exec(helper,ns)
+          sample=ns["_pp_current_candidate_display_payload"]
+          priority=["deadlines","duration","wait","idle","cycles"]
+          model={"start":"2026-12-04T08:00:00","orders":[{"id":"QA","ship_by":"2026-12-04T09:00"}]}
+          a={"operations":[{"order":"QA","end_min":50}],"duration_minutes":50,"operator_wait_minutes":10,"machine_idle_minutes":20,"batch_count":2}
+          b={**a,"operations":[{"order":"QA","end_min":80}],"duration_minutes":80,"operator_wait_minutes":40}
+          c={**a,"operations":[{"order":"QA","end_min":45}],"duration_minutes":45}
+          before=copy.deepcopy([a,b,c])
+          packets=[sample(p,model,priority,i+1) for i,p in enumerate((a,b,c))]
+          assert [p["duration_minutes"] for p in packets]==[50,80,45]
+          assert [p["ship_by"]["on_time"] for p in packets]==[1,0,1]
+          assert [p["sequence"] for p in packets]==[1,2,3]
+          assert all(p["display_only"] is True and p["verified_best"] is False and "operations" not in p for p in packets)
+          assert before==[a,b,c]
+          assert native._pp_priority_prefers(a,b,model,priority) and native._pp_priority_prefers(c,a,model,priority)
+          assert sample(dict(a,partial=True),model,priority,4) is None
+          assert sample(dict(a,operations=[]),model,priority,4) is None
+          assert sample(dict(a,operator_wait_minutes=float("nan")),model,priority,4) is None
+          # The underlying search still emits each candidate before comparing it to best.
+          joint=(out/"joint_minibatch.py").read_text()
+          assert "ga['_pp_progress_candidate'](normalized, sim, objective)" in joint
+          assert "if best is None or _pp_joint_reference_prefers(" in joint
+          assert "state['verified_checkpoint']" in (out/"full_runtime_adapter.py").read_text()
+          print("CURRENT_CANDIDATES_BETTER_AND_WORSE_UNIT_PASS",flush=True)
+          PY
+          cat > .current-display-browser.mjs <<'JS'
+          import {chromium} from "playwright-core";
+          import assert from "node:assert/strict";
+          import {randomUUID,randomBytes} from "node:crypto";
+          const base="https://app.liftorbit.app";
+          const browser=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox"]});
+          const page=await browser.newPage({viewport:{width:1900,height:1000}});
+          const api=(path,method="GET",data)=>page.evaluate(async({path,method,data})=>{
+           const init={method,cache:"no-store",credentials:"same-origin",headers:{accept:"application/json"}};
+           if(data!==undefined){init.headers["content-type"]="application/json";init.body=JSON.stringify(data)}
+           const r=await fetch(path,init);let body={};try{body=await r.json()}catch{}
+           return {status:r.status,body};
+          },{path,method,data});
+          const keys=["duration_minutes","batch_count","operator_wait_minutes","machine_idle_minutes"];
+          const order=["deadlines","duration","wait","idle","cycles"];
+          const events=[],errors=[],posts=[];
+          let realRun=false,start=0;
+          page.on("pageerror",error=>errors.push(String(error).slice(0,200)));
+          const cdp=await page.context().newCDPSession(page);
+          await cdp.send("Network.enable");
+          cdp.on("Network.eventSourceMessageReceived",event=>{
+           if(!start)return;
+           let raw;try{raw=JSON.parse(event.data)}catch{return}
+           const t=event.eventName;
+           const m=raw.metrics||raw.candidate_metrics?.metrics||raw.candidate_metrics||raw.plan?._pp_preview_kpis||{};
+           const seq=raw.sequence??raw.candidate_metrics?.sequence??raw.seq??null;
+           const item={t,seq,at:Date.now()-start,metrics:Object.fromEntries(keys.filter(k=>Number.isFinite(m[k])).map(k=>[k,m[k]])),ship:raw.ship_by??null,verified:raw.verified_best??null,display:raw.display_only===true,progress:raw.percent??null,ops:Array.isArray(raw.plan?.operations)?raw.plan.operations.length:null};
+           events.push(item);
+           if(t==="candidate_metrics"||t==="preview"||t==="complete"||t==="error")console.log("BROWSER_NATIVE_SSE_EVENT",JSON.stringify(item));
+          });
+          try{
+           const first=await page.goto(base,{waitUntil:"domcontentloaded",timeout:60000});
+           assert.equal(first.status(),200);
+           const created=await api("/api/auth/register","POST",{email:"sse-distinct-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Disposable SSE diagnostic QA"});
+           assert.equal(created.status,200);
+           const resource=(kind,id)=>({resource_type:kind,resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1});
+           const machines=[
+            {id:"E1",name:"QA throughput",kind:"pressing",capacity:40,capacity_unit:"m2",timing_profile:{timing_mode:"throughput",throughput_per_hour:600}},
+            {id:"E2",name:"QA drying",kind:"drying",capacity:40,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:5}}
+           ];
+           const actualModel={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-12-02T08:00:00",
+            equipment:machines,autoclaves:machines,
+            orders:[81.25,62.5,47.25,95.75,112.5,84.25].map((q,i)=>({id:i?"QA"+(i+1):"QA",quantity:q,area:q,unit:"m2",technical_process_id:"TP",...(i<2?{ship_by:i?"2026-12-10T10:30":"2026-12-10T08:00"}:{})})),
+            technical_processes:[{id:"TP",name:"Synthetic precision process",operations:[
+             {id:"OP1",name:"Throughput",sequence:1,duration_min:1,resource_requirements:[resource("equipment","E1"),resource("employee","EMP")]},
+             {id:"OP2",name:"Drying",sequence:2,duration_min:5,resource_requirements:[resource("equipment","E2"),resource("employee","EMP")]}
+            ]}],employees:[{id:"EMP",name:"QA operator",role:"operator",shift:"day"}],
+            shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},materials:[],setup_rules:[],constraints:[]};
+          
+           actualModel.orders[0].ship_by="2026-12-02T08:30";
+           const id="sse-distinct-"+randomUUID();
+           const stored=await api("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"SSE distinct QA",model:actualModel,revision:1,optimizationPriorities:order}]),"prodplan.project.active.v2":id}});
+           assert.equal(stored.status,200);
+           await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+           await page.waitForFunction(()=>window.__PP_OPTIMIZER_DEPTH__?.installed&&window.__PP_STOP_DEBUG__?.()?.reconnecting===false&&typeof model==="object"&&model?.orders?.length===6,null,{timeout:45000});
+           if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+           await page.locator(".side .item").filter({has:page.locator('[data-pp-solar-holder="plan"]')}).click();
+           await page.waitForFunction(()=>window.__PP_PRIORITY_ORDER_V1__?.mounted&&!window.__PP_PRIORITY_ORDER_V1__.locked(),null,{timeout:20000});
+           assert.deepEqual(await page.locator("#ppPlanOverview .pp-plan-kpi-grid > .kpi").evaluateAll(els=>els.map(e=>e.dataset.ppPriorityKey)),order);
+           const serverModel=await api("/api/model");assert.equal(serverModel.body.model?.orders?.length,6);
+           // Only adjust the synthetic QA request budget. Do not intercept SSE, progress or any response.
+           await page.route("**/api/plan",async route=>{
+            if(route.request().method()!=="POST")return route.continue();
+            const original=route.request().postDataJSON();assert.deepEqual(original.priority_order,order);
+            const post={...original,generations:30,population:12,seed:123};posts.push({generations:post.generations,population:post.population,priority_order:post.priority_order,continue:post.continue});
+            await route.continue({postData:JSON.stringify(post)});
+           });
+           await page.evaluate(()=>{
+            const ids=["ppShipByKpi","dur","waitKpi","idleKpi","cycles"];
+            window.__qaDistinctKpis=[];window.__qaDisplayEvents=[];const t=performance.now();
+            window.addEventListener("pp:candidate-metrics",event=>{
+             const d=event.detail;if(d?.display_only!==true)return;
+             queueMicrotask(()=>window.__qaDisplayEvents.push({seq:d.sequence,values:ids.map(id=>document.getElementById(id)?.textContent?.trim()??null)}));
+            });
+            let prev="";
+            const capture=()=>{
+             const v=ids.map(id=>document.getElementById(id)?.textContent?.trim()??null);
+             const k=JSON.stringify(v);
+             if(k!==prev){prev=k;const s=window.__PP_SSE_PROGRESS_V1__?.state;window.__qaDistinctKpis.push({at:Math.round(performance.now()-t),v,kpiUpdates:s?.kpiUpdates??null,previews:s?.previews??null})}
+            };
+            capture();const obs=new MutationObserver(capture);obs.observe(document.body,{subtree:true,childList:true,characterData:true});
+            window.__qaDistinctStop=()=>{obs.disconnect();capture()};
+           });
+           await page.waitForFunction(()=>!document.getElementById("opt")?.disabled,null,{timeout:20000});
+           start=Date.now();realRun=true;
+           await page.locator("#opt").click({timeout:15000,noWaitAfter:true});
+           await page.waitForFunction(()=>window.__PP_PRIORITY_ORDER_V1__?.locked(),null,{timeout:20000});
+           await page.waitForFunction(()=>!window.__PP_PRIORITY_ORDER_V1__?.locked(),null,{timeout:180000});
+           await page.evaluate(()=>window.__qaDistinctStop());
+           const result=await api("/api/plan-progress");
+           assert.equal(result.body.success,true,JSON.stringify({phase:result.body.phase,error:result.body.error}));
+           assert.equal(result.body.result?.valid,true);
+           realRun=false;
+           const ui=await page.evaluate(()=>({changes:window.__qaDistinctKpis,displayEvents:window.__qaDisplayEvents,state:window.__PP_SSE_PROGRESS_V1__?.state?Object.fromEntries(Object.entries(window.__PP_SSE_PROGRESS_V1__.state).filter(([k,v])=>typeof v==="number"||typeof v==="boolean")):null}));
+           console.log("BROWSER_KPI_CHANGES",JSON.stringify(ui));
+           console.log("BROWSER_SSE_SUMMARY",JSON.stringify({posts,types:Object.fromEntries([...new Set(events.map(e=>e.t))].map(t=>[t,events.filter(e=>e.t===t).length])),distinctMetricSequences:[...new Set(events.filter(e=>e.t==="candidate_metrics").map(e=>e.seq))],final:Object.fromEntries(keys.map(k=>[k,result.body.result[k]])),errors}));
+           assert.equal(posts.length,1);assert.equal(posts[0].continue,false);
+           const samples=events.filter(e=>e.t==="candidate_metrics");
+           const distinct=new Map(samples.map(e=>[e.seq,e]));
+           assert(distinct.size>=3,"expected at least three real evaluated candidate events: "+distinct.size);
+           assert(samples.every(e=>e.display===true&&e.verified===false&&e.ship?.not_planned===0&&keys.every(k=>Number.isFinite(e.metrics[k]))));
+           const rank=e=>[e.ship.late,Math.round(e.metrics.duration_minutes*100),Math.round(e.metrics.operator_wait_minutes*100),Math.round(e.metrics.machine_idle_minutes*100),e.metrics.batch_count];
+           const cmp=(a,b)=>{for(let i=0;i<a.length;i++){if(a[i]!==b[i])return a[i]<b[i]?-1:1}return 0};
+           let best=null,regressions=0;
+           for(const e of distinct.values()){const r=rank(e);if(best&&cmp(r,best)>0)regressions++;if(!best||cmp(r,best)<0)best=r}
+           assert(regressions>0,"all previews remained monotonic; real worse-than-best candidate never arrived");
+           const numeric=s=>Number(String(s??"").replace(/[\s\u00a0\u202f]/g,"").match(/^-?\d+(?:[.,]\d+)?/)?.[0]?.replace(",","."));
+           const expected=e=>[e.ship.on_time+" / "+e.ship.total,Math.round(e.metrics.duration_minutes),Math.round(e.metrics.operator_wait_minutes),Math.round(e.metrics.machine_idle_minutes),e.metrics.batch_count];
+           let matched=0,displayedWorse=0,previousBest=null;
+           for(const e of distinct.values()){
+            const want=expected(e),found=ui.displayEvents.find(x=>x.seq===e.seq&&JSON.stringify([x.values[0],...x.values.slice(1).map(numeric)])===JSON.stringify(want));
+            if(found){matched++;if(previousBest&&cmp(rank(e),previousBest)>0)displayedWorse++}
+            if(!previousBest||cmp(rank(e),previousBest)<0)previousBest=rank(e);
+           }
+           assert(matched>=3&&displayedWorse>=1,JSON.stringify({matched,displayedWorse,events:ui.displayEvents.slice(0,20)}));
+           const final=result.body.result;
+           const due=actualModel.orders.filter(o=>o.ship_by),finish=new Map();
+           for(const op of final.operations||[]){if(!op.is_setup&&op.phase!=="setup")finish.set(String(op.order),Math.max(finish.get(String(op.order))||0,op.end_min))}
+           const late=due.filter(o=>!finish.has(o.id)||finish.get(o.id)>(Date.parse(o.ship_by+"Z")-Date.parse(actualModel.start+"Z"))/60000+1e-7).length;
+           const finalRank=rank({ship:{late},metrics:final});
+           assert(cmp(finalRank,best)<=0,JSON.stringify({finalRank,best}));
+           const finalUI=await page.evaluate(()=>["ppShipByKpi","dur","waitKpi","idleKpi","cycles"].map(id=>document.getElementById(id)?.textContent?.trim()));
+           assert.deepEqual([finalUI[0],...finalUI.slice(1).map(numeric)],expected({ship:{on_time:due.length-late,total:due.length},metrics:final}),"terminal KPI values must represent winning plan");
+           assert.deepEqual(errors,[]);
+           console.log("REAL_CURRENT_CANDIDATES_AND_BEST_TERMINAL_PASS",JSON.stringify({unique:distinct.size,regressions,matched,displayedWorse,finalRank,best}));
+          }finally{
+           if(realRun)try{await page.request.post(base+"/api/optimizer-stop",{data:{},timeout:15000})}catch{}
+           try{await api("/api/auth/logout","POST",{})}catch{}
+           await browser.close();
+          }
+          JS
+          cat > .current-display-release.sh <<'SH'
+          #!/usr/bin/env bash
+          set -Eeuo pipefail
+          test "$DEPLOY_HOST" = 51.255.163.121
+          test "$DEPLOY_USER" = liftorbit-ci
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]{1,16}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]{1,4}$ ]]
+          umask 077
+          dir=ops/ovh/priority-order-20261203
+          d=$(mktemp -d)
+          printf '%s\n' "$DEPLOY_KEY" > "$d/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          ssh_call(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$@"; }
+          scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$@"; }
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          root=/home/liftorbit-ci/liftorbit-migration
+          worker="$root/sources/current/ga/ga_workers"
+          app="$root/sources/ovh-app/current"
+          stage="$root/sources/ovh-app/current-display-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$d/before" "$d/after"
+          for f in joint_minibatch.py full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js stop-ui.js auth-runtime.js;do
+           case "$f" in *.py) from="$worker";; *) from="$app";; esac
+           scp_call "$target:$from/$f" "$d/before/$f"
+          done
+          for f in constraints.py continuation.py joint_continuation.py;do scp_call "$target:$worker/$f" "$d/after/$f";done
+          cp "$d/before/"* "$d/after/"
+          python3 .current-display-patch.py "$d/before" "$d/after"
+          python3 -m py_compile "$d/after/joint_minibatch.py" "$d/after/full_runtime_adapter.py"
+          node --check "$d/after/python-ga-upstream.mjs"
+          node --check "$d/after/restart-optimizer-ui.js"
+          node --check "$d/after/stop-ui.js"
+          node --check "$d/after/auth-runtime.js"
+          python3 "$dir/test.py" "$d/after"
+          node "$dir/test-ui.mjs" "$d/after"
+          for f in full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js auth-runtime.js;do
+           (cd "$d/before" && sha256sum "$f") >> "$d/old.sha"
+           (cd "$d/after" && sha256sum "$f") >> "$d/new.sha"
+          done
+          ssh_call "$target" mkdir -m 700 "$stage"
+          scp_call "$d/old.sha" "$d/new.sha" "$d/after/full_runtime_adapter.py" "$d/after/python-ga-upstream.mjs" "$d/after/restart-optimizer-ui.js" "$d/after/auth-runtime.js" "$target:$stage/"
+          deployed=no
+          accepted=no
+          cleanup(){
+           rc=$?
+           trap - EXIT
+           if test "$deployed" = yes && test "$accepted" != yes;then
+            echo CURRENT_DISPLAY_ACCEPTANCE_FAILED_ROLLBACK
+            if ! ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" <<'REMOTE'
+          set -Eeuo pipefail
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ ]]
+          root="$HOME/liftorbit-migration"
+          worker="$root/sources/current/ga/ga_workers"
+          app="$root/sources/ovh-app/current"
+          stage="$root/sources/ovh-app/current-display-$1-$2"
+          backup="$root/patch-backups/current-display/$1-$2"
+          for f in full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js auth-runtime.js;do
+           case "$f" in *.py) dest="$worker";; *) dest="$app";; esac
+           want=$(awk -v f="$f" '$2==f{print $1}' "$stage/new.sha")
+           test "$(sha256sum "$dest/$f"|cut -d' ' -f1)" = "$want"
+          done
+          (cd "$backup" && sha256sum -c "$stage/old.sha")
+          for f in full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js auth-runtime.js;do
+           case "$f" in *.py) dest="$worker";; *) dest="$app";; esac
+           cp -p "$backup/$f" "$dest/$f"
+          done
+          sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
+          for n in $(seq 1 36);do
+           if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo PP_PRIORITY_ROLLBACK_HEALTH_PASS;exit 0;fi
+           sleep 5
+          done
+          exit 6
+          REMOTE
+            then echo PP_PRIORITY_ROLLBACK_UNCONFIRMED;rc=6;fi
+           fi
+           rm -rf "$d"
+           exit "$rc"
+          }
+          trap cleanup EXIT
+          ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ ]]
+          root="$HOME/liftorbit-migration"
+          worker="$root/sources/current/ga/ga_workers"
+          app="$root/sources/ovh-app/current"
+          stage="$root/sources/ovh-app/current-display-$1-$2"
+          backup="$root/patch-backups/current-display/$1-$2"
+          test ! -e "$backup"
+          (cd "$stage" && sha256sum -c new.sha)
+          for f in full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js auth-runtime.js;do
+           case "$f" in *.py) dest="$worker";; *) dest="$app";; esac
+           test -f "$dest/$f" && test ! -L "$dest/$f"
+           want=$(awk -v f="$f" '$2==f{print $1}' "$stage/old.sha")
+           test "$(sha256sum "$dest/$f"|cut -d' ' -f1)" = "$want"
+          done
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1
+          mkdir -m 700 -p "$backup"
+          for f in full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js auth-runtime.js;do
+           case "$f" in *.py) dest="$worker";; *) dest="$app";; esac
+           cp -p "$dest/$f" "$backup/$f"
+          done
+          (cd "$backup" && sha256sum -c "$stage/old.sha")
+          healthy(){ for n in $(seq 1 36);do if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then return 0;fi;sleep 5;done;return 1; }
+          rollback(){
+           rc=$?
+           trap - ERR
+           set +e
+           for f in full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js auth-runtime.js;do
+            case "$f" in *.py) dest="$worker";; *) dest="$app";; esac
+            cp -p "$backup/$f" "$dest/$f"
+           done
+           sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
+           if test $? -eq 0 && healthy;then echo PP_PRIORITY_REMOTE_ROLLBACK_PASS;else echo PP_PRIORITY_REMOTE_ROLLBACK_UNCONFIRMED;fi
+           exit "$rc"
+          }
+          trap rollback ERR
+          for f in full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js auth-runtime.js;do
+           case "$f" in *.py) dest="$worker";; *) dest="$app";; esac
+           cp "$stage/$f" "$dest/$f"
+          done
+          sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1
+          healthy
+          for f in full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js auth-runtime.js;do
+           case "$f" in *.py) dest="$worker";; *) dest="$app";; esac
+           want=$(awk -v f="$f" '$2==f{print $1}' "$stage/new.sha")
+           test "$(sha256sum "$dest/$f"|cut -d' ' -f1)" = "$want"
+          done
+          trap - ERR
+          echo CURRENT_DISPLAY_ALL_LAYERS_INSTALLED
+          REMOTE
+          deployed=yes
+          stable=0
+          for n in $(seq 1 30);do
+           h=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/__bridge_health 2>/dev/null || true)
+           a=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/api/auth/me 2>/dev/null || true)
+           if test "$h" = 200 && test "$a" = 401;then stable=$((stable+1));else stable=0;fi
+           if test "$stable" -ge 3;then break;fi
+           sleep 5
+          done
+          test "$stable" -ge 3
+          node .current-display-browser.mjs
+          accepted=yes
+          echo CURRENT_DISPLAY_PRODUCTION_VERIFIED
+          SH
+          bash -n .current-display-release.sh
+          node --check .current-display-browser.mjs
+          bash .current-display-release.sh
