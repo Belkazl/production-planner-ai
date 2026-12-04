@@ -127,22 +127,25 @@ testcid=$(docker run -d --network none -e PORT=3000 --mount "type=bind,src=$back
 for i in $(seq 1 36);do
  if docker exec "$testcid" bun -e 'if(!(await fetch("http://127.0.0.1:3000/health")).ok)process.exit(1)' >/dev/null 2>&1;then break;fi;sleep 1
 done
-docker cp "$bundle/accept.mjs" "$testcid:/app/accept.mjs"
+# Verify with the same in-memory command used on the read-only production image.
+acceptance() {
+ docker exec -e "LO_EDITORIAL_PHASE=$2" -e "LO_EDITORIAL_EXPECTED=$3" "$1" bun -e "$(cat "$bundle/accept.mjs")"
+}
 docker cp "$bundle/fixture.mjs" "$testcid:/app/fixture.mjs"
-docker exec "$testcid" bun /app/accept.mjs base "$empty_hash"
+acceptance "$testcid" base "$empty_hash"
 docker exec "$testcid" bun /app/fixture.mjs /app/assets/resources /tmp/qa-snapshot.json
 docker cp "$testcid:/tmp/qa-snapshot.json" "$backup/qa-snapshot.json"
 qa_hash=$(sha256sum "$backup/qa-snapshot.json" | cut -d' ' -f1)
 # The candidate reads the new content without a restart; the QA article never reaches production.
 install -m 644 "$backup/qa-snapshot.json" "$backup/test-store/next.json"
 mv "$backup/test-store/next.json" "$backup/test-store/current.json"
-docker exec "$testcid" bun /app/accept.mjs published "$qa_hash"
+acceptance "$testcid" published "$qa_hash"
 printf '{invalid\n' > "$backup/test-store/next.json"
 mv "$backup/test-store/next.json" "$backup/test-store/current.json"
-docker exec "$testcid" bun /app/accept.mjs published "$qa_hash"
+acceptance "$testcid" published "$qa_hash"
 install -m 644 "$backup/empty.json" "$backup/test-store/next.json"
 mv "$backup/test-store/next.json" "$backup/test-store/current.json"
-docker exec "$testcid" bun /app/accept.mjs base "$empty_hash"
+acceptance "$testcid" base "$empty_hash"
 docker rm -f "$testcid" >/dev/null
 testcid=""
 # Refuse to overwrite any concurrent administrator edit.
@@ -155,10 +158,10 @@ wait_landing
 newcid=$("${compose[@]}" ps -q landing)
 [[ -n "$newcid" ]]
 docker inspect "$newcid" | python3 -c 'import json,sys;m=json.load(sys.stdin)[0]["Mounts"];a=[x for x in m if x["Destination"]=="/run/liftorbit-editorial"];assert len(a)==1 and a[0]["Source"]=="/opt/liftorbit/editorial/publish" and not a[0]["RW"]'
-# Copy only a trusted temporary acceptance test into the running landing; remove afterwards.
-docker cp "$bundle/accept.mjs" "$newcid:/tmp/liftorbit-editorial-accept.mjs"
-docker exec "$newcid" bun /tmp/liftorbit-editorial-accept.mjs base "$empty_hash"
-docker exec "$newcid" rm -f /tmp/liftorbit-editorial-accept.mjs
+# The production filesystem remains read-only. Execute the reviewed test
+# directly from its command argument, without copying files into the container.
+docker inspect "$newcid" | python3 -c 'import json,sys;assert json.load(sys.stdin)[0]["HostConfig"]["ReadonlyRootfs"] is True'
+acceptance "$newcid" base "$empty_hash"
 sudo -u liftorbit-ci test -w "$store/current.json"
 ! sudo -u liftorbit-ci test -w "$source"
 ! sudo -u liftorbit-ci test -w "$config"
