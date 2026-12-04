@@ -59,7 +59,9 @@ function loGa4Observe(req,res,context){
  // Save acknowledgements are authoritative in the native DB persistence shim.
  if(req.method==="POST"&&path==="/api/db-storage"){
   const m=(req.headers.get("x-liftorbit-ga4-project")||"").match(/^([a-f0-9-]{36}):([01])$/i);
-  if(m)loGa4Once("project:"+context.browser_id+":"+m[1],context,"project_created",{first_project:Number(m[2])});
+  if(m&&res.headers.get("content-type")?.toLowerCase().includes("application/json")){
+   try{void res.clone().json().then(data=>{if(data?.ok!==false)loGa4Once("project:"+context.browser_id+":"+m[1],context,"project_created",{first_project:Number(m[2])})}).catch(()=>{})}catch{}
+  }
   return;
  }
  const register=req.method==="POST"&&path==="/api/auth/register";
@@ -107,7 +109,8 @@ function loGa4Inject(html){
 }
 async function ppAuthenticatedHandler(req){
  const path=new URL(req.url).pathname;
- const context=loGa4Context(req);
+ let context=null;
+ try{if(path==="/api/auth/register"||path==="/api/db-storage"||path==="/api/plan"||path==="/api/plan-progress")context=loGa4Context(req)}catch{}
  const res=await loGa4OriginalAuthenticatedHandler(req);
  if(context)try{loGa4Observe(req,res,context)}catch{}
  if(!loGa4Secret||req.method!=="GET"||path!=="/"||!res.ok||
@@ -123,7 +126,7 @@ async function ppAuthenticatedHandler(req){
    // Preserve existing unsafe-inline behavior; adding a hash would otherwise disable it.
    for(const name of ["script-src","script-src-elem"]){
     const i=rules.findIndex(s=>s.split(/\s+/)[0]===name);
-    if(i>=0&&!rules[i].split(/\s+/).includes("'unsafe-inline'")&&!rules[i].split(/\s+/).includes("'none'"))rules[i]+=" "+hash;
+    if(i>=0){const tokens=rules[i].split(/\s+/);if(!tokens.includes("'none'")&&(!tokens.includes("'unsafe-inline'")||tokens.some(t=>t.startsWith("'sha")||t.startsWith("'nonce-"))))rules[i]+=" "+hash;}
    }
    headers.set("content-security-policy",rules.join("; "));
   }
