@@ -1,0 +1,81 @@
+name: LiftOrbit GA4 engagement and signup verification
+on:
+  push:
+    branches: [main, fix/ga4-engagement-20261204]
+    paths:
+      - ops/ovh/ga4-engagement-20261204/**
+      - .github/workflows/release-ga4-engagement-20261204.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - ops/ovh/ga4-engagement-20261204/**
+      - .github/workflows/release-ga4-engagement-20261204.yml
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          bash -n ops/ovh/ga4-engagement-20261204/release.sh
+          node ops/ovh/ga4-engagement-20261204/unit.mjs
+          npm install --prefix /tmp/lo-ga4-engagement-test --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+          node ops/ovh/ga4-engagement-20261204/browser.mjs
+  source-dry-run:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/fix/ga4-engagement-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Apply exact analytics-only changes to temporary copy of live source
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST:/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/auth-runtime.js" "$d/before.js"
+          node ops/ovh/ga4-engagement-20261204/patch.mjs "$d/before.js" "$d/after.js"
+          node --check "$d/after.js"
+          echo GA4_ENGAGEMENT_LIVE_DRY_RUN_PASS
+  release:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --prefix /tmp/lo-ga4-engagement-test --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Apply and verify GA4 engagement and real signup
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/ga4-engagement-20261204/release.sh
