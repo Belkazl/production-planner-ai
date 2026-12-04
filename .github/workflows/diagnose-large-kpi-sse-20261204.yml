@@ -1,0 +1,138 @@
+name: LiftOrbit large ceramic browser KPI rendering diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/diagnose-large-kpi-sse-20261204.yml
+permissions: {contents: read}
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Observe native browser SSE and KPI changes on disposable account
+        run: |
+          cat > .sse-diagnostic.mjs <<'JS'
+          import {chromium} from "playwright-core";
+          import assert from "node:assert/strict";
+          import {randomUUID,randomBytes} from "node:crypto";
+          const base="https://app.liftorbit.app";
+          const browser=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox"]});
+          const page=await browser.newPage({viewport:{width:1900,height:1000}});
+          const api=(path,method="GET",data)=>page.evaluate(async({path,method,data})=>{
+           const init={method,cache:"no-store",credentials:"same-origin",headers:{accept:"application/json"}};
+           if(data!==undefined){init.headers["content-type"]="application/json";init.body=JSON.stringify(data)}
+           const r=await fetch(path,init);let body={};try{body=await r.json()}catch{}
+           return {status:r.status,body};
+          },{path,method,data});
+          const keys=["duration_minutes","batch_count","operator_wait_minutes","machine_idle_minutes"];
+          const order=["deadlines","duration","wait","idle","cycles"];
+          const events=[],errors=[],posts=[];
+          let realRun=false,start=0;
+          page.on("pageerror",error=>errors.push(String(error).slice(0,200)));
+          const cdp=await page.context().newCDPSession(page);
+          await cdp.send("Network.enable");
+          cdp.on("Network.eventSourceMessageReceived",event=>{
+           if(!start)return;
+           let raw;try{raw=JSON.parse(event.data)}catch{return}
+           const t=event.eventName;
+           const m=raw.metrics||raw.candidate_metrics?.metrics||raw.candidate_metrics||raw.plan?._pp_preview_kpis||{};
+           const seq=raw.sequence??raw.candidate_metrics?.sequence??raw.seq??null;
+           const item={t,seq,at:Date.now()-start,metrics:Object.fromEntries(keys.filter(k=>Number.isFinite(m[k])).map(k=>[k,m[k]])),ship:raw.ship_by??null,verified:raw.verified_best??null,progress:raw.percent??null,ops:Array.isArray(raw.plan?.operations)?raw.plan.operations.length:null};
+           events.push(item);
+           if(t==="candidate_metrics"||t==="preview"||t==="complete"||t==="error")console.log("BROWSER_NATIVE_SSE_EVENT",JSON.stringify(item));
+          });
+          try{
+           const first=await page.goto(base,{waitUntil:"domcontentloaded",timeout:60000});
+           assert.equal(first.status(),200);
+           const created=await api("/api/auth/register","POST",{email:"sse-distinct-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Disposable SSE diagnostic QA"});
+           assert.equal(created.status,200);
+           const resource=(kind,id)=>({resource_type:kind,resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1});
+           const machineNames=["SACMI PH3800 VELOCE","SACMI PH5000XXL VELOCE","SACMI/ECP RD5","E7P","VELA FC","CAM 1804-1806","DHD908","DHD1408","MAESTRO FMA","FBN-A","FBN-B","EKOSORT DINAMICA","FASTWRAP","EkoRoll"];
+           const machineKinds=["pressing","pressing","drying","drying","glazing","glazing","decoration","decoration","firing","firing","firing","sorting","packaging","packaging"];
+           const equipment=machineNames.map((name,i)=>({id:"EQ-"+i,name,kind:machineKinds[i],capacity:110,capacity_unit:"m2"}));
+           const people=Array.from({length:6},(_,i)=>({id:"EMP-"+i,name:"Operator "+i,shift:"day"}));
+           const operationEquipment=[0,2,4,6,8,11,12];
+           const orderIds=["2601","2602","2604","2605","2606","2610"];
+           const actualModel={
+            scheduler_mode:"resource",start:"2026-11-17T08:00:00",
+            equipment,employees:people,shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},
+            orders:orderIds.map((id,i)=>({id,quantity:[2400,2100,1800,2700,2100,1800][i],unit:"m2",
+             technical_process_id:"CERAMIC_7_STAGES",...(i===0?{ship_by:"2026-11-18T17:00"}:i===1?{ship_by:"2026-12-20T17:00"}:{}),parameters:{color:String(i%4)}})),
+            technical_processes:[{id:"CERAMIC_7_STAGES",name:"Seven ceramic stages",operations:
+             Array.from({length:7},(_,i)=>({id:"STAGE-"+i,name:machineKinds[operationEquipment[i]],sequence:i+1,duration_min:10,
+              resource_requirements:[resource("equipment","EQ-"+operationEquipment[i]),resource("employee","EMP-"+(i%6))]}))}],
+            materials:Array.from({length:6},(_,i)=>({id:"MAT-"+i,name:"Material "+i,unit:"kg",stock:1e9})),
+            setup_rules:[{id:"CERAMIC_COLOR",equipment_ref:"*",setup_parameter:"color",from_state:"*",to_state:"*",duration_min:10,employee_count:0}]
+           };
+           const id="sse-distinct-"+randomUUID();
+           const stored=await api("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"SSE distinct QA",model:actualModel,revision:1,optimizationPriorities:order}]),"prodplan.project.active.v2":id}});
+           assert.equal(stored.status,200);
+           await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+           await page.waitForFunction(()=>window.__PP_OPTIMIZER_DEPTH__?.installed&&window.__PP_STOP_DEBUG__?.()?.reconnecting===false&&typeof model==="object"&&model?.orders?.length===6,null,{timeout:45000});
+           if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+           await page.locator(".side .item").filter({has:page.locator('[data-pp-solar-holder="plan"]')}).click();
+           await page.waitForFunction(()=>window.__PP_PRIORITY_ORDER_V1__?.mounted&&!window.__PP_PRIORITY_ORDER_V1__.locked(),null,{timeout:20000});
+           assert.deepEqual(await page.locator("#ppPlanOverview .pp-plan-kpi-grid > .kpi").evaluateAll(els=>els.map(e=>e.dataset.ppPriorityKey)),order);
+           const serverModel=await api("/api/model");assert.equal(serverModel.body.model?.orders?.length,6);
+           // Only adjust the synthetic QA request budget. Do not intercept SSE, progress or any response.
+           await page.route("**/api/plan",async route=>{
+            if(route.request().method()!=="POST")return route.continue();
+            const original=route.request().postDataJSON();assert.deepEqual(original.priority_order,order);
+            const post={...original,generations:12,population:8,seed:123};posts.push({generations:post.generations,population:post.population,priority_order:post.priority_order,continue:post.continue});
+            await route.continue({postData:JSON.stringify(post)});
+           });
+           await page.evaluate(()=>{
+            const ids=["ppShipByKpi","dur","waitKpi","idleKpi","cycles","durDelta","waitDelta","idleDelta","cyclesDelta"];
+            window.__qaDistinctKpis=[];const t=performance.now();
+            let prev="";
+            const capture=()=>{
+             const v=ids.map(id=>document.getElementById(id)?.textContent?.trim()??null);
+             const k=JSON.stringify(v);
+             if(k!==prev){prev=k;const s=window.__PP_SSE_PROGRESS_V1__?.state;window.__qaDistinctKpis.push({at:Math.round(performance.now()-t),v,kpiUpdates:s?.kpiUpdates??null,previews:s?.previews??null})}
+            };
+            capture();const obs=new MutationObserver(capture);obs.observe(document.body,{subtree:true,childList:true,characterData:true});
+            window.__qaDistinctStop=()=>{obs.disconnect();capture()};
+           });
+           await page.waitForFunction(()=>!document.getElementById("opt")?.disabled,null,{timeout:20000});
+           start=Date.now();realRun=true;
+           await page.locator("#opt").click({timeout:15000,noWaitAfter:true});
+           await page.waitForFunction(()=>window.__PP_PRIORITY_ORDER_V1__?.locked(),null,{timeout:20000});
+           await page.waitForFunction(()=>!window.__PP_PRIORITY_ORDER_V1__?.locked(),null,{timeout:420000});
+           await page.evaluate(()=>window.__qaDistinctStop());
+           const result=await api("/api/plan-progress");
+           assert.equal(result.body.success,true,JSON.stringify({phase:result.body.phase,error:result.body.error}));
+           assert.equal(result.body.result?.valid,true);
+           realRun=false;
+           const ui=await page.evaluate(()=>({changes:window.__qaDistinctKpis,state:window.__PP_SSE_PROGRESS_V1__?.state?Object.fromEntries(Object.entries(window.__PP_SSE_PROGRESS_V1__.state).filter(([k,v])=>typeof v==="number"||typeof v==="boolean")):null}));
+           console.log("BROWSER_KPI_CHANGES",JSON.stringify(ui));
+           console.log("BROWSER_SSE_SUMMARY",JSON.stringify({posts,types:Object.fromEntries([...new Set(events.map(e=>e.t))].map(t=>[t,events.filter(e=>e.t===t).length])),distinctMetricSequences:[...new Set(events.filter(e=>e.t==="candidate_metrics").map(e=>e.seq))],final:Object.fromEntries(keys.map(k=>[k,result.body.result[k]])),errors}));
+           const verified=events.filter(e=>e.t==="candidate_metrics"&&e.verified===true);
+           const number=s=>{const m=String(s??"").replace(/[\s\u00a0\u202f]/g,"").match(/^-?\d+(?:[.,]\d+)?/);return m?Number(m[0].replace(",",".")):null};
+           const expected=e=>[e.ship?e.ship.on_time+" / "+e.ship.total:null,Math.round(e.metrics.duration_minutes),Math.round(e.metrics.operator_wait_minutes),Math.round(e.metrics.machine_idle_minutes),e.metrics.batch_count];
+           const displayed=v=>[v[0],...v.slice(1,5).map(number)];
+           const comparisons=verified.map((e,i)=>{
+            const next=verified[i+1]?.at??Infinity,want=expected(e);
+            const before=ui.changes.filter(x=>x.at<=e.at+10).at(-1);
+            const during=ui.changes.filter(x=>x.at>=e.at-30&&x.at<=Math.min(next+10,e.at+1000));
+            const matched=[before,...during].filter(Boolean).some(x=>JSON.stringify(displayed(x.v))===JSON.stringify(want));
+            const previous=i?expected(verified[i-1]):null;
+            return {seq:e.seq,elapsed_ms:e.at,expected:want,matched,roundedSame:previous?JSON.stringify(previous)===JSON.stringify(want):false,observed:during.slice(0,4).map(x=>({at:x.at,v:x.v})),raw:e.metrics};
+           });
+           console.log("LARGE_KPI_RENDER_COMPARISON",JSON.stringify(comparisons));
+           console.log("LARGE_KPI_RENDER_SUMMARY",JSON.stringify({received:verified.length,matched:comparisons.filter(x=>x.matched).length,unmatched:comparisons.filter(x=>!x.matched).map(x=>x.seq),visuallyIdentical:comparisons.filter(x=>x.roundedSame).map(x=>x.seq),finalOperations:result.body.result?.operations?.length,finalBatches:result.body.result?.batch_count,uiErrors:errors}));
+           assert(posts.length>=1);
+          }finally{
+           if(realRun)try{await page.request.post(base+"/api/optimizer-stop",{data:{},timeout:15000})}catch{}
+           try{await api("/api/auth/logout","POST",{})}catch{}
+           await browser.close();
+          }
+          JS
+          node .sse-diagnostic.mjs
