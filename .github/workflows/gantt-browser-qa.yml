@@ -5,19 +5,22 @@ on:
   workflow_dispatch:
 jobs:
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.20'
       - name: Install browser test tools
         run: |
           npm install --no-save --no-package-lock playwright@1.57.0
           npx playwright install --with-deps chromium
-      - name: Click live Gantt bars and verify details
-        run: node tests/gantt-browser.cjs
+      - name: Click actual compiled Gantt bars on local fixture and verify details
+        run: node tests/legacy-gateway-runner.cjs gantt
       - name: Save visual QA screenshot
         if: always()
         uses: actions/upload-artifact@v4
