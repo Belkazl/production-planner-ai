@@ -30,5 +30,7 @@ jobs:
           node --check ops/ovh/tab-progress-20261204/patch.mjs
           node --check ops/ovh/tab-progress-20261204/browser.mjs
           node ops/ovh/tab-progress-20261204/patch.mjs ops/ovh/sse-stream-v1-20261120/frontend.js.txt /tmp/tab-progress-reference.js
+          node --check ops/ovh/tab-progress-20261204/preflight.mjs
+          node ops/ovh/tab-progress-20261204/preflight.mjs
           bash -n ops/ovh/tab-progress-20261204/release.sh
           bash ops/ovh/tab-progress-20261204/release.sh

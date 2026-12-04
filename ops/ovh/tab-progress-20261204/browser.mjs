@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {randomUUID,randomBytes} from "node:crypto";
 const base="https://app.liftorbit.app";
 const browser=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox","--disable-dev-shm-usage"]});
-const page=await browser.newPage({viewport:{width:1900,height:1000}});
+const context=await browser.newContext({viewport:{width:1900,height:1000}});
+const page=await context.newPage();
 const api=(path,method="GET",data)=>page.evaluate(async({path,method,data})=>{
  const init={method,cache:"no-store",credentials:"same-origin",headers:{accept:"application/json"}};
  if(data!==undefined){init.headers["content-type"]="application/json";init.body=JSON.stringify(data)}
@@ -66,9 +67,11 @@ try{
  realRun=true;
  await page.locator("#opt").click({timeout:15000,noWaitAfter:true});
  await page.waitForFunction(()=>{const s=window.__PP_SSE_PROGRESS_V1__?.state;return s?.active&&s.percent>0&&s.percent<100&&document.title===s.percent+"% — LiftOrbit"},null,{timeout:90000});
- const second=await page.context().newPage();
+ console.log("TAB_PROGRESS_REAL_RUNNING_PASS",await page.title());
+ const second=await context.newPage();
  await second.goto("about:blank");
  await second.bringToFront();
+ console.log("TAB_PROGRESS_SECOND_TAB_OPENED");
  await page.waitForFunction(()=>{const s=window.__PP_SSE_PROGRESS_V1__?.state;return s?.completed&&s.percent===100&&document.title==="✓ 100% — LiftOrbit"},null,{timeout:210000,polling:250});
  await second.close();
  await page.bringToFront();
@@ -85,6 +88,8 @@ try{
  realRun=true;
  await page.locator("#opt").click({timeout:15000,noWaitAfter:true});
  await page.waitForFunction(()=>window.__PP_SSE_PROGRESS_V1__?.state.active&&/^\d+% — LiftOrbit$/.test(document.title),null,{timeout:30000});
+ await page.locator("#ppStopOptimizer").waitFor({state:"visible",timeout:20000});
+ await page.waitForFunction(()=>window.__PP_SSE_PROGRESS_V1__?.state.jobId!=null,null,{timeout:30000});
  await page.locator("#ppStopOptimizer").click({timeout:20000,noWaitAfter:true});
  await page.waitForFunction(()=>!window.__PP_SSE_PROGRESS_V1__?.state.active&&document.title==="LiftOrbit",null,{timeout:90000});
  realRun=false;
