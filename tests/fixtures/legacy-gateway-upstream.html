@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Legacy gateway QA fixture</title><style>
+body{font:14px system-ui;margin:16px;background:#fff}.side{display:flex;gap:12px;margin:12px 0}.side .item{cursor:pointer}#ganttScroll{overflow:auto;max-width:100%}#sectionView{max-width:1200px}button{cursor:pointer}input,select{min-width:0}#ppTabsView{max-width:1200px}
+</style></head><body>
+<div class="side"><button class="item" id="ordersTab">Заказы</button></div>
+<div class="tabs"><div class="a">Оборудование</div><div>Сотрудники</div><div>Материалы</div><div>Заказы</div></div>
+<button id="opt">Запустить оптимизацию</button><span id="valid"></span><span id="validator"></span>
+<div id="ganttScroll"><div id="timeline"></div></div><div id="ppTabsView"></div>
+<section id="sectionView" hidden>
+<button type="button" data-order-add>Добавить заказ</button>
+<div class="pp-edit-scroll"><table class="pp-edit-table pp-oparam-table"><thead><tr><th>Заказ</th><th>Площадь, м²</th><th>Техпроцесс</th><th>Производственные параметры</th><th>Удалить</th></tr></thead><tbody id="ppOrderParamBody"></tbody></table></div>
+</section>
+<script>
+// This is a deterministic contract fixture for the retired October gateway,
+// not a production HTML capture. The actual compiled gateway injects all
+// Gantt, stop and accordion assets. Only the native editor's inputs and
+// minimal upstream data/event contract are supplied here.
+const model={equipment:[{id:"E7P",name:"E7P",kind:"firing"}],orders:Array.from({length:12},(_,i)=>({id:2601+i,quantity:2400,parameters:{width_mm:600,finish:"matt"}})),employees:[],materials:[]};
+const qaPlan={start:"2026-10-05T08:00:00Z",duration_minutes:225,valid:true,operations:[
+{order:2602,batch:2,operation_name:"Обжиг",start_min:60,end_min:180,operation_id:"qa-operation-17",equipment_ids:["E7P"]},
+{order:2611,batch:1,operation_name:"Смена цвета",start_min:200,end_min:225,is_setup:true,setup_parameter:"Цвет",from_state:"Зелёный",to_state:"Синий",equipment_ids:["E7P"]}]};
+let hasResult=false;
+function renderPlan(p){window.__ppTabPlan=p}
+function clearPlan(){window.__ppTabPlan=null}
+const opt=document.getElementById("opt");opt.onclick=async()=>{};
+const pair=(k,v)=>'<div class="pp-oparam-pair" data-oparam-pair><input data-pkey value="'+k+'"><input data-pval value="'+v+'"><button type="button" data-pdel>×</button></div>';
+const row=(i)=>'<tr data-oparam-order><td><input class="pp-edit-input" data-oid value="'+(2601+i)+'"></td><td><input class="pp-edit-input" data-oarea value="2400"></td><td><select class="pp-edit-select" data-otp><option value="TP_TILE">Производство керамической плитки</option></select></td><td class="pp-oparam-cell"><div data-oparam-list>'+pair("width_mm","600")+pair("finish","matt")+'</div><button type="button" data-padd>+ параметр</button></td><td><button type="button" data-odel>×</button></td></tr>';
+const body=document.getElementById("ppOrderParamBody");
+body.innerHTML=model.orders.map((_,i)=>row(i)).join("");
+document.getElementById("ordersTab").onclick=()=>{document.getElementById("sectionView").hidden=false;document.getElementById("ganttScroll").hidden=true};
+document.getElementById("sectionView").addEventListener("click",e=>{
+ if(e.target.closest("[data-order-add]"))body.insertAdjacentHTML("beforeend",row(body.children.length));
+ if(e.target.closest("[data-padd]"))e.target.closest(".pp-oparam-cell").querySelector("[data-oparam-list]").insertAdjacentHTML("beforeend",pair("new","1"));
+ if(e.target.closest("[data-pdel]"))e.target.closest("[data-oparam-pair]").remove();
+ if(e.target.closest("[data-odel]"))e.target.closest("tr").remove();
+});
+window.addEventListener("DOMContentLoaded",()=>renderPlan(qaPlan));
+</script>
+<script id="ppRealOptProgressV1">
+(function(){
+ const btn=document.getElementById('opt'),original=btn.onclick;
+ let timer=null,token=0,last=null;
+ function paint(d){
+   if(!d||!d.running)return;
+   const pct=Math.max(0,Math.min(99,Number(d.percent)||0));
+   last=d;
+   btn.title=(d.phase||'Оптимизация')+' · '+Number(d.done||0)+' / '+Number(d.total||0);
+   const v=document.getElementById('valid');if(v)v.textContent='GA: '+(d.phase||'оптимизация')+' · '+pct+'%';
+ }
+ async function poll(my){
+   try{
+    if(my!==token)return;
+    const r=await fetch('/api/plan-progress');paint(await r.json());
+   }catch(e){}
+ }
+ function stop(){if(timer){clearInterval(timer);timer=null}}
+ btn.onclick=async function(e){
+   const my=++token;last=null;stop();
+   timer=setInterval(()=>poll(my),220);
+   setTimeout(()=>poll(my),20);
+   try{return await original.call(this,e)}
+   finally{
+     stop();
+   }
+ };
+})();
+</script>
+</body></html>

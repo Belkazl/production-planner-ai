@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -26,15 +26,9 @@ jobs:
           npm install --no-save --no-package-lock jsdom@26
           node tests/gantt-details.cjs
           node tests/order-accordion.cjs
-      - name: Runtime check with actual public Gantt HTML
+      - name: Runtime check with actual compiled gateway and isolated upstream fixture
         run: |
-          bun run index.ts >/tmp/ga-runtime.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for n in $(seq 1 15); do
-            if curl -fsS --max-time 15 http://127.0.0.1:8080/ -o /tmp/ga-gantt.html; then break; fi
-            sleep 2
-          done
+          node tests/legacy-gateway-runner.cjs runtime --built
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -59,7 +53,7 @@ jobs:
           for d,expected in [(0,0),(1,0),(120,50),(238,99),(239,99),(240,100)]:
             value=d*100//240
             assert value==expected,(d,value,expected)
-          print('GA_240_RUNTIME_PASS',len(html),flush=True)
+          print('LOCAL_LEGACY_GA_240_RUNTIME_PASS',len(html),flush=True)
           PY
       - name: Check stop endpoint and Gantt UI injection
         run: |

@@ -1,0 +1,32 @@
+name: First paint regression (offline)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/ovh/first-paint-20261204/**'
+      - '.github/workflows/first-paint-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install supported Chromium
+        run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+      - name: Verify source patch and generate fixture
+        run: |
+          node --check ops/ovh/first-paint-20261204/patch.mjs
+          node ops/ovh/first-paint-20261204/fixture.mjs
+      - name: Assert first visible frame and failure recovery
+        run: python ops/ovh/first-paint-20261204/offline_test.py
