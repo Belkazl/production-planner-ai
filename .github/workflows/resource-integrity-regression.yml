@@ -1,0 +1,26 @@
+name: Resource scheduling integrity regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ops/ovh/priority-order-20261203/integrity.py
+      - ops/ovh/priority-order-20261203/integrity_test.py
+      - ops/ovh/priority-order-20261203/patch.py
+      - ops/ovh/priority-order-20261203/test.py
+      - .github/workflows/resource-integrity-regression.yml
+permissions:
+  contents: read
+jobs:
+  verify-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m py_compile ops/ovh/priority-order-20261203/integrity.py ops/ovh/priority-order-20261203/integrity_test.py ops/ovh/priority-order-20261203/patch.py ops/ovh/priority-order-20261203/test.py
+          python ops/ovh/priority-order-20261203/integrity_test.py

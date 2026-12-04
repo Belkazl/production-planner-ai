@@ -120,3 +120,8 @@ assert not m._pp_priority_prefers(dict(ref2,duration_minutes=16232.006,operator_
 assert m._pp_verified_metric_payload({"sequence":1},dict(checkpoint2,optimization_priorities=list(keys)),model)["optimization_priorities"]==list(keys)
 assert "PP_PRIORITY_RUN_OPTIONS_V1" in adapter_src and "_PP_PRIORITY_ENGINE_INSTALLED" in adapter_src
 print("PP_PRIORITY_ACTUAL_WORKER_ALL_120_ORDERS_PASS",flush=True)
+
+# Exercise the exact helper installed into the staged worker source.
+import runpy
+_integrity_tests=runpy.run_path(str(Path(__file__).with_name("integrity_test.py")),run_name="integrity_regression")
+_integrity_tests["run_checks"](vars(m))
