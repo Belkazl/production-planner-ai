@@ -5,8 +5,8 @@ umask 077
 file=auth-runtime.js
 container=liftorbit-ovh-staging-app-1
 ops=/usr/local/sbin/liftorbit-ops
-rev=698620adcbf897352533b1a3013c88275e5415ae
-blob=4d4427727b33db76509bffd71e49b0739e183293
+rev=92abcdaa1f5adb548c9d680e6bda3ad48ce3e793
+blob=ee74209685334ac24177e3f5394bb1d7a53ba528
 test -f "$file" && test ! -L "$file"
 work=$(mktemp -d "$HOME/first-paint-XXXXXXXX")
 echo "Backup: $work"
