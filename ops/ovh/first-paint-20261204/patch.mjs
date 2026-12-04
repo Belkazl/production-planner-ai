@@ -42,7 +42,9 @@ function installFirstPaint(timeout) {
         document.getElementById("ppProtectedAccount") &&
         top.querySelector(".nav>[data-pp-sdk-current]")),
       navigation: !!window.__PP_PLAN_DEFAULT_NAV_V1__,
-      projects: !!document.getElementById("pmCreate"),
+      // Project creation controls are view-specific; the parsed native manager
+      // is shared by Planning and Projects, including accounts without pmCreate.
+      projects: !!document.getElementById("projectManagerJsV2"),
       overview: !planVisible || !!(
         window.__PP_PLAN_OVERVIEW_DETAILS_V1__?.layout &&
         window.__PP_PRIORITY_ORDER_V1__?.mounted &&
