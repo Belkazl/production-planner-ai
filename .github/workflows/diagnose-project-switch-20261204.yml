@@ -1,0 +1,69 @@
+name: LiftOrbit trace distinct project switching after initial hydration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/diagnose-project-switch-20261204.yml]
+permissions: {contents: read}
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Observe actual account model and storage during a project switch
+        run: |
+          cat > .project-switch-qa.mjs <<'JS'
+          import {chromium} from "playwright-core";
+          import assert from "node:assert/strict";
+          import {randomUUID,randomBytes} from "node:crypto";
+          const base="https://app.liftorbit.app";
+          const b=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox"]});
+          const p=await b.newPage({viewport:{width:1600,height:950}});
+          const requests=[],errors=[];
+          p.on("pageerror",e=>errors.push(String(e).slice(0,200)));
+          p.on("response",async r=>{
+           const u=new URL(r.url());if(u.origin!==base||!u.pathname.startsWith("/api/"))return;
+           const rec={method:r.request().method(),path:u.pathname,status:r.status()};
+           if(["/api/project/model/import","/api/project/model/clear","/api/model","/api/db-storage"].includes(u.pathname)){try{const j=await r.json();rec.ok=j.ok;rec.error=j.error;rec.ready=j.model_ready;rec.order=j.model?.orders?.[0]?.id;rec.active=j.storage?.["prodplan.project.active.v2"];if(u.pathname==="/api/project/model/import")rec.sent=r.request().postDataJSON()?.model?.orders?.[0]?.id;if(u.pathname==="/api/db-storage"&&rec.method==="POST")rec.sentActive=r.request().postDataJSON()?.storage?.["prodplan.project.active.v2"]}catch{}}
+           requests.push(rec);
+           console.log("PROJECT_REQUEST",JSON.stringify(rec));
+          });
+          const api=(path,method="GET",data)=>p.evaluate(async({path,method,data})=>{
+           const r=await fetch(path,{method,headers:{"Content-Type":"application/json"},...(data===undefined?{}:{body:JSON.stringify(data)})});
+           let j={};try{j=await r.json()}catch{}return {status:r.status,ok:j.ok,error:j.error,storage:j.storage,model:j.model,model_ready:j.model_ready};
+          },{path,method,data});
+          try{
+           await p.goto(base,{waitUntil:"domcontentloaded"});
+           assert.equal((await api("/api/auth/register","POST",{email:"project-route-qa-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Disposable project QA"})).status,200);
+           const resource=(kind,id)=>({resource_type:kind,resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1});
+           const equipment=[{id:"E1",name:"QA machine",kind:"pressing",capacity:40,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:5}}];
+           const model={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-12-04T08:00:00",equipment,autoclaves:equipment,orders:[{id:"QA1",quantity:80,area:80,unit:"m2",technical_process_id:"TP"}],employees:[{id:"EMP",name:"QA operator",shift:"day",role:"operator"}],materials:[],technical_processes:[{id:"TP",name:"QA process",operations:[{id:"OP",name:"Press",sequence:1,duration_min:5,resource_requirements:[resource("equipment","E1"),resource("employee","EMP")]}]}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},constraints:[],setup_rules:[]};
+           const id="prj_"+randomUUID(),id2="prj_"+randomUUID();
+           const seed=[{id,name:"QA first",revision:1,model},{id:id2,name:"QA second",revision:1,model:{...model,orders:[{...model.orders[0],id:"QA2"}]}}];
+           assert.equal((await api("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify(seed),"prodplan.project.active.v2":id}})).status,200);
+           await p.reload({waitUntil:"domcontentloaded"});
+           await p.waitForFunction(()=>window.__PP_LANGUAGE__?.installed&&JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length===2,null,{timeout:30000});
+           await p.locator("#ppLanguageSelect").selectOption("en");
+           const projects=p.locator(".top .nav > span").filter({hasText:/^(Projects|Проекты)$/});
+           const show=async()=>{if(!await p.evaluate(()=>document.body.classList.contains("projects-mode")))await projects.click();await p.locator(".pm-card:visible").first().waitFor({state:"visible",timeout:10000})};
+           const snap=()=>p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),active:localStorage.getItem("prodplan.project.active.v2"),projects:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").map(x=>({id:x.id,name:x.name})),notices:[...document.querySelectorAll('[role="alert"],.toast,.pm-toast')].map(e=>e.textContent?.slice(0,250)),routeError:document.body.innerText.includes("route_not_found")}));
+           await p.waitForTimeout(3000);
+           console.log("PROJECT_BASELINE",JSON.stringify({id,id2,ui:await snap(),model:(await api("/api/model")).model?.orders?.[0]?.id}));
+           // Trace transient toast and active-project mutations through the entire user click.
+           await p.evaluate(()=>{window.__routeQA=[];let last="";const check=()=>{const x={active:localStorage.getItem("prodplan.project.active.v2"),mode:document.body.classList.contains("projects-mode"),chip:document.getElementById("activeProjectChip")?.textContent,notices:[...document.querySelectorAll("body>div")].filter(e=>e.style.position==="fixed"&&e.style.bottom==="18px").map(e=>e.textContent)};const s=JSON.stringify(x);if(s!==last){last=s;window.__routeQA.push({t:performance.now(),...x})}};new MutationObserver(check).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});check()});
+           await show();
+           await p.waitForTimeout(1000);
+           if(!await p.evaluate(()=>document.body.classList.contains("projects-mode")))await show();
+           const at=requests.length;
+           await p.locator('.pm-card[data-project="'+id2+'"] [data-action="open"]').click();
+           await p.waitForTimeout(4000);
+           console.log("PROJECT_SWITCH_DIAGNOSIS",JSON.stringify({expected:id2,actual:await snap(),trace:await p.evaluate(()=>window.__routeQA),requests:requests.slice(at),model:(await api("/api/model")).model?.orders?.[0]?.id}));
+          }catch(e){console.log("PROJECT_TEST_FAILURE",String(e));try{console.log("PROJECT_UI_STATE",JSON.stringify(await p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),login:!!document.getElementById("loginPanel"),manager:!!document.getElementById("projectManagerJsV2"),cards:document.querySelectorAll(".pm-card").length,create:!!document.getElementById("pmCreate"),active:!!localStorage.getItem("prodplan.project.active.v2"),count:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length,body:document.body.innerText.slice(0,800)}))))}catch{}throw e}finally{try{await api("/api/auth/logout","POST",{})}catch{}await b.close()}
+          JS
+          node .project-switch-qa.mjs
