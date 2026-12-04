@@ -16,7 +16,8 @@ page.on("pageerror",error=>errors.push(String(error).slice(0,200)));
 try{
  const first=await page.goto(base,{waitUntil:"domcontentloaded",timeout:60000});
  assert.equal(first.status(),200);
- assert.equal(await page.title(),"LiftOrbit");
+ // Preserve the established unauthenticated page title; progress applies only after login.
+ assert.equal(await page.title(),"Sign in — LiftOrbit");
  const created=await api("/api/auth/register","POST",{email:"tab-progress-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Disposable tab progress QA"});
  assert.equal(created.status,200);
  const resource=(kind,id)=>({resource_type:kind,resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1});
@@ -38,7 +39,7 @@ try{
  const stored=await api("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"Tab progress QA",model:actualModel,revision:1,optimizationPriorities:order}]),"prodplan.project.active.v2":id}});
  assert.equal(stored.status,200);
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
- await page.waitForFunction(()=>window.__PP_OPTIMIZER_DEPTH__?.installed&&window.__PP_STOP_DEBUG__?.()?.reconnecting===false&&typeof model==="object"&&model?.orders?.length===6,null,{timeout:45000});
+ await page.waitForFunction(()=>window.__PP_FIRST_PAINT_V1__?.phase==="ready"&&window.__PP_OPTIMIZER_DEPTH__?.installed&&window.__PP_STOP_DEBUG__?.()?.reconnecting===false&&typeof model==="object"&&model?.orders?.length===6,null,{timeout:45000});
  if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
  await page.locator(".side .item").filter({has:page.locator('[data-pp-solar-holder="plan"]')}).click();
  await page.waitForFunction(()=>window.__PP_PRIORITY_ORDER_V1__?.mounted&&!window.__PP_PRIORITY_ORDER_V1__.locked(),null,{timeout:20000});
@@ -65,10 +66,10 @@ try{
  realRun=true;
  await page.locator("#opt").click({timeout:15000,noWaitAfter:true});
  await page.waitForFunction(()=>{const s=window.__PP_SSE_PROGRESS_V1__?.state;return s?.active&&s.percent>0&&s.percent<100&&document.title===s.percent+"% — LiftOrbit"},null,{timeout:90000});
- const second=await browser.newPage();
+ const second=await page.context().newPage();
  await second.goto("about:blank");
  await second.bringToFront();
- await page.waitForFunction(()=>{const s=window.__PP_SSE_PROGRESS_V1__?.state;return s?.completed&&s.percent===100&&document.title==="✓ 100% — LiftOrbit"},null,{timeout:210000});
+ await page.waitForFunction(()=>{const s=window.__PP_SSE_PROGRESS_V1__?.state;return s?.completed&&s.percent===100&&document.title==="✓ 100% — LiftOrbit"},null,{timeout:210000,polling:250});
  await second.close();
  await page.bringToFront();
  const finished=await api("/api/plan-progress");

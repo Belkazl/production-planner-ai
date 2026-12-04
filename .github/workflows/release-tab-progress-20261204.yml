@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/release-tab-progress-20261204.yml]
+    paths: [.github/workflows/release-tab-progress-20261204.yml, ops/ovh/tab-progress-20261204/**]
 permissions: {contents: read}
 concurrency:
   group: liftorbit-production-etalon-repair
