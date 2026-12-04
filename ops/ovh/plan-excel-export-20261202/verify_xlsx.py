@@ -69,9 +69,9 @@ for d in plan.get("order_deadlines") or []:
     r=by_order[str(d.get("order_id",d.get("order")))]
     statuses={"on_time":("On time","Вовремя"),"late":("Late","Просрочен"),"not_planned":("Not planned","Не запланирован")}
     if d.get("status") in statuses:
-        assert r[12] == statuses[d["status"]][language=="ru"]
+        assert r[11] == statuses[d["status"]][language=="ru"], (r,d)
     if d.get("status") in ("on_time","late"):
-        assert math.isclose(r[13],float(d.get("late_minutes") or 0),abs_tol=1e-8)
+        assert math.isclose(r[12],float(d.get("late_minutes") or 0),abs_tol=1e-8), (r,d)
 if mode == "fixture":
     assert operations.max_row == 6
     row = by_index[1]
