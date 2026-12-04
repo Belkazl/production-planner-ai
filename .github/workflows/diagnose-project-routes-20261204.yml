@@ -42,12 +42,21 @@ jobs:
           try{
            await p.goto(base,{waitUntil:"domcontentloaded"});
            assert.equal((await api("/api/auth/register","POST",{email:"project-route-qa-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Disposable project QA"})).status,200);
-           const model={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-12-04T08:00:00",equipment:[],autoclaves:[],orders:[],employees:[],materials:[],technical_processes:[],constraints:[],setup_rules:[]};
+           const resource=(kind,id)=>({resource_type:kind,resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1});
+           const equipment=[{id:"E1",name:"QA machine",kind:"pressing",capacity:40,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:5}}];
+           const model={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-12-04T08:00:00",equipment,autoclaves:equipment,orders:[{id:"QA1",quantity:80,area:80,unit:"m2",technical_process_id:"TP"}],employees:[{id:"EMP",name:"QA operator",shift:"day",role:"operator"}],materials:[],technical_processes:[{id:"TP",name:"QA process",operations:[{id:"OP",name:"Press",sequence:1,duration_min:5,resource_requirements:[resource("equipment","E1"),resource("employee","EMP")]}]}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},constraints:[],setup_rules:[]};
            const id="prj_"+randomUUID(),id2="prj_"+randomUUID();
            const seed=[{id,name:"QA first",revision:1,model},{id:id2,name:"QA second",revision:1,model}];
            assert.equal((await api("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify(seed),"prodplan.project.active.v2":id}})).status,200);
            await p.reload({waitUntil:"domcontentloaded"});
-           await p.waitForFunction(()=>!!document.getElementById("pmCreate")&&JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length===2,null,{timeout:30000});
+           await p.waitForFunction(()=>window.__PP_LANGUAGE__?.installed&&JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length===2,null,{timeout:30000});
+           await p.locator("#ppLanguageSelect").selectOption("en");
+           const snippets=await p.evaluate(()=>{
+             const s=document.getElementById("projectManagerJsV2")?.textContent||"";
+             const terms=["Ошибка открытия проекта","/api/project/model/","function openProject","function createProject","route_not_found","pmCreate","async function open","async function create"];
+             return {size:s.length,snippets:terms.flatMap(k=>{const out=[];let i=-1;while((i=s.indexOf(k,i+1))>=0&&out.length<4)out.push({k,source:s.slice(Math.max(0,i-300),i+1700)});return out})};
+           });
+           console.log("PROJECT_MANAGER_SOURCE",JSON.stringify(snippets));
            const projects=p.locator(".top .nav > span").filter({hasText:/^(Projects|Проекты)$/});
            const show=async()=>{if(!await p.evaluate(()=>document.body.classList.contains("projects-mode")))await projects.click();await p.locator(".pm-card:visible").first().waitFor({state:"visible",timeout:10000})};
            const snap=()=>p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),active:localStorage.getItem("prodplan.project.active.v2"),projects:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").map(x=>({id:x.id,name:x.name})),notices:[...document.querySelectorAll('[role="alert"],.toast,.pm-toast')].map(e=>e.textContent?.slice(0,250)),routeError:document.body.innerText.includes("route_not_found")}));
@@ -68,6 +77,6 @@ jobs:
            const stored=await api("/api/db-storage");
            let list=stored.storage?.["prodplan.projects.v2"];if(typeof list==="string")list=JSON.parse(list);
            console.log("PROJECT_PERSIST_RESULT",JSON.stringify({status:stored.status,names:list?.map(x=>x.name),active:stored.storage?.["prodplan.project.active.v2"],errors}));
-          }finally{try{await api("/api/auth/logout","POST",{})}catch{}await b.close()}
+          }catch(e){console.log("PROJECT_TEST_FAILURE",String(e));try{console.log("PROJECT_UI_STATE",JSON.stringify(await p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),login:!!document.getElementById("loginPanel"),manager:!!document.getElementById("projectManagerJsV2"),cards:document.querySelectorAll(".pm-card").length,create:!!document.getElementById("pmCreate"),active:!!localStorage.getItem("prodplan.project.active.v2"),count:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length,body:document.body.innerText.slice(0,800)}))))}catch{}throw e}finally{try{await api("/api/auth/logout","POST",{})}catch{}await b.close()}
           JS
           node .project-route-qa.mjs
