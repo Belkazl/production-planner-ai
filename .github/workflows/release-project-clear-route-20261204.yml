@@ -181,10 +181,16 @@ jobs:
            const projects=p.locator(".top .nav > span").filter({hasText:/^(Projects|Проекты)$/});
            const show=async()=>{if(!await p.evaluate(()=>document.body.classList.contains("projects-mode")))await projects.click();await p.locator(".pm-card:visible").first().waitFor({state:"visible",timeout:10000})};
            const snap=()=>p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),active:localStorage.getItem("prodplan.project.active.v2"),projects:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").map(x=>({id:x.id,name:x.name})),notices:[...document.querySelectorAll('[role="alert"],.toast,.pm-toast')].map(e=>e.textContent?.slice(0,250)),routeError:document.body.innerText.includes("route_not_found")}));
+           // Wait for the real initial account hydration to finish before
+           // issuing a competing project selection. The diagnostic proved the
+           // distinct model import succeeds once the initial project is ready.
+           await p.waitForFunction(id=>!document.body.classList.contains("projects-mode")&&localStorage.getItem("prodplan.project.active.v2")===id&&document.getElementById("activeProjectChip")?.textContent==="QA first"&&typeof model==="object"&&model?.orders?.[0]?.id==="QA1",id,{timeout:30000});
+           await p.waitForTimeout(1500);
+           assert.equal((await api("/api/model")).model?.orders?.[0]?.id,"QA1");
            await show();
            let at=requests.length;
            await p.locator('.pm-card[data-project="'+id2+'"] [data-action="open"]').click();
-           await p.waitForTimeout(3000);
+           await p.waitForFunction(id=>!document.body.classList.contains("projects-mode")&&localStorage.getItem("prodplan.project.active.v2")===id&&document.getElementById("activeProjectChip")?.textContent==="QA second",id2,{timeout:20000});
            const opened=await snap();assert.equal(opened.mode,false);assert.equal(opened.active,id2);
            assert.equal((await api("/api/model")).model?.orders?.[0]?.id,"QA2");
            console.log("PROJECT_OPEN_EXISTING_PASS");
@@ -195,7 +201,7 @@ jobs:
            await modal.waitFor({state:"visible"});
            await modal.locator("#pmModalInput").fill("QA new project");
            await modal.locator("[data-ok]").click();
-           await p.waitForTimeout(4000);
+           await p.waitForFunction(()=>!document.body.classList.contains("projects-mode")&&document.getElementById("activeProjectChip")?.textContent==="QA new project",null,{timeout:20000});
            const created=await snap();assert.equal(created.mode,false,JSON.stringify(created));assert.equal(created.projects.length,3);const blank=created.projects.find(x=>x.name==="QA new project");assert(blank);assert.equal(created.active,blank.id);
            const empty=await api("/api/model");assert.equal(empty.status,200);assert.equal(empty.model_ready,false);assert.equal(empty.model?.orders?.length,0);
            console.log("PROJECT_CREATE_AND_OPEN_PASS");
@@ -216,7 +222,7 @@ jobs:
            const anon=await b.newContext();const unauthorized=await anon.request.post(base+"/api/project/model/clear",{headers:{origin:base,"sec-fetch-site":"same-origin"},data:{}});assert.equal(unauthorized.status(),401);await anon.close();
            assert.deepEqual(errors,[]);
            console.log("PROJECT_PERSIST_SWITCH_AND_AUTH_PASS");
-          }catch(e){console.log("PROJECT_TEST_FAILURE",String(e));try{console.log("PROJECT_UI_STATE",JSON.stringify(await p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),login:!!document.getElementById("loginPanel"),manager:!!document.getElementById("projectManagerJsV2"),cards:document.querySelectorAll(".pm-card").length,create:!!document.getElementById("pmCreate"),active:!!localStorage.getItem("prodplan.project.active.v2"),count:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length,body:document.body.innerText.slice(0,800)}))))}catch{}throw e}finally{try{await api("/api/auth/logout","POST",{})}catch{}await b.close()}
+          }catch(e){console.log("PROJECT_TEST_FAILURE",String(e),JSON.stringify(requests.slice(-20)));try{console.log("PROJECT_UI_STATE",JSON.stringify(await p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),login:!!document.getElementById("loginPanel"),manager:!!document.getElementById("projectManagerJsV2"),cards:document.querySelectorAll(".pm-card").length,create:!!document.getElementById("pmCreate"),active:!!localStorage.getItem("prodplan.project.active.v2"),count:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length,body:document.body.innerText.slice(0,800)}))))}catch{}throw e}finally{try{await api("/api/auth/logout","POST",{})}catch{}await b.close()}
           JS
           node .project-clear-qa.mjs
           accepted=yes
