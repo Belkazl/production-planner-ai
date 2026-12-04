@@ -1,6 +1,7 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import json
+import os
 root = Path(__file__).parent
 fixture = (root/'fixture.html').read_text()
 failure = (root/'failure.html').read_text()
@@ -12,7 +13,7 @@ def render_html(raw, local, session, mode):
     stub = 'Object.defineProperty(window,"localStorage",{value:{getItem:()=>'+json.dumps(local)+'}});Object.defineProperty(window,"sessionStorage",{value:{getItem:()=>'+json.dumps(session)+'}});'
     return raw.replace('<head>', '<head><script>'+stub+monitor+'</script>',1).replace('new URLSearchParams(location.search)', 'new URLSearchParams('+json.dumps(mode)+')')
 with sync_playwright() as p:
-    browser = p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+    browser = p.chromium.launch(executable_path=os.environ.get('PP_CHROMIUM_EXECUTABLE') or None,headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     for local,session,lang,mode in [(None,None,'en','projects=1'),('ru',None,'ru',''),('en',None,'en',''),('ru','en','en','')]:
         page=browser.new_page(viewport={'width':1440,'height':900})
         errors=[]
