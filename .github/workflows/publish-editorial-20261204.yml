@@ -1,0 +1,95 @@
+name: LiftOrbit content-only editorial publication
+on:
+  push:
+    branches: [main, feature/editorial-autopublish-20261204]
+    paths:
+      - 'content/liftorbit-resources/**'
+      - 'ops/ovh/editorial-autopublish-20261204/**'
+      - '.github/workflows/publish-editorial-20261204.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'content/liftorbit-resources/**'
+      - 'ops/ovh/editorial-autopublish-20261204/**'
+      - '.github/workflows/publish-editorial-20261204.yml'
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-editorial-publication
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate trusted module and structured editorial snapshot
+        run: |
+          set -Eeuo pipefail
+          d=ops/ovh/editorial-autopublish-20261204
+          bash -n "$d/install-admin.sh"
+          python3 -m py_compile "$d/patch.py" "$d/compose.py" "$d/publish.py"
+          node --check "$d/editorial.mjs"
+          node --check "$d/pack.mjs"
+          node "$d/pack.mjs" content/liftorbit-resources /tmp/liftorbit-snapshot.json
+          (cd "$d" && sha256sum --strict -c SHA256SUMS)
+      - name: Recreate the prior landing renderer and exercise the trusted patch
+        run: |
+          set -Eeuo pipefail
+          git fetch origin ops/ovh-landing-staging-20261106:refs/remotes/origin/ops/ovh-landing-staging-20261106
+          git fetch origin e1ccb25980cc967327e6710e3f70aeae563334a5
+          git fetch origin 4e39c1bbbdfb12d87ab4fd306f9d6fbaa7585260
+          mkdir -p /tmp/editorial-prior /tmp/editorial-fixture
+          git archive 4e39c1bbbdfb12d87ab4fd306f9d6fbaa7585260 ops/ovh/resources-20261204 | tar -xf - -C /tmp/editorial-prior
+          old=/tmp/editorial-prior/ops/ovh/resources-20261204
+          python3 "$old/fixture.py" "$old" /tmp/editorial-fixture "$old/articles.json"
+          git show origin/ops/ovh-landing-staging-20261106:Dockerfile > /tmp/editorial-fixture/Dockerfile
+          d=ops/ovh/editorial-autopublish-20261204
+          python3 "$d/patch.py" /tmp/editorial-fixture
+          node --check /tmp/editorial-fixture/growth.mjs
+          node "$d/unit.mjs" "$old/photos" /tmp/editorial-fixture/growth.mjs
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            -v "$old/photos:/photos:ro" \
+            -v /tmp/editorial-fixture:/fixture:ro \
+            oven/bun:1.2.20 bun "/repo/$d/unit.mjs" /photos /fixture/growth.mjs
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Publish only validated data through the existing restricted OVH account
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          node ops/ovh/editorial-autopublish-20261204/pack.mjs content/liftorbit-resources "$d/snapshot.json"
+          sha=$(sha256sum "$d/snapshot.json" | cut -d' ' -f1)
+          run="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          opts=(-i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20)
+          ssh "${opts[@]}" "$USER@$HOST" 'test "$(id -u)" -ne 0 && test -w /opt/liftorbit/editorial/publish && test ! -w /opt/liftorbit/editorial'
+          scp -q "${opts[@]}" "$d/snapshot.json" "$USER@$HOST:/opt/liftorbit/editorial/publish/incoming-$run.json"
+          ssh "${opts[@]}" "$USER@$HOST" "python3 - '$run' '$sha'" < ops/ovh/editorial-autopublish-20261204/publish.py
