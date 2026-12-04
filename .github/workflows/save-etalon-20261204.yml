@@ -1,0 +1,146 @@
+name: Freeze accepted LiftOrbit production etalon 2026-12-04
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/save-etalon-20261204.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: production
+    steps:
+      - name: Freeze exact accepted OVH application and GA sources privately without deployment
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          unset KEY KH
+          ssh_call(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$USER@$HOST" "$@"; }
+          ssh_call 'sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null'
+          ssh_call python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, json, os, re, shutil, stat, tarfile, tempfile
+          from datetime import datetime, timezone
+          
+          root=Path.home()/"liftorbit-migration"
+          base=root/"sources"
+          roots={"app":(base/"ovh-app/current").resolve(strict=True),"ga":(base/"current/ga").resolve(strict=True)}
+          stage=base/"ovh-app/current-display-47307184974-1/new.sha"
+          approved="39568c1c2318924eb685f8d58614c84b2d6c0d3e"
+          name="production-2026-12-04-current-candidate-kpis"
+          parent=root/"etalon-snapshots"
+          parent.mkdir(mode=0o700,exist_ok=True)
+          assert not parent.is_symlink() and parent.resolve().is_relative_to(root.resolve())
+          final=parent/name
+          assert not final.exists(), "Existing etalon must never be overwritten"
+          def digest(p):
+              with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+          files={"full_runtime_adapter.py":roots["ga"]/"ga_workers/full_runtime_adapter.py",
+                 "python-ga-upstream.mjs":roots["app"]/"python-ga-upstream.mjs",
+                 "restart-optimizer-ui.js":roots["app"]/"restart-optimizer-ui.js",
+                 "auth-runtime.js":roots["app"]/"auth-runtime.js"}
+          expected={}
+          for line in stage.read_text().splitlines():
+              sha,fn=line.split(maxsplit=1)
+              assert re.fullmatch(r"[a-f0-9]{64}",sha)
+              expected[fn.strip()]=sha
+          assert set(expected)==set(files), "Approved release manifest does not match expected files"
+          assert all(digest(p)==expected[k] for k,p in files.items()), "Live source changed since approved acceptance"
+          assert "PP_EMPTY_PROJECT_ACTIVATION_V1" in (roots["app"]/"tenant-model-runtime.js").read_text()
+          assert "PP_PROJECT_ACTIVATION_BARRIER_V1" in (roots["app"]/"auth-runtime.js").read_text()
+          assert "PP_CURRENT_CANDIDATE_DISPLAY_V1" in files["full_runtime_adapter.py"].read_text()
+          assert "PP_LEXICOGRAPHIC_RANK_V1" in (roots["ga"]/"ga_workers/joint_minibatch.py").read_text()
+          excluded_dirs={".git",".github","node_modules","__pycache__",".venv","venv",".cache",".pytest_cache",".mypy_cache","logs","data","database","backups","patch-backups","secrets","credentials","sessions","uploads","tmp"}
+          excluded_names={".env",".envrc",".npmrc",".pypirc","config.local.json","credentials.json","secrets.json","auth.json","known_hosts","id_rsa","id_ed25519"}
+          excluded_suffix={".pem",".key",".p12",".pfx",".crt",".cer",".db",".sqlite",".sqlite3",".dump",".bak",".log",".gz",".zip",".tar",".tgz",".pyc"}
+          suffixes={".py",".js",".mjs",".cjs",".ts",".tsx",".jsx",".html",".htm",".css",".scss",".json",".yaml",".yml",".toml",".txt",".md",".rst",".sh",".bash",".lock",".in",".ini",".cfg",".conf",".sql",".svg",".png",".jpg",".jpeg",".webp",".gif",".ico",".woff",".woff2",".ttf",".otf",".wasm",".map",".xml",".j2",".jinja",".jinja2",".vue",".svelte"}
+          build_names={"Dockerfile","Containerfile","Makefile","Procfile","bun.lock","bun.lockb","LICENSE","NOTICE","README",".dockerignore",".gitignore"}
+          def include(p):
+              n=p.name.lower()
+              if n in excluded_names or n.startswith((".env.","secret.","credentials.")) or p.suffix.lower() in excluded_suffix:return False
+              if "private" in n or n.endswith((".next",".old",".backup",".orig",".save")):return False
+              return p.suffix.lower() in suffixes or p.name in build_names or p.name.startswith(("Dockerfile.","requirements","docker-compose","compose."))
+          entries={}
+          excluded=0
+          for label,source in roots.items():
+              assert source.is_relative_to(base.resolve()), "Source root outside approved source tree"
+              for current,dirs,names in os.walk(source,followlinks=False):
+                  folder=Path(current)
+                  dirs[:]=sorted(d for d in dirs if d.lower() not in excluded_dirs and not (folder/d).is_symlink() and not d.startswith("."))
+                  for n in sorted(names):
+                      p=folder/n
+                      if p.is_symlink() or not p.is_file() or not include(p):
+                          excluded+=1;continue
+                      meta=p.stat()
+                      assert stat.S_ISREG(meta.st_mode)
+                      key=label+"/"+p.relative_to(source).as_posix()
+                      entries[key]=(p,digest(p),meta.st_size,stat.S_IMODE(meta.st_mode))
+          required={"app/"+p.name if k!="full_runtime_adapter.py" else "ga/ga_workers/"+p.name for k,p in files.items()}
+          required.update({"app/tenant-model-runtime.js","app/stop-ui.js","ga/ga_workers/joint_minibatch.py","ga/ga_workers/manager.py"})
+          assert required.issubset(entries), sorted(required-set(entries))
+          assert len(entries)>=len(required)
+          assert sum(x[2] for x in entries.values())<2*1024**3,"Source-only archive exceeds 2 GiB safety limit"
+          tmp=Path(tempfile.mkdtemp(prefix=".etalon-",dir=parent))
+          try:
+              archive=tmp/"source.tar.gz"
+              with tarfile.open(archive,"w:gz",compresslevel=5) as tf:
+                  for key,(p,sha,size,mode) in sorted(entries.items()):
+                      # The archive is private and contains regular source files only,
+                      # never follows a link into application/user data.
+                      info=tf.gettarinfo(str(p),arcname=key)
+                      assert info.isfile() and info.size==size
+                      info.uid=info.gid=0;info.uname=info.gname=""
+                      with p.open("rb") as f:tf.addfile(info,f)
+              with tarfile.open(archive,"r:gz") as tf:
+                  found=set()
+                  for info in tf:
+                      assert info.isfile() and info.name in entries and info.name not in found
+                      p,sha,size,mode=entries[info.name]
+                      with tf.extractfile(info) as f:
+                          assert hashlib.file_digest(f,"sha256").hexdigest()==sha
+                      assert info.size==size
+                      found.add(info.name)
+                  assert found==set(entries)
+              # Detect any concurrent source edit before publishing the frozen copy.
+              assert all(digest(p)==sha for p,sha,size,mode in entries.values()),"Source changed while creating snapshot"
+              assert all(digest(p)==expected[k] for k,p in files.items())
+              manifest={"etalon":name,"approved_commit":approved,"verified_workflow_run":47307184974,
+                        "verified_project_workflow_run":47301895835,
+                        "created_utc":datetime.now(timezone.utc).isoformat(),
+                        "archive_sha256":digest(archive),"archive_bytes":archive.stat().st_size,
+                        "file_count":len(entries),"source_bytes":sum(x[2] for x in entries.values()),
+                        "source_scope":["sources/ovh-app/current","sources/current/ga"],
+                        "excluded_non_source_file_count":excluded,
+                        "includes_user_data":False,"includes_runtime_secrets":False,
+                        "files":[{"path":key,"sha256":v[1],"bytes":v[2],"mode":oct(v[3])} for key,v in sorted(entries.items())]}
+              # Public workflow logs only record the archive digest and aggregate metadata.
+              (tmp/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
+              for p in tmp.iterdir():p.chmod(0o400)
+              assert not final.exists()
+              os.rename(tmp,final)
+              final.chmod(0o500)
+              print("ETALON_ARCHIVE_VERIFIED",json.dumps({k:manifest[k] for k in ("etalon","approved_commit","created_utc","archive_sha256","archive_bytes","file_count","source_bytes")}),flush=True)
+          except BaseException:
+              if tmp.exists():
+                  tmp.chmod(0o700)
+                  shutil.rmtree(tmp)
+              raise
+          PY
+          ssh_call 'sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null'
+          echo ETALON_SOURCE_ONLY_SNAPSHOT_HEALTHY
