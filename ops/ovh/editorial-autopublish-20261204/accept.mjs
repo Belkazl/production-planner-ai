@@ -1,8 +1,9 @@
 // Real HTTP acceptance inside the isolated candidate container.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-const phase=process.argv[2],want=process.argv[3],base=process.argv[4]||'http://127.0.0.1:3000';
+const phase=process.env.LO_EDITORIAL_PHASE||process.argv[2],want=process.env.LO_EDITORIAL_EXPECTED||process.argv[3],base=process.env.LO_EDITORIAL_BASE||process.argv[4]||'http://127.0.0.1:3000';
+assert(['base','published'].includes(phase),'invalid acceptance phase');
+assert(/^[a-f0-9]{64}$/.test(want),'invalid expected revision');
 const qa='/guides/editorial-publisher-qa-only/';
 const originals=['/guides/production-scheduling-small-manufacturers/','/guides/how-to-create-production-schedule/','/guides/free-production-planning-excel-template/','/guides/ai-production-scheduling/','/guides/reduce-machine-idle-time/','/guides/ceramics-production-planning/','/tools/production-capacity-calculator/'];
 const get=(p,c='US')=>fetch(base+p,{headers:{'X-LiftOrbit-Country':c},redirect:'manual'});
