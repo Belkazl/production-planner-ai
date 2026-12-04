@@ -1,0 +1,92 @@
+name: LiftOrbit distinct intermediate optimization diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/diagnose-distinct-intermediate-20261204.yml
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure distinct verified checkpoints in a disposable account without deploying
+        run: |
+          python3 - <<'PY'
+          import importlib.util, json, secrets, time, uuid, math
+          from pathlib import Path
+          path=Path("ops/ovh/batch-quantity-precision-20261202/live.py")
+          spec=importlib.util.spec_from_file_location("qa",path)
+          qa=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(qa)
+          runid=uuid.uuid4().hex
+          status,data=qa.call("/api/auth/register","POST",{"email":"distinct-checkpoint-"+runid+"@liftorbit.invalid","password":secrets.token_urlsafe(32),"company":"Disposable intermediate update QA"})
+          assert status==200 and data.get("ok") and qa.COOKIE,("registration",status)
+          order=["deadlines","duration","wait","idle","cycles"]
+          model=qa.model(81.25,"m2",40.0)
+          for i,q in enumerate([62.5,47.25,95.75,112.5,84.25],2):
+              model["orders"].append(dict(model["orders"][0],id="QA"+str(i),quantity=q,area=q))
+          model["orders"][0]["ship_by"]="2026-12-02T08:30"
+          model["orders"][1]["ship_by"]="2026-12-10T10:30"
+          project="checkpoint-"+runid
+          status,data=qa.call("/api/db-storage","POST",{"storage":{"prodplan.projects.v2":json.dumps([{"id":project,"name":"Synthetic distinct intermediate QA","model":model,"revision":1}]),"prodplan.project.active.v2":project}})
+          assert status==200 and data.get("ok"),("store",status)
+          keys=("duration_minutes","operator_wait_minutes","machine_idle_minutes","batch_count")
+          running=False
+          try:
+              for seed in (123,456):
+                  status,data=qa.call("/api/plan","POST",{"generations":30,"population":12,"seed":seed,"priority_order":order,"objective":"duration","continue":False,"__pp_async_start":True})
+                  assert status==202 and data.get("started"),("start",status,data.get("error"))
+                  running=True
+                  distinct={}
+                  polls=0
+                  first=None
+                  last_seq=0
+                  gaps=[]
+                  missing=0
+                  started=time.monotonic()
+                  final=None
+                  for _ in range(600):
+                      status,data=qa.call("/api/plan-progress")
+                      assert status==200,("progress",status)
+                      running=bool(data.get("running"))
+                      if not running and data.get("success"):
+                          final=data["result"]
+                          break
+                      if not running and data.get("phase") in ("failed","cancelled","interrupted","timed_out","stale","invalid"):
+                          raise AssertionError(("terminal",data.get("phase"),str(data.get("error"))[:160]))
+                      if running:
+                          polls+=1
+                          raw=data.get("candidate_metrics") or {}
+                          m=raw.get("metrics") or raw
+                          ship=raw.get("ship_by") or {}
+                          seq=raw.get("sequence")
+                          if not seq:
+                              missing+=1
+                          else:
+                              assert raw.get("verified_best") is True
+                              assert raw.get("optimization_priorities")==order
+                              assert isinstance(seq,int) and seq>=last_seq
+                              rank=(ship["late"],)+tuple(math.floor(float(m[k])*100+.5) for k in keys)
+                              if seq not in distinct:
+                                  if first is None:first=round(time.monotonic()-started,3)
+                                  if seq>last_seq+1:gaps.append([last_seq,seq])
+                                  if distinct:assert rank<list(distinct.values())[-1],("not strict improvement",rank,list(distinct.values())[-1])
+                                  distinct[seq]=rank
+                                  print("DISTINCT_VERIFIED_CHECKPOINT",json.dumps({"seed":seed,"sequence":seq,"elapsed_s":round(time.monotonic()-started,3),"progress":data.get("progress"),"rank":rank}),flush=True)
+                              else:
+                                  assert rank==distinct[seq],("mutable checkpoint sequence",seq)
+                              last_seq=seq
+                      time.sleep(.25)
+                  assert final and final.get("valid") is True and final.get("operations")
+                  history=final.get("history_best")
+                  print("DISTINCT_CHECKPOINT_SUMMARY",json.dumps({"seed":seed,"running_polls":polls,"polls_without_metrics":missing,"unique_sequences":len(distinct),"sequences":list(distinct),"skipped_sequences":gaps,"first_checkpoint_s":first,"elapsed_s":round(time.monotonic()-started,3),"terminal_metrics":{k:final.get(k) for k in keys},"history_length":len(history) if isinstance(history,list) else None,"history_shape":list(history[0])[:12] if isinstance(history,list) and history and isinstance(history[0],dict) else None}),flush=True)
+          finally:
+              if running:qa.call("/api/optimizer-stop","POST",{})
+              qa.call("/api/auth/logout","POST",{})
+          PY
