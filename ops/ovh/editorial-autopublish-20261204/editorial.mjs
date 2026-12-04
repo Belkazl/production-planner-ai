@@ -1,7 +1,7 @@
 // Trusted, administrator-installed renderer for untrusted editorial data.
 // No eval, raw HTML, external image URLs, executable content or arbitrary file reads.
 import { createHash } from 'node:crypto';
-import { constants, lstatSync, openSync, fstatSync, closeSync, readFileSync } from 'node:fs';
+import { constants, lstatSync, openSync, fstatSync, closeSync } from 'node:fs';
 export const STORE='/run/liftorbit-editorial/current.json';
 export const LIMIT=32*1024*1024;
 export const ORIGIN='https://liftorbit.app';
@@ -228,10 +228,15 @@ export function createEditorialRefresh({memory,policies,contentHashes,publicPath
  }
  function refresh(){
   const candidate=readCandidate(store,lastKey);
-  if(!candidate.raw)return revision;
-  lastKey=candidate.key;
-  try{const p=prepare(candidate.raw);commit(p);console.info('LIFTORBIT_EDITORIAL_SNAPSHOT_ACCEPTED '+p.revision);}
-  catch{console.warn('LIFTORBIT_EDITORIAL_SNAPSHOT_REJECTED');if(revision===null){const fallback=readCandidate(store.replace(/current\.json$/,'previous.json'),null);if(fallback.raw){try{commit(prepare(fallback.raw));}catch{}}}}
+  if(candidate.raw){
+   lastKey=candidate.key;
+   try{const p=prepare(candidate.raw);commit(p);console.info('LIFTORBIT_EDITORIAL_SNAPSHOT_ACCEPTED '+p.revision);}
+   catch{console.warn('LIFTORBIT_EDITORIAL_SNAPSHOT_REJECTED');}
+  }
+  if(revision===null){
+   const fallback=readCandidate(store.replace(/current\.json$/,'previous.json'),null);
+   if(fallback.raw){try{commit(prepare(fallback.raw));console.warn('LIFTORBIT_EDITORIAL_FALLBACK_ACCEPTED');}catch{}}
+  }
   return revision;
  }
  return {refresh,get revision(){return revision}};
