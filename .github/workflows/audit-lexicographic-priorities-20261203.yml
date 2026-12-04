@@ -32,56 +32,27 @@ jobs:
           root=Path.home()/'liftorbit-migration/sources'
           worker=root/'current/ga/ga_workers'
           app=root/'ovh-app/current'
-          def excerpt(src,key,before=0,after=1500,limit=20):
+          def excerpt(src,key,before=0,after=1800,limit=8):
               hits=list(re.finditer(re.escape(key),src))
               print("EXACT",key,len(hits))
               for hit in hits[:limit]:
                   i=hit.start()
-                  # Only source code; never environment or runtime account data.
                   print(src[max(0,i-before):i+after])
-          p=worker/'full_runtime_adapter.py'
-          src=p.read_text()
-          print("ADAPTER_RUN")
-          for n in ast.walk(ast.parse(src)):
-              if isinstance(n,ast.FunctionDef) and n.lineno<=493<=n.end_lineno:
-                  if n.lineno<493:
-                      print(n.name,n.lineno,n.end_lineno)
-                      lines=src.splitlines()
-                      print("\n".join(f"{i+1} {lines[i]}" for i in range(460,min(730,len(lines)))))
-                      break
-          p=app/'python-ga-upstream.mjs'
-          src=p.read_text()
-          print("BRIDGE_RUN")
-          a=src.index("async function run(req,opts)")
-          b=src.index("if(asyncStart)",a)
-          print(src[a:b])
-          excerpt(src,"const restored=",0,650)
-          excerpt(src,"function keepNativeIncumbent",0,2000)
-          excerpt(src,"function save(principal",0,1000)
-          excerpt(src,"function selectNativeResumeState",0,1500)
-          excerpt(src,"const selectNativeResumeState",0,1500)
-          p=app/'restart-optimizer-ui.js'
-          src=p.read_text()
-          print("RESTART_COMPARATORS")
-          for k in ["const prefersNew","function prefersNew","const floor=","function floor","const goal=","acceptedPlanGuard","const context =","matchingFloor","pp:optimizer-started","ppOptimizerObjective"]:
-              excerpt(src,k,220,1500,4)
-          p=app/'stop-ui.js'
-          src=p.read_text()
-          print("STOP_COMPARATORS")
-          for k in ["function key(","function score(","function better(","function record(","function choose(","function acceptedBeforeStop(","__PP_ORDER_SHIP_BY_V1__?.compare"]:
-              excerpt(src,k,100,1500,8)
-          p=app/'language-ui.js'
-          src=p.read_text()
-          excerpt(src,"Optimize for",300,300,4)
-          for p in app.iterdir():
-              if not p.is_file() or p.suffix not in ('.js','.mjs','.ts','.html') or p.stat().st_size>10000000:continue
-              if p.name in ('python-ga-upstream.mjs','restart-optimizer-ui.js','language-ui.js','stop-ui.js'):continue
-              src=p.read_text(errors='replace')
-              for k in ['ppOptimizerObjective','optimizerObjective','ppObjective','objectiveSelect','Optimize for','Оптимизировать по','pp:project','ppAccountStorage','storageSync']:
-                  hits=list(re.finditer(re.escape(k),src))
-                  for h in hits[:3]:
-                      i=h.start()
-                      t=src[max(0,i-240):i+650]
-                      if re.search(r'password|private.key|api.key|database_url|authorization|cookie|Bearer',t,re.I):continue
-                      print("UI_EXACT",p.name,k,t)
+          for name,funcs in [('full_runtime_adapter.py',['_pp_joint_checkpoint_needs_genome','_live_scheduler_preview','_pp_shift_safe_checkpoint']),('continuation.py',['export_resume_state','load_resume_plan','load_resume_state']),('joint_continuation.py',['export_joint_state','load_joint_state']),('joint_minibatch.py',['_batch_signature','install_joint_minibatch_search'])]:
+              src=(worker/name).read_text()
+              print("PY_SOURCE",name)
+              for n in ast.walk(ast.parse(src)):
+                  if isinstance(n,ast.FunctionDef) and n.name in funcs:
+                      if n.name=='install_joint_minibatch_search':
+                          for i,l in enumerate(src.splitlines()[n.lineno-1:n.end_lineno],n.lineno):
+                              if 'genome' in l or 'result' in l or 'previous' in l or 'priority' in l:print("JOINT_LINE",i,l)
+                      else:print("PY_FUNCTION",n.name,ast.get_source_segment(src,n))
+              if name=='joint_continuation.py':
+                  print(src[:18000])
+          src=(app/'python-ga-upstream.mjs').read_text()
+          for k in ['const publicPlan','function publicPlan','function compactResumePlan','function verifiedWorkerCheckpoint','const verifiedWorkerCheckpoint','function keepNativeIncumbent','function normalizeBatchGenome','function normalizedContinuationSeed','function selectNativeResumeState','function sameConstraints']:
+              excerpt(src,k,0,3200,2)
+          src=(app/'auth-runtime.js').read_text()
+          for k in ['ppPlanOverviewDetailsJs','pp-sdk-optimizer-setting','pp-sdk-optimizer-setting-label','ppSdkShared','ppOptimizerObjective','ppSharedSelect']:
+              excerpt(src,k,130,600,4)
           PY
