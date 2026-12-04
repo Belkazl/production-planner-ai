@@ -12,7 +12,7 @@ These are documentary photographs, cropped and resized by LiftOrbit. No AI gener
 
 - **industrial-inventory.webp** — Charly Birdsinger. [Industrial storage area (Unsplash).jpg](https://commons.wikimedia.org/wiki/File:Industrial_storage_area_(Unsplash).jpg). [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Cropped and resized.
 
-- **workshop-storage.webp** — Eduard Militaru. [Well Lit Workplace (Unsplash).jpg](https://commons.wikimedia.org/wiki/File:Well_Lit_Workplace_(Unsplash).jpg). [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Cropped and resized.
+- **workshop-storage.webp** — NeONBRAND. [Man in a messy workshop (Unsplash).jpg](https://commons.wikimedia.org/wiki/File:Man_in_a_messy_workshop_(Unsplash).jpg). [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Cropped and resized.
 
 - **industrial-manufacturing.webp** — Ant Rozetsky. [Industrial Manufacturing.jpg](https://commons.wikimedia.org/wiki/File:Industrial_Manufacturing.jpg). [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Cropped and resized.
 
@@ -20,4 +20,4 @@ These are documentary photographs, cropped and resized by LiftOrbit. No AI gener
 
 - **injection-moulding-machines.webp** — Orionpenindia. [Inside the factory.jpg](https://commons.wikimedia.org/wiki/File:Inside_the_factory.jpg). [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Cropped and resized.
 
-- **material-flow.webp** — Ant Rozetsky. [Heavy industry (Unsplash).jpg](https://commons.wikimedia.org/wiki/File:Heavy_industry_(Unsplash).jpg). [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Cropped and resized.
+- **material-flow.webp** — Bertel Schmitt. [AstonMartin Production2.jpg](https://commons.wikimedia.org/wiki/File:AstonMartin_Production2.jpg). [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Cropped and resized.
