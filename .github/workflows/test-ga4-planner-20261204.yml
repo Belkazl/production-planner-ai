@@ -1,0 +1,58 @@
+name: Test consent-safe GA4 planner integration
+on:
+  push:
+    branches: [feature/ga4-planner-20261204]
+    paths:
+      - ops/ovh/ga4-planner-20261204/**
+      - .github/workflows/test-ga4-planner-20261204.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - ops/ovh/ga4-planner-20261204/**
+      - .github/workflows/test-ga4-planner-20261204.yml
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          node --check ops/ovh/ga4-planner-20261204/client.js
+          node --check ops/ovh/ga4-planner-20261204/server.js
+          node ops/ovh/ga4-planner-20261204/unit.mjs
+  source-dry-run:
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Apply patch to exact live auth source in temporary runner only
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST:/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/auth-runtime.js" "$d/before.js"
+          node ops/ovh/ga4-planner-20261204/patch.mjs "$d/before.js" "$d/after.js"
+          node --check "$d/after.js"
+          echo GA4_PLANNER_LIVE_SOURCE_DRY_RUN_PASS
