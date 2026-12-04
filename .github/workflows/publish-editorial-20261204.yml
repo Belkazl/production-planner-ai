@@ -73,6 +73,33 @@ jobs:
           test(lambda c,v:c['services']['other'].update(image='unexpected'),False)
           print('EDITORIAL_COMPOSE_COMPATIBILITY_PASS')
           PY
+      - name: Run the production HTTP acceptance command on a read-only root filesystem
+        run: |
+          set -Eeuo pipefail
+          d=ops/ovh/editorial-autopublish-20261204
+          sha=36dc6d2e60d48cd3fda26b5f31bc5bc9b42821fde46f8c70b9f6759fd0d282c9
+          cid=$(docker run -d --read-only --network none -e "LO_FIXTURE_REV=$sha" oven/bun:1.2.20 bun -e '
+            import {createHash} from "node:crypto";
+            const paths=["/guides/production-scheduling-small-manufacturers/","/guides/how-to-create-production-schedule/","/guides/free-production-planning-excel-template/","/guides/ai-production-scheduling/","/guides/reduce-machine-idle-time/","/guides/ceramics-production-planning/","/tools/production-capacity-calculator/"];
+            const js="/* consent fixture */";
+            const head={"content-security-policy":"script-src \x27sha256-"+createHash("sha256").update(js).digest("base64")+"\x27"};
+            const html="<script id=\"lo-ga4-script\">"+js+"</script><meta name=\"liftorbit-editorial-revision\" content=\""+process.env.LO_FIXTURE_REV+"\"><i data-liftorbit-uneed=\"1\" data-liftorbit-apprater=\"1\"></i>"+paths.map(p=>"<a href=\""+p+"\">Guide</a>").join("");
+            Bun.serve({port:3000,fetch(req){const p=new URL(req.url).pathname;
+              if(req.headers.get("X-LiftOrbit-Country")!=="US")return new Response("This is a private preview",{headers:{"x-robots-tag":"noindex"}});
+              if(p==="/sitemap.xml")return new Response("<urlset>"+paths.map(p=>"<url><loc>https://liftorbit.app"+p+"</loc></url>").join("")+"</urlset>");
+              if(p==="/assets/resources/production-planning-template.xlsx")return new Response(new Uint8Array([80,75,3,4]),{headers:{"content-type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}});
+              if(p==="/"||p==="/resources/"||paths.includes(p))return new Response(html,{headers:head});
+              return new Response("not found",{status:404});
+            }});
+          ')
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' "$cid")" = true
+          for i in $(seq 1 30); do
+            if docker exec "$cid" bun -e 'await fetch("http://127.0.0.1:3000/")' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec -e LO_EDITORIAL_PHASE=base -e "LO_EDITORIAL_EXPECTED=$sha" "$cid" bun -e "$(cat "$d/accept.mjs")"
+          echo EDITORIAL_READONLY_ACCEPTANCE_PASS
       - name: Recreate the prior landing renderer and exercise the trusted patch
         run: |
           set -Eeuo pipefail
