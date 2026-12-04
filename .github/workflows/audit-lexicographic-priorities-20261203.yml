@@ -38,21 +38,25 @@ jobs:
               for hit in hits[:limit]:
                   i=hit.start()
                   print(src[max(0,i-before):i+after])
-          for name,funcs in [('full_runtime_adapter.py',['_pp_joint_checkpoint_needs_genome','_live_scheduler_preview','_pp_shift_safe_checkpoint']),('continuation.py',['export_resume_state','load_resume_plan','load_resume_state']),('joint_continuation.py',['export_joint_state','load_joint_state']),('joint_minibatch.py',['_batch_signature','install_joint_minibatch_search'])]:
-              src=(worker/name).read_text()
-              print("PY_SOURCE",name)
-              for n in ast.walk(ast.parse(src)):
-                  if isinstance(n,ast.FunctionDef) and n.name in funcs:
-                      if n.name=='install_joint_minibatch_search':
-                          for i,l in enumerate(src.splitlines()[n.lineno-1:n.end_lineno],n.lineno):
-                              if 'genome' in l or 'result' in l or 'previous' in l or 'priority' in l:print("JOINT_LINE",i,l)
-                      else:print("PY_FUNCTION",n.name,ast.get_source_segment(src,n))
-              if name=='joint_continuation.py':
-                  print(src[:18000])
+          src=(worker/'joint_minibatch.py').read_text()
+          lines=src.splitlines()
+          print("JOINT_NATIVE_HOOKS")
+          print("\n".join(f"{i+1} {lines[i]}" for i in range(1280,1412)))
+          print("\n".join(f"{i+1} {lines[i]}" for i in range(1522,min(1585,len(lines)))))
+          src=(worker/'full_runtime_adapter.py').read_text()
+          print("ADAPTER_NATIVE_CONTINUATION")
+          for l in src.splitlines():
+              if 'joint_continuation' in l or 'import' in l and 'resume' in l:print(l)
           src=(app/'python-ga-upstream.mjs').read_text()
-          for k in ['const publicPlan','function publicPlan','function compactResumePlan','function verifiedWorkerCheckpoint','const verifiedWorkerCheckpoint','function keepNativeIncumbent','function normalizeBatchGenome','function normalizedContinuationSeed','function selectNativeResumeState','function sameConstraints']:
-              excerpt(src,k,0,3200,2)
+          excerpt(src,'const compactResumePlan',0,3000)
+          excerpt(src,'const normalizedContinuationSeed',0,3500)
+          excerpt(src,'function ppCanonicalNativeResult',0,1500)
+          excerpt(src,'const result = { ...plan',0,1600)
           src=(app/'auth-runtime.js').read_text()
-          for k in ['ppPlanOverviewDetailsJs','pp-sdk-optimizer-setting','pp-sdk-optimizer-setting-label','ppSdkShared','ppOptimizerObjective','ppSharedSelect']:
-              excerpt(src,k,130,600,4)
+          # Decode only the checked shared optimizer-control source, never account data.
+          for k in ['pp-sdk-optimizer-setting','pp-sdk-optimizer-setting-label']:
+              hits=list(re.finditer(re.escape(k),src))
+              for h in hits:
+                  i=h.start()
+                  print("SDK_EXACT",k,src[max(0,i-280):i+350])
           PY
