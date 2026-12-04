@@ -1,0 +1,44 @@
+name: Check GA4 planner deployment status
+on:
+  push:
+    branches: [feature/ga4-planner-20261204]
+    paths: [.github/workflows/check-ga4-planner-live-20261204.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: production
+    steps:
+      - name: Check public planner and read-only server status
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          code=$(curl -sS --max-time 15 -o "$d/public" -w '%{http_code}' https://app.liftorbit.app/)
+          echo "PUBLIC_HTTP=$code"
+          if grep -q 'id="lo-ga4-planner-runtime"' "$d/public";then echo PUBLIC_GA4_RUNTIME_PRESENT;else echo PUBLIC_GA4_RUNTIME_ABSENT;fi
+          if grep -q 'id="loginPanel"' "$d/public";then echo LOGIN_PANEL_PRESENT;fi
+          if grep -q 'id="regTab"' "$d/public";then echo REGISTRATION_TAB_PRESENT;fi
+          echo "AUTH_ME_HTTP=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/api/auth/me)"
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" 'bash -s' <<'SH'
+          set -u
+          app=/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current/auth-runtime.js
+          if grep -q 'LIFTORBIT_GA4_PLANNER_V1' "$app";then echo GA4_SOURCE_PRESENT;else echo GA4_SOURCE_ABSENT;fi
+          if grep -q '/run/secrets/liftorbit_ga4_mp:ro' /opt/liftorbit/full.compose.yml;then echo GA4_MOUNT_PRESENT;else echo GA4_MOUNT_ABSENT;fi
+          if lslocks -n -o PATH 2>/dev/null | grep -Fxq /run/lock/liftorbit-ga4-install.lock;then echo INSTALL_LOCK_HELD;else echo INSTALL_LOCK_NOT_OBSERVED;fi
+          if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo SERVICE_HEALTH_PASS;else echo SERVICE_HEALTH_NOT_CONFIRMED;fi
+          SH
