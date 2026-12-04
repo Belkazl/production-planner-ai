@@ -1,0 +1,296 @@
+name: LiftOrbit Privacy settings sidebar footer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release-privacy-footer-20261204.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Patch only privacy button layout and label, verify consent and real sidebar, rollback on failure
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          cat > .privacy-footer-patch.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import {readFileSync,writeFileSync} from "node:fs";
+          import {pathToFileURL} from "node:url";
+          import {client as previous} from "./ops/ovh/ga4-engagement-20261204/patch.mjs";
+          const edits=[
+           [`settings.style.cssText="font:12px system-ui;color:inherit;background:transparent;border:0;text-decoration:underline;cursor:pointer;padding:4px;";`,
+            `settings.style.cssText="font:400 10px/1.4 system-ui;color:var(--color-text-secondary,#6b6b6b);background:transparent;border:0;text-decoration:none;cursor:pointer;padding:8px 4px;white-space:normal;box-sizing:border-box;";`],
+           [`settings.textContent=r?"Настройки аналитики":"Analytics settings";`,
+            `settings.textContent=r?"Конфиденциальность":"Privacy settings";`],
+           [`if(anchor)anchor.append(settings);else{settings.style.cssText+=`,
+            `if(anchor){
+            if(anchor.classList.contains("side")){
+             // Only the desktop navigation column receives the footer layout.
+             // Preserve the existing compact/mobile navigation and login placement.
+             anchor.classList.add("lo-privacy-footer");
+             const style=document.createElement("style");style.id="lo-privacy-footer-css";
+             style.textContent="@media (min-width:768px){.side.lo-privacy-footer{display:flex;flex-direction:column}.side.lo-privacy-footer>#lo-ga4-planner-settings{margin-top:auto;flex:0 0 auto;align-self:stretch;max-width:100%;min-width:0;text-align:center;padding:8px 4px 12px}}";
+             document.head.append(style);
+            }
+            anchor.append(settings);
+           }else{settings.style.cssText+=`]
+          ];
+          let client=previous;
+          for(const [a,b] of edits){assert.equal(client.split(a).length,2,"privacy-only anchor drift");client=client.replace(a,()=>b);}
+          export {client};
+          const oldEncoded=Buffer.from(previous).toString("base64"),newEncoded=Buffer.from(client).toString("base64");
+          export function patch(source){
+           if(source.includes(newEncoded)){assert(!source.includes(oldEncoded));return source}
+           assert.equal(source.split(oldEncoded).length,2,"installed analytics V2 client differs; no unsafe replacement");
+           const result=source.replace(oldEncoded,()=>newEncoded);
+           assert.equal(result.replace(newEncoded,()=>oldEncoded),source,"exactly one client payload may change");
+           return result;
+          }
+          assert.equal(patch(patch("const LO_GA4_CLIENT_BASE64="+JSON.stringify(oldEncoded)+";")),patch("const LO_GA4_CLIENT_BASE64="+JSON.stringify(oldEncoded)+";"));
+          if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+           const [before,after]=process.argv.slice(2);
+           assert(before&&after);const source=readFileSync(before,"utf8");
+           assert(source.includes("PP_PROJECT_ACTIVATION_BARRIER_V1")&&source.includes("PP_PRIORITY_ORDER_V1"),"latest approved runtime required");
+           writeFileSync(after,patch(source),{mode:0o600});
+           console.log("PRIVACY_FOOTER_SOURCE_PASS");
+          }
+          JS
+          cat > .privacy-footer-browser.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import {chromium} from "playwright-core";
+          import {randomUUID,randomBytes} from "node:crypto";
+          import {client} from "./.privacy-footer-patch.mjs";
+          const base="https://app.liftorbit.app",live=process.env.PRIVACY_LIVE==="1";
+          const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
+          const page=await browser.newPage({locale:"en-US",viewport:{width:1440,height:900}});
+          const settings=page.locator("#lo-ga4-planner-settings"),dialog=page.locator("#lo-ga4-planner-consent");
+          const errors=[],tracked=[];
+          page.on("pageerror",e=>errors.push(String(e.message)));
+          page.on("request",async r=>{try{if((await r.allHeaders())["x-liftorbit-ga4-consent"])tracked.push(new URL(r.url()).pathname)}catch{}});
+          const api=(path,body)=>page.evaluate(async({path,body})=>{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return {status:r.status,body:await r.json().catch(()=>({}))}},{path,body});
+          async function styleCheck(sidebar){
+           await settings.waitFor({state:"visible",timeout:30000});
+           assert.equal(await settings.innerText(),"Privacy settings");
+           const style=await settings.evaluate(el=>{
+            const c=getComputedStyle(el),b=el.getBoundingClientRect(),s=el.closest(".side"),r=s?.getBoundingClientRect(),items=[...(s?.querySelectorAll(":scope > .item")||[])].filter(x=>x.getBoundingClientRect().height>0);
+            return {font:c.fontSize,decoration:c.textDecorationLine,position:c.position,parent:s?.className??null,sideBottom:r?.bottom??null,sideHeight:r?.height??null,buttonTop:b.top,buttonBottom:b.bottom,viewport:innerHeight,lastNavBottom:Math.max(0,...items.map(x=>x.getBoundingClientRect().bottom)),gap:r?r.bottom-b.bottom:null,items:items.length};
+           });
+           assert.equal(style.font,"10px",JSON.stringify(style));
+           assert.equal(style.decoration,"none",JSON.stringify(style));
+           if(sidebar){
+            assert(style.parent?.includes("lo-privacy-footer"),JSON.stringify(style));
+            assert(style.sideHeight>300&&style.sideBottom<=style.viewport+2&&style.sideBottom>=style.viewport-40,JSON.stringify(style));
+            assert(style.gap>=-2&&style.gap<=30,JSON.stringify(style));
+            assert(style.buttonTop>=style.lastNavBottom-1,JSON.stringify(style));
+           }
+           console.log("PRIVACY_FOOTER_LAYOUT_PASS",JSON.stringify(style));
+          }
+          async function rejectAndTest(){
+           if(!await dialog.isVisible())await settings.click();
+           await dialog.waitFor({state:"visible"});
+           assert.equal(await dialog.getByRole("button",{name:"Accept analytics",exact:true}).isVisible(),true);
+           await dialog.getByRole("button",{name:"Reject analytics",exact:true}).click();
+           await dialog.waitFor({state:"hidden"});
+           assert.equal(await settings.getAttribute("aria-expanded"),"false");
+           await settings.click();
+           await dialog.waitFor({state:"visible"});
+           assert.equal(await settings.getAttribute("aria-expanded"),"true");
+           await dialog.getByRole("button",{name:"Reject analytics",exact:true}).click();
+          }
+          try{
+           if(!live){
+            await page.route("**/*",route=>{
+             if(new URL(route.request().url()).pathname!=="/")return route.fulfill({status:200,contentType:"application/json",body:'{"ok":true}'});
+             const html='<html lang="en"><head><style>body{margin:0}.side{position:absolute;top:50px;bottom:0;width:92px;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;padding:4px}.item{height:56px}</style><script>'+client+'</script></head><body><aside class="side"><div class="item">Production</div><div class="item">Orders</div><div class="item">Analytics</div></aside></body></html>';
+             return route.fulfill({status:200,contentType:"text/html",body:html});
+            });
+           }
+           await page.goto(base+"/",{waitUntil:"domcontentloaded",timeout:45000});
+           await styleCheck(!live);
+           await rejectAndTest();
+           if(live){
+            const created=await api("/api/auth/register",{email:"privacy-footer-qa-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(27).toString("base64url"),company:"Disposable privacy layout QA"});
+            assert.equal(created.status,200);
+            const id="prj_"+randomUUID();
+            const resource=(kind,id)=>({resource_type:kind,resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1});
+            const equipment=[{id:"E1",name:"QA machine",kind:"pressing",capacity:40,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:5}}];
+            const model={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-12-04T08:00:00",equipment,autoclaves:equipment,orders:[{id:"QA1",quantity:80,area:80,unit:"m2",technical_process_id:"TP"}],employees:[{id:"EMP",name:"QA operator",shift:"day",role:"operator"}],materials:[],technical_processes:[{id:"TP",name:"QA process",operations:[{id:"OP",name:"Press",sequence:1,duration_min:5,resource_requirements:[resource("equipment","E1"),resource("employee","EMP")]}]}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},constraints:[],setup_rules:[]};
+            const stored=await api("/api/db-storage",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"Privacy QA",model,revision:1}]),"prodplan.project.active.v2":id}});
+            assert.equal(stored.status,200);
+            await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+            await page.waitForFunction(()=>window.__PP_LANGUAGE__?.installed&&typeof model==="object"&&model?.orders?.length===1,null,{timeout:45000});
+            await page.locator("#ppLanguageSelect").selectOption("en");
+            if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+            await page.locator(".side:visible").waitFor({state:"visible",timeout:15000});
+            await styleCheck(true);
+            await rejectAndTest();
+            await page.setViewportSize({width:1920,height:1080});
+            await styleCheck(true);
+            await page.setViewportSize({width:1280,height:800});
+            await styleCheck(true);
+            await page.locator("#ppLanguageSelect").selectOption("ru");
+            await page.waitForFunction(()=>document.getElementById("lo-ga4-planner-settings")?.textContent==="Конфиденциальность",null,{timeout:10000});
+            await page.locator("#ppLanguageSelect").selectOption("en");
+            await styleCheck(true);
+            assert.equal(await dialog.isVisible(),false,"Consent decision retained");
+           }
+           assert.deepEqual(tracked,[],"Rejected analytics must not send tracking headers");
+           assert.deepEqual(errors,[]);
+           console.log(live?"PRIVACY_FOOTER_REAL_BROWSER_PASS":"PRIVACY_FOOTER_FIXTURE_PASS");
+          }finally{
+           if(live)try{await api("/api/auth/logout",{})}catch{}
+           await browser.close();
+          }
+          JS
+          cat > .privacy-footer-release.sh <<'SH'
+          #!/usr/bin/env bash
+          # Update only installed GA4 runtime; preserve app auth, secret mount, worker and account storage.
+          set -Eeuo pipefail
+          test "$DEPLOY_HOST" = 51.255.163.121
+          test "$DEPLOY_USER" = liftorbit-ci
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]{1,16}$ ]]
+          attempt=$GITHUB_RUN_ATTEMPT
+          [[ "$attempt" =~ ^[0-9]{1,4}$ ]]
+          umask 077
+          d=$(mktemp -d "$RUNNER_TEMP/privacy-footer-qa.XXXXXX")
+          printf '%s\n' "$DEPLOY_KEY" > "$d/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$d/known-hosts"
+          chmod 600 "$d/key" "$d/known-hosts"
+          ssh_call(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known-hosts" -o ConnectTimeout=20 "$@"; }
+          scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known-hosts" -o ConnectTimeout=20 "$@"; }
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          root=/home/liftorbit-ci/liftorbit-migration
+          app="$root/sources/ovh-app/current"
+          stage="$root/sources/ovh-app/privacy-footer-$GITHUB_RUN_ID-$attempt"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          deployed=no
+          accepted=no
+          cleanup(){
+           rc=$?
+           trap - EXIT
+           if test "$deployed" = yes && test "$accepted" != yes;then
+             echo PRIVACY_FOOTER_ACCEPTANCE_FAILED_ROLLBACK
+             if ! ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" "$old_sha" "$new_sha" <<'REMOTE'
+          set -Eeuo pipefail
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
+          root=/home/liftorbit-ci/liftorbit-migration
+          app="$root/sources/ovh-app/current"
+          backup="$root/patch-backups/privacy-footer/$1-$2"
+          sha(){ sha256sum "$1" | cut -d' ' -f1; }
+          test "$(sha "$backup/auth-runtime.js")" = "$3"
+          test "$(sha "$app/auth-runtime.js")" = "$4"
+          cp -p "$backup/auth-runtime.js" "$app/auth-runtime.js"
+          sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
+          for n in $(seq 1 36);do
+           if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo PRIVACY_FOOTER_ROLLBACK_HEALTH_PASS;exit 0;fi
+           sleep 5
+          done
+          exit 6
+          REMOTE
+             then echo PRIVACY_FOOTER_ROLLBACK_UNCONFIRMED;rc=6;fi
+           fi
+           rm -rf -- "$d"
+           exit "$rc"
+          }
+          trap cleanup EXIT
+          scp_call "$target:$app/auth-runtime.js" "$d/before.js"
+          old_sha=$(sha256sum "$d/before.js"|cut -d' ' -f1)
+          node .privacy-footer-patch.mjs "$d/before.js" "$d/after.js"
+          node --check "$d/after.js"
+          if cmp -s "$d/before.js" "$d/after.js";then echo PRIVACY_FOOTER_ALREADY_INSTALLED; exit 0;fi
+          new_sha=$(sha256sum "$d/after.js"|cut -d' ' -f1)
+          ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ ]]
+          stage="/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/privacy-footer-$1-$2"
+          test ! -e "$stage" && test ! -L "$stage"
+          mkdir -m 700 "$stage"
+          REMOTE
+          scp_call "$d/after.js" "$target:$stage/auth-runtime.js"
+          ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" "$old_sha" "$new_sha" <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
+          root=/home/liftorbit-ci/liftorbit-migration
+          app="$root/sources/ovh-app/current"
+          stage="$root/sources/ovh-app/privacy-footer-$1-$2"
+          backup="$root/patch-backups/privacy-footer/$1-$2"
+          sha(){ sha256sum "$1" | cut -d' ' -f1; }
+          test -f "$app/auth-runtime.js" && test ! -L "$app/auth-runtime.js"
+          grep -q '/run/secrets/liftorbit_ga4_mp:ro' /opt/liftorbit/full.compose.yml
+          test -f "$stage/auth-runtime.js" && test ! -L "$stage/auth-runtime.js"
+          test "$(sha "$app/auth-runtime.js")" = "$3"
+          test "$(sha "$stage/auth-runtime.js")" = "$4"
+          cfgsha=$(sha /opt/liftorbit/full.compose.yml)
+          tenant=$(sha "$app/tenant-model-runtime.js")
+          native=$(sha "$app/python-ga-upstream.mjs")
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1
+          test ! -e "$backup" && test ! -L "$backup"
+          mkdir -m 700 -p "$backup"
+          cp -p "$app/auth-runtime.js" "$backup/auth-runtime.js"
+          wait_smoke(){
+           for n in $(seq 1 36);do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then return 0;fi
+            sleep 5
+           done
+           return 1
+          }
+          rollback(){
+           rc=$?
+           trap - ERR
+           set +e
+           cp -p "$backup/auth-runtime.js" "$app/auth-runtime.js"
+           sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
+           if test $? -eq 0 && wait_smoke;then echo PRIVACY_FOOTER_ROLLBACK_HEALTH_PASS;else echo PRIVACY_FOOTER_ROLLBACK_UNCONFIRMED;fi
+           exit "$rc"
+          }
+          trap rollback ERR
+          echo PRIVACY_FOOTER_INSTALLING
+          cp "$stage/auth-runtime.js" "$app/auth-runtime.js"
+          test "$(sha "$app/auth-runtime.js")" = "$4"
+          sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1
+          wait_smoke
+          test "$(sha "$app/auth-runtime.js")" = "$4"
+          test "$(sha /opt/liftorbit/full.compose.yml)" = "$cfgsha"
+          test "$(sha "$app/tenant-model-runtime.js")" = "$tenant"
+          test "$(sha "$app/python-ga-upstream.mjs")" = "$native"
+          trap - ERR
+          echo PRIVACY_FOOTER_SERVICE_HEALTH_PASS
+          REMOTE
+          deployed=yes
+          stable=0
+          for n in $(seq 1 30);do
+           root_code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/ 2>/dev/null || true)
+           bridge_code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/__bridge_health 2>/dev/null || true)
+           auth_code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/api/auth/me 2>/dev/null || true)
+           if test "$root_code" = 200 && test "$bridge_code" = 200 && test "$auth_code" = 401;then stable=$((stable+1));else stable=0;fi
+           if test "$stable" -ge 3;then break;fi
+           sleep 5
+          done
+          test "$stable" -ge 3
+          PRIVACY_LIVE=1 node .privacy-footer-browser.mjs
+          accepted=yes
+          echo PRIVACY_FOOTER_DEPLOYED_AND_VERIFIED
+          SH
+          node --check .privacy-footer-patch.mjs
+          node --check .privacy-footer-browser.mjs
+          bash -n .privacy-footer-release.sh
+          node .privacy-footer-browser.mjs
+          bash .privacy-footer-release.sh
