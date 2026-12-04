@@ -86,13 +86,16 @@ function paint(){
   card.dataset.ppPriorityKey=key;
   card.dataset.ppPriorityRank=String(i+1);
   if(handle){
-   handle.querySelector(".pp-priority-number").textContent=String(i+1);
+   const number=handle.querySelector(".pp-priority-number");if(number.textContent!==String(i+1))number.textContent=String(i+1);
    handle.draggable=!disabled;handle.disabled=disabled;
    handle.setAttribute("aria-label",(locale()? "Приоритет ":"Priority ")+(i+1)+": "+labels[key][locale()]+(locale()?". Перетащите или используйте стрелки.":". Drag or use arrow keys."));
   }
  }
  grid.classList.toggle("pp-priorities-locked",disabled);
- if(notice)notice.textContent=locale()?(disabled?"Приоритеты зафиксированы на время расчёта":"Перетащите карточки: слева направо по приоритету"):(disabled?"Priorities locked during optimization":"Drag cards to set priority, left to right");
+ if(notice){
+  const instruction=locale()?(disabled?"Приоритеты зафиксированы на время расчёта":"Перетащите карточки: слева направо по приоритету"):(disabled?"Priorities locked during optimization":"Drag cards to set priority, left to right");
+  if(notice.textContent!==instruction)notice.textContent=instruction;
+ }
  scope=c.id;removeOldSelector();
 }
 function mount(){
