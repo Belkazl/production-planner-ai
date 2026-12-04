@@ -1,0 +1,73 @@
+name: LiftOrbit project create and open route diagnosis
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/diagnose-project-routes-20261204.yml
+permissions: {contents: read}
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Trace actual project Open and Create buttons on isolated account
+        run: |
+          cat > .project-route-qa.mjs <<'JS'
+          import {chromium} from "playwright-core";
+          import assert from "node:assert/strict";
+          import {randomUUID,randomBytes} from "node:crypto";
+          const base="https://app.liftorbit.app";
+          const b=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox"]});
+          const p=await b.newPage({viewport:{width:1600,height:950}});
+          const requests=[],errors=[];
+          p.on("pageerror",e=>errors.push(String(e).slice(0,200)));
+          p.on("response",async r=>{
+           const u=new URL(r.url());if(u.origin!==base||!u.pathname.startsWith("/api/"))return;
+           const rec={method:r.request().method(),path:u.pathname,status:r.status()};
+           if(r.status()>=400){try{const j=await r.json();rec.error=j.error??j.code??null}catch{}}
+           requests.push(rec);
+           if(r.status()>=400)console.log("PROJECT_HTTP_ERROR",JSON.stringify(rec));
+          });
+          const api=(path,method="GET",data)=>p.evaluate(async({path,method,data})=>{
+           const r=await fetch(path,{method,headers:{"Content-Type":"application/json"},...(data===undefined?{}:{body:JSON.stringify(data)})});
+           let j={};try{j=await r.json()}catch{}return {status:r.status,ok:j.ok,error:j.error,storage:j.storage};
+          },{path,method,data});
+          try{
+           await p.goto(base,{waitUntil:"domcontentloaded"});
+           assert.equal((await api("/api/auth/register","POST",{email:"project-route-qa-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Disposable project QA"})).status,200);
+           const model={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-12-04T08:00:00",equipment:[],autoclaves:[],orders:[],employees:[],materials:[],technical_processes:[],constraints:[],setup_rules:[]};
+           const id="prj_"+randomUUID(),id2="prj_"+randomUUID();
+           const seed=[{id,name:"QA first",revision:1,model},{id:id2,name:"QA second",revision:1,model}];
+           assert.equal((await api("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify(seed),"prodplan.project.active.v2":id}})).status,200);
+           await p.reload({waitUntil:"domcontentloaded"});
+           await p.waitForFunction(()=>!!document.getElementById("pmCreate")&&JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length===2,null,{timeout:30000});
+           const projects=p.locator(".top .nav > span").filter({hasText:/^(Projects|Проекты)$/});
+           const show=async()=>{if(!await p.evaluate(()=>document.body.classList.contains("projects-mode")))await projects.click();await p.locator(".pm-card:visible").first().waitFor({state:"visible",timeout:10000})};
+           const snap=()=>p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),active:localStorage.getItem("prodplan.project.active.v2"),projects:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").map(x=>({id:x.id,name:x.name})),notices:[...document.querySelectorAll('[role="alert"],.toast,.pm-toast')].map(e=>e.textContent?.slice(0,250)),routeError:document.body.innerText.includes("route_not_found")}));
+           await show();
+           let at=requests.length;
+           await p.locator('.pm-card[data-project="'+id2+'"] [data-action="open"]').click();
+           await p.waitForTimeout(3000);
+           console.log("PROJECT_OPEN_RESULT",JSON.stringify({snapshot:await snap(),requests:requests.slice(at),expected:id2}));
+           await show();
+           at=requests.length;
+           await p.locator("#pmCreate").click();
+           const modal=p.locator(".pm-modal:visible");
+           await modal.waitFor({state:"visible"});
+           await modal.locator("#pmModalInput").fill("QA new project");
+           await modal.locator("[data-ok]").click();
+           await p.waitForTimeout(4000);
+           console.log("PROJECT_CREATE_RESULT",JSON.stringify({snapshot:await snap(),requests:requests.slice(at)}));
+           const stored=await api("/api/db-storage");
+           let list=stored.storage?.["prodplan.projects.v2"];if(typeof list==="string")list=JSON.parse(list);
+           console.log("PROJECT_PERSIST_RESULT",JSON.stringify({status:stored.status,names:list?.map(x=>x.name),active:stored.storage?.["prodplan.project.active.v2"],errors}));
+          }finally{try{await api("/api/auth/logout","POST",{})}catch{}await b.close()}
+          JS
+          node .project-route-qa.mjs
