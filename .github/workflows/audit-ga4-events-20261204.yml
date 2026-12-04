@@ -29,22 +29,29 @@ jobs:
           printf '%s\n' "$KH" > "$d/known"
           unset KEY KH
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" 'python3 -' <<'PY'
-          import pathlib,re
-          root=pathlib.Path("/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current")
-          for name,patterns in {
-              "auth-runtime.js":[r'function ppRequireSameOrigin',r'if\(path\.startsWith\("/api/auth/"\)\)',r'const ppSecureSessionKey',r'function ppVerifyLogin',r'function ppAuthenticatedHandler',r'pmNew',r'pmCreate',r'ppFlushSave',r'ppWaitForSaves',r'ppDb'],
-              "stop-ui.js":[r'pp:optimizer-finished',r'pp:optimizer-started',r'pp:ga-async-started',r'EventSource',r'pp:ga-sse',r'/api/plan-progress',r'phase==="completed"'],
-              "async-plan-transport.js":[r'pp:ga-async-started',r'data\.success',r'data\?\.success',r'window\.fetch\s*='],
-              "nonblocking-db-shim.js":[r'fetch\(',r'ppFlushSave',r'ppWaitForSaves',r'db-storage']
-          }.items():
-              p=root/name
-              if not p.is_file(): continue
-              s=p.read_text(errors="replace")
-              for pat in patterns:
-                  hits=list(re.finditer(pat,s))
-                  print("ANCHOR",name,pat,len(hits))
-                  for m in hits[:3]:
-                      v=s[max(0,m.start()-120):min(len(s),m.end()+1000)]
-                      if re.search(r'(?:secret|token|key|password)\s*[:=]\s*["\x27][A-Za-z0-9_-]{20,}',v,re.I): continue
-                      print("SNIP",repr(v))
+          import pathlib,re,os
+          candidates=[pathlib.Path("/home/liftorbit-ci/liftorbit-migration"),pathlib.Path("/opt/liftorbit"),pathlib.Path("/usr/local/sbin/liftorbit-ops")]
+          for root in candidates:
+              if not root.exists(): continue
+              print("PATH",str(root),"read",os.access(root,os.R_OK))
+              paths=[root] if root.is_file() else []
+              if root.is_dir():
+                  for pat in ("compose*.y*ml","docker-compose*.y*ml","*/compose*.y*ml","*/docker-compose*.y*ml","sources/ovh-app/current/Dockerfile","sources/ovh-app/current/compose*.y*ml","sources/ovh-app/current/docker-compose*.y*ml","*/app/compose*.y*ml"):
+                      paths.extend(root.glob(pat))
+              for p in set(paths):
+                  if not p.is_file():continue
+                  print("CONFIG",str(p),"read",os.access(p,os.R_OK))
+                  if not os.access(p,os.R_OK):continue
+                  s=p.read_text(errors="replace")
+                  if p.name=="liftorbit-ops":
+                      for line in s.splitlines():
+                          if re.search(r'docker compose|--project-directory|compose\.ya?ml|docker-compose\.ya?ml|APP_DIR|STATE_DIR|^cd |^COMPOSE|^PROJECT',line) and not re.search(r'secret|password|token|key|env',line,re.I):
+                              print("OPS",line[:400])
+                  elif p.name=="Dockerfile":
+                      for line in s.splitlines():
+                          if re.match(r'^\s*(FROM|WORKDIR|COPY|USER|EXPOSE|ENTRYPOINT|CMD|VOLUME)\b',line) and not re.search(r'secret|password|token|key|env',line,re.I):print("DOCKERFILE",line[:250])
+                  else:
+                      # Only names and mount paths, never environment values.
+                      for line in s.splitlines():
+                          if re.search(r'^(?:services:|  [a-zA-Z0-9_-]+:\s*$|    (?:volumes|secrets|ports|build|image|user):|      - (?:/[\w./-]+|\.?\.?/[\w./-]+|[\w-]+):/[\w./-]+(?::ro)?\s*$))',line) and not re.search(r'password|token|key',line,re.I):print("COMPOSE",line[:250])
           PY
