@@ -1,19 +1,19 @@
-name: Prepare LiftOrbit editorial release
+name: Prepare illustrated LiftOrbit editorial release
 on:
   push:
-    branches: [content/resources-20261204]
+    branches: [content/resources-photos-20261204]
     paths:
       - ops/ovh/resources-20261204/**
       - .github/workflows/prepare-resources-20261204.yml
 permissions:
   contents: write
 concurrency:
-  group: liftorbit-editorial-package
+  group: liftorbit-editorial-photos
   cancel-in-progress: false
 jobs:
   package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,19 +36,25 @@ jobs:
       - name: Build and verify macro-free downloadable workbook
         run: |
           set -Eeuo pipefail
-          python -m pip install --disable-pip-version-check openpyxl==3.1.5
+          python -m pip install --disable-pip-version-check openpyxl==3.1.5 Pillow==11.3.0
           python ops/ovh/resources-20261204/template.py ops/ovh/resources-20261204/production-planning-template.xlsx
-          (cd ops/ovh/resources-20261204 && sha256sum articles.json patch.py production-planning-template.xlsx install-landing-admin.sh > SHA256SUMS)
+          python ops/ovh/resources-20261204/photos.py ops/ovh/resources-20261204
+          (cd ops/ovh/resources-20261204 && sha256sum articles.json photos.json PHOTO-CREDITS.md patch.py production-planning-template.xlsx install-landing-admin.sh photos/*.webp > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liftorbit-photo-review
+          path: /tmp/liftorbit-photo-review.jpg
+          retention-days: 7
       - name: Save tested release package to the content branch
         run: |
           set -Eeuo pipefail
-          test "$GITHUB_REF" = refs/heads/content/resources-20261204
+          test "$GITHUB_REF" = refs/heads/content/resources-photos-20261204
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git config user.name "LiftOrbit release bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- ops/ovh/resources-20261204/production-planning-template.xlsx ops/ovh/resources-20261204/SHA256SUMS
+          git add -- ops/ovh/resources-20261204/production-planning-template.xlsx ops/ovh/resources-20261204/SHA256SUMS ops/ovh/resources-20261204/PHOTO-CREDITS.md ops/ovh/resources-20261204/photos/*.webp
           if ! git diff --cached --quiet; then
-            git commit -m "Package tested LiftOrbit editorial release and Excel template"
-            git push origin HEAD:refs/heads/content/resources-20261204
+            git commit -m "Package five illustrated LiftOrbit guides with ten licensed documentary photos and Excel template"
+            git push origin HEAD:refs/heads/content/resources-photos-20261204
           fi
           echo "EDITORIAL_PACKAGE_READY $(git rev-parse HEAD)"
