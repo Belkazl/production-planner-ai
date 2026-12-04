@@ -5,8 +5,8 @@ umask 077
 file=auth-runtime.js
 container=liftorbit-ovh-staging-app-1
 ops=/usr/local/sbin/liftorbit-ops
-rev=92abcdaa1f5adb548c9d680e6bda3ad48ce3e793
-blob=ee74209685334ac24177e3f5394bb1d7a53ba528
+rev=c9e44cc5d7e3dfe8b6ffaab5da18f0dc7365da72
+blob=a06ea9da148c5ce8fadd5f265f59a1996bb04dc1
 test -f "$file" && test ! -L "$file"
 work=$(mktemp -d "$HOME/first-paint-XXXXXXXX")
 echo "Backup: $work"
@@ -24,8 +24,8 @@ else
   docker run --rm --network none -v "$work:/work" --entrypoint bun "$(docker inspect -f '{{.Image}}' "$container")" /work/patch.mjs /work/before.js /work/after.js
 fi
 if cmp -s "$work/before.js" "$work/after.js"; then
-  echo FIRST_PAINT_ALREADY_INSTALLED
-  exit 0
+  echo FIRST_PAINT_ALREADY_PRESENT_VERIFY_VERSION
+  exit 1
 fi
 "$ops" smoke > "$work/precheck.log" 2>&1
 healthy() {
