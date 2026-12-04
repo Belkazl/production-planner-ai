@@ -1,0 +1,44 @@
+name: Audit landing content integration
+on:
+  push:
+    branches: [feature/editorial-autopublish-20261204]
+    paths: [.github/workflows/audit-editorial-autopublish-20261204.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Read-only structural inspection of deployed landing
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" 'python3 -' <<'REMOTE'
+          import pathlib,re,os
+          p=pathlib.Path('/home/ubuntu/liftorbit-staging')
+          checks={'server.ts':['async fetch(req){','const publicPaths=new Set','const policies=new Map(),contentHashes=new Map();','const dynamic=memory.get(path),route=dynamic||ROUTES.get(path);','const u=new URL(req.url),path=u.pathname;','LIFTORBIT_GEO_INDEX_V1','LIFTORBIT_GA4_BASIC_V1','LIFTORBIT_EDITORIAL_20261204_V1','return ppGa4Landing','const loadText=path=>','previewGate(req,u)'],'growth.mjs':['function renderPage(p) {','const hub={path:', 'pages.unshift(hub);','const loEditorialPages=','const card=','export const growthRoutes','export function enhanceSitemap','datePublished:p.published||DATE,dateModified:p.published||DATE'],'Dockerfile':['COPY assets ./assets','COPY package.json server.ts growth.mjs']}
+          for name,anchors in checks.items():
+              f=p/name
+              print(name, 'readable',os.access(f,os.R_OK),'writable',os.access(f,os.W_OK))
+              if os.access(f,os.R_OK):
+                  s=f.read_text()
+                  for a in anchors:print('ANCHOR',name,repr(a),s.count(a))
+                  if name=='server.ts':
+                      for line in s.splitlines():
+                          if any(x in line for x in ('async fetch(req)', 'publicPaths=new Set', 'const dynamic=memory.get', 'return ppGa4Landing', 'const u=new URL(req.url),path=u.pathname;', 'const policies=new Map()', 'if(!path.endsWith')):print('SHAPE',line[:400])
+          print('EDITORIAL_STORE_EXISTS',os.path.exists('/opt/liftorbit/editorial/publish/current.json'))
+          REMOTE
