@@ -1,0 +1,223 @@
+name: LiftOrbit restore empty project activation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release-project-clear-route-20261204.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Restore authenticated empty-model activation, preserve all saved projects and test actual UI
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]{1,16}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]{1,4}$ ]]
+          umask 077
+          d=$(mktemp -d)
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/kh"
+          chmod 600 "$d/key" "$d/kh"
+          unset KEY KH
+          ssh_call(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$@"; }
+          scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/kh" -o ConnectTimeout=20 "$@"; }
+          target="$USER@$HOST"
+          root=/home/liftorbit-ci/liftorbit-migration/sources/ovh-app
+          stage="$root/project-clear-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.js"
+          scp_call "$target:$root/current/tenant-model-runtime.js" "$d/old.js"
+          python3 - "$d/old.js" "$d/new.js" <<'PY'
+          import sys
+          from pathlib import Path
+          s=Path(sys.argv[1]).read_text()
+          anchor=' let imported=null;\n if(path==="/api/project/model/import"&&req.method==="POST"){'
+          assert s.count(anchor)==1, 'tenant import anchor drift'
+          assert 'const ppAccountModelPending=new Map();' in s
+          assert 'const ppAccountModelEmpty=' in s
+          assert 'PP_EMPTY_PROJECT_ACTIVATION_V1' not in s
+          insert=""" // PP_EMPTY_PROJECT_ACTIVATION_V1: an empty saved project is a view switch,
+           // not deletion of another saved production model or the account's history.
+           if(path==="/api/project/model/clear"&&req.method==="POST"){
+            const json=(body,status=200)=>Response.json(body,{status,headers:{"cache-control":"no-store"}});
+            if(!ppRequireSameOrigin(req))return json({ok:false,error:"cross_origin_forbidden"},403);
+            try{
+             if(!await ppVerifyLogin(req))return json({ok:false,error:"authentication_required"},401);
+             const session=ppAccountModelSession(req);
+             const empty=ppAccountModelEmpty();
+             // Same short, session-scoped import grace as the existing nonempty
+             // model route. The next serialized db-storage write persists only
+             // the client-selected active project; saved models are untouched.
+             ppAccountModelPending.set(session,{at:Date.now(),hash:ppAccountModelHash(empty),model:structuredClone(empty)});
+             if(ppAccountModelPending.size>128)ppAccountModelPending.delete(ppAccountModelPending.keys().next().value);
+             return json({ok:true,model:empty,model_ready:false});
+            }catch(e){return json({ok:false,error:"account_model_unavailable"},503);}
+           }
+          """
+          assert 'function ppAccountModelSession(req)' in s
+          Path(sys.argv[2]).write_text(s.replace(anchor,insert+anchor,1))
+          PY
+          node --check "$d/new.js"
+          # Unit test the actual inserted branch with isolated session state.
+          node --input-type=module - "$d/new.js" <<'JS'
+          import fs from "node:fs";import assert from "node:assert/strict";
+          const source=fs.readFileSync(process.argv[2],"utf8");
+          const start=source.indexOf(' if(path==="/api/project/model/clear"&&req.method==="POST"){');
+          const end=source.indexOf('\n let imported=null;',start);
+          assert(start>=0&&end>start);
+          const pending=new Map([["other",{model:{orders:[1]}}]]);
+          const fn=new Function("ppRequireSameOrigin","ppVerifyLogin","ppAccountModelSession","ppAccountModelEmpty","ppAccountModelHash","ppAccountModelPending","return async(req)=>{const path=new URL(req.url).pathname;"+source.slice(start,end)+"}")(r=>r.headers.get("origin")==="https://app.liftorbit.app",r=>r.headers.get("x-qa")=== "yes",()=>"own",()=>({orders:[]}),m=>JSON.stringify(m),pending);
+          const req=(origin,auth)=>new Request("https://app.liftorbit.app/api/project/model/clear",{method:"POST",headers:{origin,"x-qa":auth}});
+          assert.equal((await fn(req("https://example.invalid","yes"))).status,403);
+          assert.equal((await fn(req("https://app.liftorbit.app","no"))).status,401);
+          assert.equal(pending.size,1);
+          const r=await fn(req("https://app.liftorbit.app","yes"));assert.equal(r.status,200);
+          assert.deepEqual(await r.json(),{ok:true,model:{orders:[]},model_ready:false});
+          assert.deepEqual(pending.get("other"),{model:{orders:[1]}});
+          assert.deepEqual(pending.get("own").model,{orders:[]});
+          console.log("EMPTY_PROJECT_ROUTE_UNIT_PASS");
+          JS
+          old=$(sha256sum "$d/old.js"|cut -d' ' -f1)
+          new=$(sha256sum "$d/new.js"|cut -d' ' -f1)
+          scp_call "$d/new.js" "$target:$stage"
+          deployed=no
+          accepted=no
+          cleanup(){
+            rc=$?
+            trap - EXIT
+            if test "$deployed" = yes && test "$accepted" != yes;then
+              ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$new" <<'REMOTE'
+          set -Eeuo pipefail
+          root="$HOME/liftorbit-migration"
+          dest="$root/sources/ovh-app/current/tenant-model-runtime.js"
+          backup="$root/patch-backups/project-clear/$1-$2"
+          test "$(sha256sum "$dest"|cut -d' ' -f1)" = "$3"
+          cp -p "$backup/tenant-model-runtime.js" "$dest"
+          sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
+          for n in $(seq 1 36);do if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo PROJECT_CLEAR_ROLLBACK_HEALTHY;exit 0;fi;sleep 5;done
+          exit 6
+          REMOTE
+            fi
+            rm -rf "$d"
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$old" "$new" <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[a-f0-9]{64}$ && "$4" =~ ^[a-f0-9]{64}$ ]]
+          root="$HOME/liftorbit-migration"
+          dest="$root/sources/ovh-app/current/tenant-model-runtime.js"
+          stage="$root/sources/ovh-app/project-clear-$1-$2.js"
+          backup="$root/patch-backups/project-clear/$1-$2"
+          sha(){ sha256sum "$1"|cut -d' ' -f1; }
+          test "$(sha "$dest")" = "$3"
+          test "$(sha "$stage")" = "$4"
+          test ! -L "$dest"
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1
+          mkdir -m 700 -p "$backup"
+          cp -p "$dest" "$backup/tenant-model-runtime.js"
+          rollback(){ rc=$?;trap - ERR;cp -p "$backup/tenant-model-runtime.js" "$dest";sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1;exit "$rc"; }
+          trap rollback ERR
+          cp "$stage" "$dest"
+          sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1
+          healthy=no
+          for n in $(seq 1 36);do if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then healthy=yes;break;fi;sleep 5;done
+          test "$healthy" = yes
+          test "$(sha "$dest")" = "$4"
+          trap - ERR
+          echo EMPTY_PROJECT_ROUTE_DEPLOYED
+          REMOTE
+          deployed=yes
+          cat > .project-clear-qa.mjs <<'JS'
+          import {chromium} from "playwright-core";
+          import assert from "node:assert/strict";
+          import {randomUUID,randomBytes} from "node:crypto";
+          const base="https://app.liftorbit.app";
+          const b=await chromium.launch({headless:true,channel:"chrome",args:["--no-sandbox"]});
+          const p=await b.newPage({viewport:{width:1600,height:950}});
+          const requests=[],errors=[];
+          p.on("pageerror",e=>errors.push(String(e).slice(0,200)));
+          p.on("response",async r=>{
+           const u=new URL(r.url());if(u.origin!==base||!u.pathname.startsWith("/api/"))return;
+           const rec={method:r.request().method(),path:u.pathname,status:r.status()};
+           if(r.status()>=400){try{const j=await r.json();rec.error=j.error??j.code??null}catch{}}
+           requests.push(rec);
+           if(r.status()>=400)console.log("PROJECT_HTTP_ERROR",JSON.stringify(rec));
+          });
+          const api=(path,method="GET",data)=>p.evaluate(async({path,method,data})=>{
+           const r=await fetch(path,{method,headers:{"Content-Type":"application/json"},...(data===undefined?{}:{body:JSON.stringify(data)})});
+           let j={};try{j=await r.json()}catch{}return {status:r.status,ok:j.ok,error:j.error,storage:j.storage,model:j.model,model_ready:j.model_ready};
+          },{path,method,data});
+          try{
+           await p.goto(base,{waitUntil:"domcontentloaded"});
+           assert.equal((await api("/api/auth/register","POST",{email:"project-route-qa-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(25).toString("base64url"),company:"Disposable project QA"})).status,200);
+           const resource=(kind,id)=>({resource_type:kind,resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1});
+           const equipment=[{id:"E1",name:"QA machine",kind:"pressing",capacity:40,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:5}}];
+           const model={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-12-04T08:00:00",equipment,autoclaves:equipment,orders:[{id:"QA1",quantity:80,area:80,unit:"m2",technical_process_id:"TP"}],employees:[{id:"EMP",name:"QA operator",shift:"day",role:"operator"}],materials:[],technical_processes:[{id:"TP",name:"QA process",operations:[{id:"OP",name:"Press",sequence:1,duration_min:5,resource_requirements:[resource("equipment","E1"),resource("employee","EMP")]}]}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},constraints:[],setup_rules:[]};
+           const id="prj_"+randomUUID(),id2="prj_"+randomUUID();
+           const seed=[{id,name:"QA first",revision:1,model},{id:id2,name:"QA second",revision:1,model:{...model,orders:[{...model.orders[0],id:"QA2"}]}}];
+           assert.equal((await api("/api/db-storage","POST",{storage:{"prodplan.projects.v2":JSON.stringify(seed),"prodplan.project.active.v2":id}})).status,200);
+           await p.reload({waitUntil:"domcontentloaded"});
+           await p.waitForFunction(()=>window.__PP_LANGUAGE__?.installed&&JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length===2,null,{timeout:30000});
+           await p.locator("#ppLanguageSelect").selectOption("en");
+           const projects=p.locator(".top .nav > span").filter({hasText:/^(Projects|Проекты)$/});
+           const show=async()=>{if(!await p.evaluate(()=>document.body.classList.contains("projects-mode")))await projects.click();await p.locator(".pm-card:visible").first().waitFor({state:"visible",timeout:10000})};
+           const snap=()=>p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),active:localStorage.getItem("prodplan.project.active.v2"),projects:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").map(x=>({id:x.id,name:x.name})),notices:[...document.querySelectorAll('[role="alert"],.toast,.pm-toast')].map(e=>e.textContent?.slice(0,250)),routeError:document.body.innerText.includes("route_not_found")}));
+           await show();
+           let at=requests.length;
+           await p.locator('.pm-card[data-project="'+id2+'"] [data-action="open"]').click();
+           await p.waitForTimeout(3000);
+           const opened=await snap();assert.equal(opened.mode,false);assert.equal(opened.active,id2);
+           assert.equal((await api("/api/model")).model?.orders?.[0]?.id,"QA2");
+           console.log("PROJECT_OPEN_EXISTING_PASS");
+           await show();
+           at=requests.length;
+           await p.locator("#pmCreate").click();
+           const modal=p.locator(".pm-modal:visible");
+           await modal.waitFor({state:"visible"});
+           await modal.locator("#pmModalInput").fill("QA new project");
+           await modal.locator("[data-ok]").click();
+           await p.waitForTimeout(4000);
+           const created=await snap();assert.equal(created.mode,false,JSON.stringify(created));assert.equal(created.projects.length,3);const blank=created.projects.find(x=>x.name==="QA new project");assert(blank);assert.equal(created.active,blank.id);
+           const empty=await api("/api/model");assert.equal(empty.status,200);assert.equal(empty.model_ready,false);assert.equal(empty.model?.orders?.length,0);
+           console.log("PROJECT_CREATE_AND_OPEN_PASS");
+           const stored=await api("/api/db-storage");
+           let list=stored.storage?.["prodplan.projects.v2"];if(typeof list==="string")list=JSON.parse(list);
+           assert.equal(stored.status,200);assert.equal(list.length,3);
+           assert.equal(list.find(x=>x.id===id).model.orders[0].id,"QA1");assert.equal(list.find(x=>x.id===id2).model.orders[0].id,"QA2");
+           assert.equal(list.find(x=>x.id===blank.id).model,null);
+           assert.equal(stored.storage["prodplan.project.active.v2"],blank.id);
+           await show();await p.locator('.pm-card[data-project="'+id+'"] [data-action="open"]').click();
+           await p.waitForFunction(id=>!document.body.classList.contains("projects-mode")&&localStorage.getItem("prodplan.project.active.v2")===id,id,{timeout:15000});
+           assert.equal((await api("/api/model")).model.orders[0].id,"QA1");
+           await show();await p.locator('.pm-card[data-project="'+blank.id+'"] [data-action="open"]').click();
+           await p.waitForFunction(id=>!document.body.classList.contains("projects-mode")&&localStorage.getItem("prodplan.project.active.v2")===id,blank.id,{timeout:15000});
+           assert.equal((await api("/api/model")).model?.orders?.length,0);
+           const forbidden=await p.request.post(base+"/api/project/model/clear",{headers:{origin:"https://example.invalid","sec-fetch-site":"cross-site"},data:{}});
+           assert.equal(forbidden.status(),403);
+           const anon=await b.newContext();const unauthorized=await anon.request.post(base+"/api/project/model/clear",{headers:{origin:base,"sec-fetch-site":"same-origin"},data:{}});assert.equal(unauthorized.status(),401);await anon.close();
+           assert.deepEqual(errors,[]);
+           console.log("PROJECT_PERSIST_SWITCH_AND_AUTH_PASS");
+          }catch(e){console.log("PROJECT_TEST_FAILURE",String(e));try{console.log("PROJECT_UI_STATE",JSON.stringify(await p.evaluate(()=>({mode:document.body.classList.contains("projects-mode"),login:!!document.getElementById("loginPanel"),manager:!!document.getElementById("projectManagerJsV2"),cards:document.querySelectorAll(".pm-card").length,create:!!document.getElementById("pmCreate"),active:!!localStorage.getItem("prodplan.project.active.v2"),count:JSON.parse(localStorage.getItem("prodplan.projects.v2")||"[]").length,body:document.body.innerText.slice(0,800)}))))}catch{}throw e}finally{try{await api("/api/auth/logout","POST",{})}catch{}await b.close()}
+          JS
+          node .project-clear-qa.mjs
+          accepted=yes
+          echo PROJECT_CLEAR_PRODUCTION_ACCEPTED
