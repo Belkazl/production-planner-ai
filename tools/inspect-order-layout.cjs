@@ -1,16 +1,20 @@
 const {chromium}=require("playwright");
+const assert=require("node:assert/strict");
 async function main(){
  const browser=await chromium.launch({headless:true,args:["--no-sandbox"]});
  const page=await browser.newPage({viewport:{width:1510,height:965}});
  page.on("pageerror",e=>console.log("PAGEERROR",String(e).slice(0,350)));
  try {
-   const url="https://aps-setup-bridge-candidate-v2-production.up.railway.app/";
+   const url=process.env.PP_QA_URL;
+   assert(url&&new URL(url).hostname==="127.0.0.1","local gateway fixture required");
+   await page.route("**/*",route=>new URL(route.request().url()).origin===new URL(url).origin?route.continue():route.abort());
    const r=await page.goto(url,{waitUntil:"domcontentloaded",timeout:65000});
-   console.log("HTML_STATUS",r.status());
+   console.log("HTML_STATUS",r.status());assert.equal(r.status(),200);
    await page.waitForTimeout(1800);
    await describe("initial",page);
    const orders=page.locator(".side .item").filter({hasText:/^Заказы$/}).first();
    console.log("ORDER_SIDEBAR_COUNT",await orders.count());
+   assert.equal(await orders.count(),1,"missing orders navigation");
    if(await orders.count()){
      await orders.click();
      await page.waitForTimeout(450);
@@ -23,6 +27,8 @@ async function main(){
        const css=styles.map(sel=>{const el=document.querySelector(sel);if(!el)return {sel,found:false};const z=getComputedStyle(el);return{sel,display:z.display,width:z.width,gridTemplateColumns:z.gridTemplateColumns,padding:z.padding,verticalAlign:z.verticalAlign,position:z.position}});
        return {tableHead:table?.querySelector("thead")?.outerHTML.slice(0,2500),rowCount:table?.querySelectorAll("tbody>tr").length,oneRow:row?.outerHTML.slice(0,7500),children,css,section:document.querySelector("#sectionView")?.innerText.slice(0,2500)};
      });
+     assert.equal(source.rowCount,12,"fixture order rows missing");
+     assert(source.oneRow&&source.tableHead&&source.children.length,"order editor structure missing");
      console.log("ORDER_STRUCT",JSON.stringify(source).slice(0,16000));
    }
    for(const tab of ["Производство","Проекты"]){
