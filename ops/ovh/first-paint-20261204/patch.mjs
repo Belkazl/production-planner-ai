@@ -4,8 +4,9 @@ import { pathToFileURL } from "node:url";
 
 // Presentation-only startup barrier; the existing language, navigation,
 // project, and KPI implementations remain authoritative.
-function installFirstPaint(timeout = 30000) {
+function installFirstPaint(timeout) {
   "use strict";
+  timeout = timeout || 30000;
   const root = document.documentElement;
   const key = "prodplan.ui.language.v1";
   function preferredLanguage() {
