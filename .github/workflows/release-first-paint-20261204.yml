@@ -1,0 +1,248 @@
+name: LiftOrbit first paint release - PR 92
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release-first-paint-20261204.yml]
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Install tested first-paint fix and verify actual authenticated interface; rollback on failure
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          cat > .first-paint-20261204-browser.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import {chromium} from "playwright-core";
+          import {randomUUID,randomBytes} from "node:crypto";
+          const base="https://app.liftorbit.app";
+          const browser=await chromium.launch({channel:"chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage"]});
+          const page=await browser.newPage({locale:"en-US",viewport:{width:1440,height:900}});
+          const errors=[];
+          page.on("pageerror",e=>errors.push(String(e.message).slice(0,200)));
+          const api=(path,body)=>page.evaluate(async({path,body})=>{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return {status:r.status}},{path,body});
+          await page.addInitScript(()=>{
+           window.__firstPaintQA={first:null,hidden:0};
+           function frame(){
+            const body=document.body,top=document.querySelector(".top"),side=document.querySelector(".side");
+            if(body&&top&&side){
+             if(getComputedStyle(body).opacity==="0"){window.__firstPaintQA.hidden++;}
+             else{
+              window.__firstPaintQA.first={phase:window.__PP_FIRST_PAINT_V1__?.phase,lang:document.documentElement.lang,top:top.classList.contains("pp-sdk-header"),side:side.classList.contains("pp-sdk-sidebar"),projects:body.classList.contains("projects-mode"),kpis:document.querySelectorAll("#ppPlanOverview .pp-plan-kpi-grid > .kpi").length};
+              return;
+             }
+            }
+            requestAnimationFrame(frame);
+           }
+           requestAnimationFrame(frame);
+          });
+          async function reloadAndCheck(lang,label){
+           await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+           try{
+            await page.waitForFunction(()=>["ready","failed"].includes(window.__PP_FIRST_PAINT_V1__?.phase),null,{timeout:40000});
+            const state=await page.evaluate(()=>window.__PP_FIRST_PAINT_V1__);
+            assert.equal(state.phase,"ready",JSON.stringify(state.checks));
+            await page.waitForFunction(()=>window.__firstPaintQA?.first!==null,null,{timeout:5000});
+            const q=await page.evaluate(()=>window.__firstPaintQA);
+            assert.equal(q.first.phase,"ready",JSON.stringify(q));
+            assert.equal(q.first.lang,lang,JSON.stringify(q));
+            assert(q.first.top&&q.first.side,JSON.stringify(q));
+            assert.equal(await page.locator("#ppFirstPaintRecovery").count(),0);
+            assert.equal(await page.locator("html").getAttribute("data-pp-first-paint"),null);
+            assert.equal(await page.locator("#ppLanguageSelect").inputValue(),lang);
+            assert.equal(await page.locator("#projectManagerJsV2").count(),1);
+            console.log("FIRST_PAINT_REAL_FRAME_PASS",label,JSON.stringify(q));
+           }catch(e){
+            console.log("FIRST_PAINT_READINESS",JSON.stringify(await page.evaluate(()=>({phase:window.__PP_FIRST_PAINT_V1__?.phase,checks:window.__PP_FIRST_PAINT_V1__?.checks,first:window.__firstPaintQA?.first})).catch(()=>null)));
+            throw e;
+           }
+          }
+          try{
+           await page.goto(base+"/",{waitUntil:"domcontentloaded",timeout:45000});
+           assert.equal(await page.locator("#ppFirstPaintJs").count(),0,"Login must remain unchanged");
+           const created=await api("/api/auth/register",{email:"first-paint-qa-"+randomUUID()+"@liftorbit.invalid",password:randomBytes(27).toString("base64url"),company:"Disposable first-paint QA"});
+           assert.equal(created.status,200);
+           await reloadAndCheck("en","fresh account");
+           const emptied=await api("/api/db-storage",{storage:{"prodplan.projects.v2":"[]","prodplan.project.active.v2":""}});
+           assert.equal(emptied.status,200);
+           await reloadAndCheck("en","empty projects");
+          const id="prj_"+randomUUID();
+            const resource=(kind,id)=>({resource_type:kind,resource_ref:id,resource_refs:[id],match_mode:"specific",quantity:1});
+            const equipment=[{id:"E1",name:"QA machine",kind:"pressing",capacity:40,capacity_unit:"m2",timing_profile:{timing_mode:"fixed",duration_min:5}}];
+            const model={scheduler_mode:"resource",quantity_unit:"m2",start:"2026-12-04T08:00:00",equipment,autoclaves:equipment,orders:[{id:"QA1",quantity:80,area:80,unit:"m2",technical_process_id:"TP"}],employees:[{id:"EMP",name:"QA operator",shift:"day",role:"operator"}],materials:[],technical_processes:[{id:"TP",name:"QA process",operations:[{id:"OP",name:"Press",sequence:1,duration_min:5,resource_requirements:[resource("equipment","E1"),resource("employee","EMP")]}]}],shifts:{day:[["08:00","12:00"],["13:00","17:00"]]},constraints:[],setup_rules:[]};
+            const stored=await api("/api/db-storage",{storage:{"prodplan.projects.v2":JSON.stringify([{id,name:"First paint QA",model,revision:1}]),"prodplan.project.active.v2":id}});
+            assert.equal(stored.status,200);
+            
+           await reloadAndCheck("en","existing project");
+           await page.waitForFunction(()=>typeof model==="object"&&model?.orders?.length===1,null,{timeout:45000});
+           if(await page.evaluate(()=>document.body.classList.contains("projects-mode")))await page.locator(".top .nav > span").filter({hasText:/^(Planning|Планирование)$/}).click();
+           await page.locator(".side:visible").waitFor({state:"visible",timeout:15000});
+           await page.waitForFunction(()=>document.querySelectorAll("#ppPlanOverview .pp-plan-kpi-grid > .kpi").length===5,null,{timeout:15000});
+           await page.locator("#ppLanguageSelect").selectOption("ru");
+           await page.waitForFunction(()=>document.documentElement.lang==="ru");
+           await reloadAndCheck("ru","Russian saved preference");
+           await page.locator("#ppLanguageSelect").selectOption("en");
+           await page.waitForFunction(()=>document.documentElement.lang==="en");
+           await reloadAndCheck("en","English saved preference");
+           assert.deepEqual(errors,[]);
+           console.log("FIRST_PAINT_AUTHENTICATED_BROWSER_PASS");
+          }finally{
+           try{await api("/api/auth/logout",{})}catch{}
+           await browser.close();
+          }
+          
+          JS
+          cat > .first-paint-20261204-release.sh <<'SH'
+          #!/usr/bin/env bash
+          # Update only authenticated HTML startup presentation; preserve the approved app runtime and storage.
+          set -Eeuo pipefail
+          test "$DEPLOY_HOST" = 51.255.163.121
+          test "$DEPLOY_USER" = liftorbit-ci
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]{1,16}$ ]]
+          attempt=$GITHUB_RUN_ATTEMPT
+          [[ "$attempt" =~ ^[0-9]{1,4}$ ]]
+          umask 077
+          d=$(mktemp -d "$RUNNER_TEMP/first-paint-20261204-qa.XXXXXX")
+          printf '%s\n' "$DEPLOY_KEY" > "$d/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$d/known-hosts"
+          chmod 600 "$d/key" "$d/known-hosts"
+          ssh_call(){ ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known-hosts" -o ConnectTimeout=20 "$@"; }
+          scp_call(){ scp -q -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known-hosts" -o ConnectTimeout=20 "$@"; }
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          root=/home/liftorbit-ci/liftorbit-migration
+          app="$root/sources/ovh-app/current"
+          stage="$root/sources/ovh-app/first-paint-20261204-$GITHUB_RUN_ID-$attempt"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          deployed=no
+          accepted=no
+          cleanup(){
+           rc=$?
+           trap - EXIT
+           if test "$deployed" = yes && test "$accepted" != yes;then
+             echo FIRST_PAINT_ACCEPTANCE_FAILED_ROLLBACK
+             if ! ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" "$old_sha" "$new_sha" <<'REMOTE'
+          set -Eeuo pipefail
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
+          root=/home/liftorbit-ci/liftorbit-migration
+          app="$root/sources/ovh-app/current"
+          backup="$root/patch-backups/first-paint-20261204/$1-$2"
+          sha(){ sha256sum "$1" | cut -d' ' -f1; }
+          test "$(sha "$backup/auth-runtime.js")" = "$3"
+          test "$(sha "$app/auth-runtime.js")" = "$4"
+          cp -p "$backup/auth-runtime.js" "$app/auth-runtime.js"
+          sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
+          for n in $(seq 1 36);do
+           if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then echo FIRST_PAINT_ROLLBACK_HEALTH_PASS;exit 0;fi
+           sleep 5
+          done
+          exit 6
+          REMOTE
+             then echo FIRST_PAINT_ROLLBACK_UNCONFIRMED;rc=6;fi
+           fi
+           rm -rf -- "$d"
+           exit "$rc"
+          }
+          trap cleanup EXIT
+          scp_call "$target:$app/auth-runtime.js" "$d/before.js"
+          old_sha=$(sha256sum "$d/before.js"|cut -d' ' -f1)
+          test "$(git hash-object ops/ovh/first-paint-20261204/patch.mjs)" = a06ea9da148c5ce8fadd5f265f59a1996bb04dc1
+          node ops/ovh/first-paint-20261204/patch.mjs "$d/before.js" "$d/after.js"
+          node --check "$d/after.js"
+          if cmp -s "$d/before.js" "$d/after.js";then echo FIRST_PAINT_ALREADY_PRESENT_VERIFY_VERSION; exit 1;fi
+          new_sha=$(sha256sum "$d/after.js"|cut -d' ' -f1)
+          ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ ]]
+          stage="/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/first-paint-20261204-$1-$2"
+          test ! -e "$stage" && test ! -L "$stage"
+          mkdir -m 700 "$stage"
+          REMOTE
+          scp_call "$d/after.js" "$target:$stage/auth-runtime.js"
+          ssh_call "$target" bash -s -- "$GITHUB_RUN_ID" "$attempt" "$old_sha" "$new_sha" <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          [[ "$1" =~ ^[0-9]{1,16}$ && "$2" =~ ^[0-9]{1,4}$ && "$3" =~ ^[0-9a-f]{64}$ && "$4" =~ ^[0-9a-f]{64}$ ]]
+          root=/home/liftorbit-ci/liftorbit-migration
+          app="$root/sources/ovh-app/current"
+          stage="$root/sources/ovh-app/first-paint-20261204-$1-$2"
+          backup="$root/patch-backups/first-paint-20261204/$1-$2"
+          sha(){ sha256sum "$1" | cut -d' ' -f1; }
+          test -f "$app/auth-runtime.js" && test ! -L "$app/auth-runtime.js"
+          grep -q '/run/secrets/liftorbit_ga4_mp:ro' /opt/liftorbit/full.compose.yml
+          test -f "$stage/auth-runtime.js" && test ! -L "$stage/auth-runtime.js"
+          test "$(sha "$app/auth-runtime.js")" = "$3"
+          test "$(sha "$stage/auth-runtime.js")" = "$4"
+          cfgsha=$(sha /opt/liftorbit/full.compose.yml)
+          tenant=$(sha "$app/tenant-model-runtime.js")
+          native=$(sha "$app/python-ga-upstream.mjs")
+          sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1
+          test ! -e "$backup" && test ! -L "$backup"
+          mkdir -m 700 -p "$backup"
+          cp -p "$app/auth-runtime.js" "$backup/auth-runtime.js"
+          wait_smoke(){
+           for n in $(seq 1 36);do
+            if sudo -n /usr/local/sbin/liftorbit-ops smoke >/dev/null 2>&1;then return 0;fi
+            sleep 5
+           done
+           return 1
+          }
+          rollback(){
+           rc=$?
+           trap - ERR
+           set +e
+           cp -p "$backup/auth-runtime.js" "$app/auth-runtime.js"
+           sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/rollback-private.log" 2>&1
+           if test $? -eq 0 && wait_smoke;then echo FIRST_PAINT_ROLLBACK_HEALTH_PASS;else echo FIRST_PAINT_ROLLBACK_UNCONFIRMED;fi
+           exit "$rc"
+          }
+          trap rollback ERR
+          echo FIRST_PAINT_INSTALLING
+          cp "$stage/auth-runtime.js" "$app/auth-runtime.js"
+          test "$(sha "$app/auth-runtime.js")" = "$4"
+          sudo -n /usr/local/sbin/liftorbit-ops update > "$backup/update-private.log" 2>&1
+          wait_smoke
+          test "$(sha "$app/auth-runtime.js")" = "$4"
+          test "$(sha /opt/liftorbit/full.compose.yml)" = "$cfgsha"
+          test "$(sha "$app/tenant-model-runtime.js")" = "$tenant"
+          test "$(sha "$app/python-ga-upstream.mjs")" = "$native"
+          trap - ERR
+          echo FIRST_PAINT_SERVICE_HEALTH_PASS
+          REMOTE
+          deployed=yes
+          stable=0
+          for n in $(seq 1 30);do
+           root_code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/ 2>/dev/null || true)
+           bridge_code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/__bridge_health 2>/dev/null || true)
+           auth_code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' https://app.liftorbit.app/api/auth/me 2>/dev/null || true)
+           if test "$root_code" = 200 && test "$bridge_code" = 200 && test "$auth_code" = 401;then stable=$((stable+1));else stable=0;fi
+           if test "$stable" -ge 3;then break;fi
+           sleep 5
+          done
+          test "$stable" -ge 3
+          node .first-paint-20261204-browser.mjs
+          accepted=yes
+          echo FIRST_PAINT_DEPLOYED_AND_VERIFIED
+          SH
+          node --check ops/ovh/first-paint-20261204/patch.mjs
+          node ops/ovh/first-paint-20261204/fixture.mjs
+          node --check .first-paint-20261204-browser.mjs
+          bash -n .first-paint-20261204-release.sh
+          bash .first-paint-20261204-release.sh
