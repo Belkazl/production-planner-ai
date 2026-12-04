@@ -5,19 +5,22 @@ on:
   workflow_dispatch:
 jobs:
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.20'
       - name: Install Chrome test runner
         run: |
           npm install --no-save --no-package-lock playwright@1.57.0
           npx playwright install --with-deps chromium
-      - name: Test real 12-order editor without saving
-        run: node tests/order-layout-browser.cjs
+      - name: Test compiled order accordion with twelve synthetic orders
+        run: node tests/legacy-gateway-runner.cjs orders
       - name: Save visual comparison screenshots
         if: always()
         uses: actions/upload-artifact@v4
