@@ -78,7 +78,13 @@ try:
     # Continue under a different order with the previous complete batch genome
     # as a seed. Its score must be recomputed under the new priorities.
     second=["wait","idle","duration","cycles","deadlines"]
-    seed={"batch_genome":result["batch_genome"],"order_sequence":result["batch_genome"]["order_sequence"]}
+    # Read the native continuation envelope, not an optional top-level field.
+    resume=result.get("resume_state") or {}
+    genome=resume.get("batch_genome") or result.get("batch_genome")
+    assert isinstance(genome,dict),("missing exact continuation seed",resume.get("version"),sorted(result.keys()))
+    assert genome.get("order_sequence")==resume.get("order_sequence")
+    assert len(genome.get("partitions",[]))==len(m["orders"])
+    seed={"batch_genome":genome,"order_sequence":genome["order_sequence"]}
     status,data=qa.call("/api/plan","POST",{"generations":6,"population":6,"seed":456,"objective":"duration","priority_order":second,
         "continue":True,"resume_plan":seed,"__pp_async_start":True})
     assert status==202 and data.get("started"),("continue",status,data.get("error"))
