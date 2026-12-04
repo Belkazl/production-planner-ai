@@ -25,6 +25,11 @@ else:
     assert len(volumes)==1
     v=volumes[0]
     assert v['type']=='bind' and v['source']==SOURCE and v['target']==TARGET and v.get('read_only') is True
-    assert v.get('bind',{}).get('create_host_path') is False
+    # Compose normalizes the explicit YAML false to an omitted field on some
+    # versions. The installer has already created and checked the exact host
+    # directory, and the patch explicitly sets create_host_path: false.
+    # Reject an explicit true, any non-boolean value, or an unexpected bind.
+    bind=v.get('bind',{})
+    assert isinstance(bind,dict) and bind.get('create_host_path',False) is False
     assert a==b,'effective Compose configuration changed outside the approved landing mount'
     print('LIFTORBIT_EDITORIAL_COMPOSE_DIFF_PASS')
