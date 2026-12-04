@@ -31,21 +31,26 @@ jobs:
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" 'python3 -' <<'PY'
           import pathlib,re
           root=pathlib.Path("/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current")
-          for p in sorted(root.glob("*")):
-              if p.is_file() and p.suffix in (".js",".mjs",".html",".ts"):print("FILE",p.name,p.stat().st_size)
           for name,patterns in {
-              "auth-runtime.js":[r'/api/auth/register',r'function ppAuthLoginPage',r'content-security-policy',r'function ppAuthenticatedHandler',r'module\.exports',r'function ppPrivateChatHtml',r'projectManagerJsV2',r'function pp.*(?:Html|HTML)',r'/api/db-storage',r'api/ga',r'optimizer'],
-              "tenant-model-runtime.js":[r'/api/db-storage',r'/api/optimizer',r'function .*?Storage',r'prodplan.projects.v2'],
-              "python-ga-upstream.mjs":[r'optimization.*(?:complete|finished)',r'api/ga',r'event:.*(?:complete|done)',r'job.*(?:completed|finished)'],
+              "auth-runtime.js":[r'function ppSecureSessionKey',r'function ppAuth.*?Response',r'if\(path\.startsWith\("/api/auth/"\)\)',r'ppChatSession\(',r'ppAuthenticatedHandler\s*\(',r'ppAuthGateway',r'authBridge',r'ppAuthCookie',r'ppSafePlannerUiForAuthenticatedUser',r'ppLoginHtml',r'function ppLoginResponse'],
+              "auth-bridge.ts":[r'ppAuthenticatedHandler',r'auth-runtime\.js'],
+              "python-ga-upstream.mjs":[r'path===["\x27]/api/plan["\x27]',r'/api/plan-progress',r'/api/plan-events',r'emit\("complete"',r'emit\("start"',r'phase:"completed"',r'phase:"running"',r'async function start',r'async function progress'],
+              "async-plan-transport.js":[r'fetch\(',r'EventSource',r'phase.*completed',r'job_id'],
+              "restart-optimizer-ui.js":[r'/api/plan',r'pp:.*(?:complete|finished|start)',r'ppOptimizerCommittedPlan\s*=',r'optimization.*completed'],
           }.items():
               p=root/name
               if not p.is_file(): continue
               s=p.read_text(errors="replace")
               for pat in patterns:
-                  hits=list(re.finditer(pat,s,re.I))
+                  hits=list(re.finditer(pat,s))
                   print("ANCHOR",name,pat,len(hits))
-                  for m in hits[:6]:
-                      v=s[max(0,m.start()-160):min(len(s),m.end()+330)]
+                  for m in hits[:4]:
+                      v=s[max(0,m.start()-120):min(len(s),m.end()+680)]
                       if re.search(r'(?:secret|token|key|password)\s*[:=]\s*["\x27][A-Za-z0-9_-]{20,}',v,re.I): continue
                       print("SNIP",repr(v))
+              if name=="auth-runtime.js":
+                  tail=s[-7000:]
+                  # Do not log long encoded assets or other high entropy values.
+                  tail=re.sub(r'[A-Za-z0-9+/=]{200,}',"[asset]",tail)
+                  print("AUTH_TAIL",tail)
           PY
