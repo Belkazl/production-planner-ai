@@ -1,0 +1,51 @@
+name: Audit consent-safe GA4 planner integration anchors
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/audit-ga4-events-20261204.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Read current planner source anchors only; no application or user data modifications
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$KEY" > "$d/key"
+          printf '%s\n' "$KH" > "$d/known"
+          unset KEY KH
+          ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" 'python3 -' <<'PY'
+          import pathlib,re
+          root=pathlib.Path("/home/liftorbit-ci/liftorbit-migration/sources/ovh-app/current")
+          for p in sorted(root.glob("*")):
+              if p.is_file() and p.suffix in (".js",".mjs",".html",".ts"):print("FILE",p.name,p.stat().st_size)
+          for name,patterns in {
+              "auth-runtime.js":[r'/api/auth/register',r'function ppAuthLoginPage',r'content-security-policy',r'function ppAuthenticatedHandler',r'module\.exports',r'function ppPrivateChatHtml',r'projectManagerJsV2',r'function pp.*(?:Html|HTML)',r'/api/db-storage',r'api/ga',r'optimizer'],
+              "tenant-model-runtime.js":[r'/api/db-storage',r'/api/optimizer',r'function .*?Storage',r'prodplan.projects.v2'],
+              "python-ga-upstream.mjs":[r'optimization.*(?:complete|finished)',r'api/ga',r'event:.*(?:complete|done)',r'job.*(?:completed|finished)'],
+          }.items():
+              p=root/name
+              if not p.is_file(): continue
+              s=p.read_text(errors="replace")
+              for pat in patterns:
+                  hits=list(re.finditer(pat,s,re.I))
+                  print("ANCHOR",name,pat,len(hits))
+                  for m in hits[:6]:
+                      v=s[max(0,m.start()-160):min(len(s),m.end()+330)]
+                      if re.search(r'(?:secret|token|key|password)\s*[:=]\s*["\x27][A-Za-z0-9_-]{20,}',v,re.I): continue
+                      print("SNIP",repr(v))
+          PY
