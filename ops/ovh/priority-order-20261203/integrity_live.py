@@ -26,6 +26,12 @@ def model():
         req=[{"resource_type":"equipment","resource_ref":"kind:"+kind,"match_mode":"any","quantity":1}]
         if i in (0,2,3,5,6):req.append({"resource_type":"employee","resource_ref":f"W{i}","match_mode":"specific","quantity":1})
         req.extend({"resource_type":"material","resource_ref":mid,"match_mode":"specific","quantity":rate,"unit":unit,"consumption_rule":"per_unit"} for mid,rate,unit in rates.get(i,[]))
+        # Match the native editor's resource schema, including the fields
+        # required when material, employee and setup rules are combined.
+        for j,r in enumerate(req):
+            r["id"]=f"RR_{i}_{j}"
+            r.setdefault("unit","pcs" if r["resource_type"]=="equipment" else "person")
+            r.setdefault("consumption_rule","during_operation")
         operations.append({"id":f"OP{i}","name":kind,"sequence":i+1,"duration_min":1,"parallel_allowed":False,"allow_interrupt":True,"resource_requirements":req})
     orders=[]
     for i in range(13):
@@ -43,7 +49,9 @@ def model():
     setups=[{"id":"S1","equipment_ref":"pressing","setup_parameter":"format","from_state":"*","to_state":"*","duration_min":3,"employee_count":0},
             {"id":"S2","equipment_ref":"firing","setup_parameter":"Режим обжига","from_state":"*","to_state":"*","duration_min":4,"employee_count":0},
             {"id":"S3","equipment_ref":"glazing","setup_parameter":"color","from_state":"*","to_state":"*","duration_min":2,"employee_count":0}]
-    return {"scheduler_mode":"resource","quantity_unit":"m2","start":"2026-12-04T08:00:00","equipment":equipment,"autoclaves":equipment,
+    for rule in setups:
+        rule.update(employee_ref="",forbidden=False)
+    return {"scheduler_mode":"resource","quantity_unit":"m2","schema_version":2,"start":"2026-12-04T08:00:00","equipment":equipment,"autoclaves":equipment,
             "employees":workers,"shifts":{"day":[["08:00","12:00"],["13:00","19:00"]]},
             "shift_calendars":{"day":{"name":"day","days":[1,2,3,4,5],"start":"08:00","end":"19:00","full_day":True,"breaks":[["12:00","13:00"]]}},
             "orders":orders,"materials":materials,"technical_processes":[{"id":"TP","name":"Synthetic seven-stage process","operations":operations}],"setup_rules":setups,"constraints":[]}
@@ -125,12 +133,17 @@ def verify(original,plan):
         assert end<=(datetime.datetime.fromisoformat(orders[oid]["ship_by"])-base).total_seconds()/60+1e-4
     print("RESOURCE_INTEGRITY_REAL_WORKER_PASS",json.dumps({"orders":len(totals),"stages":len(ops),"batches":len(batches),"operations":len(rows),"deadlines_on_time":2,"staff_idle":idle,"machine_idle":machine_idle}),flush=True)
 
-def run(qa):
+def run(qa,baseline=False):
     import secrets,time
     qa.COOKIE=""
     status,data=qa.call("/api/auth/register","POST",{"email":"integrity-"+uuid.uuid4().hex+"@liftorbit.invalid","password":secrets.token_urlsafe(32),"company":"Disposable integrity QA"})
     assert status==200 and data.get("ok") and qa.COOKIE
     project="integrity-"+uuid.uuid4().hex;m=model();running=False
+    if baseline:
+        # Use the same seven-stage workload with internally consistent recipe
+        # fields, so the existing runtime can establish baseline feasibility.
+        # The post-install acceptance retains intentionally stale duplicates.
+        m=pi_normalize(m)
     try:
         status,data=qa.call("/api/db-storage","POST",{"storage":{"prodplan.projects.v2":json.dumps([{"id":project,"name":"Synthetic integrity QA","model":m,"revision":1}]),"prodplan.project.active.v2":project}})
         assert status==200 and data.get("ok")
@@ -142,7 +155,16 @@ def run(qa):
             assert status==200
             running=bool(data.get("running"))
             if not running and data.get("success"):
-                verify(m,data["result"]);return
+                if baseline:
+                    plan=data["result"]
+                    assert plan.get("valid") is True and not plan.get("partial")
+                    rows=[x for x in plan.get("operations") or [] if not x.get("is_setup") and x.get("phase")!="setup"]
+                    assert {str(x["order"]) for x in rows}=={str(o["id"]) for o in m["orders"]}
+                    assert {str(x["operation_id"]) for x in rows}=={str(op["id"]) for op in m["technical_processes"][0]["operations"]}
+                    print("RESOURCE_INTEGRITY_BASELINE_SEVEN_STAGE_PASS",len(rows),flush=True)
+                else:
+                    verify(m,data["result"])
+                return
             if not running and data.get("phase") in ("failed","cancelled","interrupted","timed_out","stale","invalid"):
                 raise AssertionError(("integrity worker terminal",data.get("phase"),str(data.get("error"))[:180]))
             time.sleep(.75)
@@ -150,3 +172,12 @@ def run(qa):
     finally:
         if running:qa.call("/api/optimizer-stop","POST",{})
         qa.call("/api/auth/logout","POST",{})
+
+
+if __name__=="__main__":
+    import importlib.util
+    from pathlib import Path
+    p=Path(__file__).resolve().parents[1]/"batch-quantity-precision-20261202"/"live.py"
+    spec=importlib.util.spec_from_file_location("qa",p)
+    qa=importlib.util.module_from_spec(spec);spec.loader.exec_module(qa)
+    run(qa,baseline=True)

@@ -254,6 +254,19 @@ if "PP_PLAN_INTEGRITY_V1" not in s:
         individuals = _diverse_population(seeds, seeds, specs, rng, frozen,
             population, evaluated_keys, required=required)""")
     s+="\n# PP_PLAN_INTEGRITY_V1\n"+(here/"integrity.py").read_text(encoding="utf-8")+"\n"
+if "PP_INTEGRITY_REJECTION_DIAGNOSTICS_V4" not in s:
+    s=once(s,"                        except InfeasibleCandidate:\n                            evaluated = None; state['rejected'] += 1",
+        """                        except InfeasibleCandidate as error:
+                            # PP_INTEGRITY_REJECTION_DIAGNOSTICS_V4
+                            pi_record_rejection(state,error)
+                            evaluated = None; state['rejected'] += 1""")
+    s=once(s,"                            if type(error).__name__ != 'PinConstraintError':\n                                raise\n                            evaluated = None; state['rejected'] += 1",
+        """                            if type(error).__name__ != 'PinConstraintError':
+                                raise
+                            pi_record_rejection(state,error)
+                            evaluated = None; state['rejected'] += 1""")
+    s=once(s,"            _require(best is not None, 'joint_no_feasible_solution')",
+        "            if best is None:pi_no_feasible(state)")
 write("joint_minibatch.py",s)
 
 s=(out/"full_runtime_adapter.py").read_text(encoding="utf-8")
@@ -304,6 +317,11 @@ if "PP_INTEGRITY_EXACT_RESUME_V3" not in s:
         try:result['resume_state']=pi_exact_resume(result,normalized,objective,pins,ga,export_resume_state)
         except (ContinuationError,ValueError,TypeError,KeyError,OverflowError) as ex:raise FullGAError('integrity_exact_resume_failed') from ex
     result.pop('_pp_verified_checkpoint_v1',None)""")
+if "PP_INTEGRITY_REJECTION_DIAGNOSTICS_V4" not in s:
+    s=once(s,"        raise FullGAError('ga_optimizer_failed') from state['exception']",
+        """        # PP_INTEGRITY_REJECTION_DIAGNOSTICS_V4
+        from .joint_minibatch import pi_failure_code
+        raise FullGAError(pi_failure_code(state['exception'])) from state['exception']""")
 write("full_runtime_adapter.py",s)
 
 s=(out/"python-ga-upstream.mjs").read_text(encoding="utf-8")

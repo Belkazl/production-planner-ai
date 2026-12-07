@@ -204,3 +204,23 @@ for fn in (preview,run):
     assert len(calls)==1,(fn.name,len(calls))
 assert "initial.setdefault('order_sequence',list(map(str,hint)))" in adapter_src
 print("RESOURCE_INTEGRITY_INITIAL_AND_FINAL_EXACT_RESUME_PASS",flush=True)
+
+
+# Verify error details are safe, meaningful, and preserve the actual
+# independent constraint that caused rejection of the candidate population.
+rejected={}
+try:
+    try:raise ValueError("integrity_material_rate_mismatch")
+    except ValueError as ex:raise m.InfeasibleCandidate("joint_native_contract") from ex
+except m.InfeasibleCandidate as ex:
+    m.pi_record_rejection(rejected,ex)
+m.pi_record_rejection(rejected,ValueError("integrity_material_rate_mismatch"))
+m.pi_record_rejection(rejected,ValueError("integrity_wrong_setup_duration"))
+try:m.pi_no_feasible(rejected)
+except m.JointContractError as ex:
+    assert m.pi_failure_code(ex)=="integrity_no_feasible_integrity_material_rate_mismatch"
+else:raise AssertionError("Rejected population was accepted")
+assert m.pi_failure_code(RuntimeError("private arbitrary exception details"))=="integrity_native_runtime_error"
+assert m.pi_failure_code(ValueError("integrity_bad_value: 123"))=="integrity_native_runtime_error"
+assert "PP_INTEGRITY_REJECTION_DIAGNOSTICS_V4" in adapter_src
+print("RESOURCE_INTEGRITY_REJECTION_DIAGNOSTICS_PASS",flush=True)

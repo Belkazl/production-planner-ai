@@ -379,3 +379,33 @@ def pi_exact_resume(plan, model, objective, pins, ga, exporter):
     # genome as an unscored proposal; the native loader validates it again.
     plan["batch_genome"] = _pi_copy.deepcopy(genome)
     return state
+
+
+def pi_failure_code(error):
+    """Only fixed machine-readable categories, never exception details or data."""
+    import re
+    known = ("integrity_", "joint_", "batch_precision_", "schedule_", "continuation_")
+    code = None
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        candidate = str(error)
+        if len(candidate) <= 100 and candidate.startswith(known) and re.fullmatch(r"[a-z0-9_]+",candidate):
+            code = candidate
+        error = getattr(error, "__cause__", None)
+    if code is not None:
+        return code
+    # Deliberately do not expose message text, identifiers or traceback.
+    return "integrity_native_runtime_error"
+
+def pi_record_rejection(state, error):
+    code = pi_failure_code(error)
+    reasons = state.setdefault("integrity_rejection_codes",{})
+    reasons[code] = reasons.get(code,0)+1
+
+def pi_no_feasible(state):
+    reasons = state.get("integrity_rejection_codes") or {}
+    if reasons:
+        code = min(reasons,key=lambda k:(-reasons[k],k))
+        raise JointContractError("integrity_no_feasible_"+code)
+    raise JointContractError("joint_no_feasible_solution")

@@ -32,6 +32,9 @@ node --check "$d/after/stop-ui.js"
 node --check "$d/after/auth-runtime.js"
 python3 "$dir/test.py" "$d/after"
 node "$dir/test-ui.mjs" "$d/after"
+# Before touching production, establish that the canonical seven-stage
+# workload is executable on the accepted baseline in a disposable QA account.
+python3 "$dir/integrity_live.py"
 for f in joint_minibatch.py full_runtime_adapter.py python-ga-upstream.mjs restart-optimizer-ui.js stop-ui.js auth-runtime.js;do
  (cd "$d/before" && sha256sum "$f") >> "$d/old.sha"
  (cd "$d/after" && sha256sum "$f") >> "$d/new.sha"
