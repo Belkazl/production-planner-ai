@@ -1,18 +1,18 @@
 {
   "slug": "coffee-roasting",
-  "title": "Specialty coffee roasting",
+  "title": "How a coffee roastery can finish orders 19 hours earlier",
   "category": "Food & beverage · Batch production",
-  "description": "Two roasters, one packing bench and a 24-hour rest between roasting and packing.",
-  "summary": "Schedule 12 orders and 460 bags across two roasters, a shared packing bench and a mandatory 24-hour rest for every batch.",
+  "description": "A small roastery has two drum roasters, one packing bench and a 24-hour rest that sets the earliest possible packing time for every batch.",
+  "summary": "A small specialty roastery needs to roast and pack 460 bags across 12 orders for cafés, retailers and subscribers. It makes whole-bean and ground coffee in 250 g and 1 kg bags. The planning risk: when a roast slips, the 24-hour rest moves with it. An urgent order can miss its dispatch window even if the packing bench is free.",
   "manual": "74 h",
   "optimized": "54 h 43 min",
   "effect": "19 h 17 min earlier",
-  "outcome": "12 of 12 orders on time in both plans. Changeovers fell from 19 to 14. The plan was 26% shorter, measured from production start to final packing, including rests and time between shifts. The difference is not labour hours.",
-  "method": "The simulated manual baseline prioritizes ship dates, assigns large batches to the larger roaster and packs the earliest-due batches that are ready. LiftOrbit uses the same orders, resources, shifts and resting rule. This is a demo scenario, not a result from a customer site.",
+  "outcome": "Both plans packed all 460 bags and met all 12 dispatch deadlines. The optimized plan finished 26% earlier overall and needed 14 equipment changeovers instead of 19. This is elapsed production time, including rests and time between shifts, not labour hours saved.",
+  "method": "The manual plan prioritizes orders by dispatch deadline, uses the larger roaster for larger batches and packs the earliest-due batch that is ready. LiftOrbit plans the same orders against the same staffing, equipment and resting rules. It can start a batch earlier to get its 24-hour rest underway even when another order ships first. This is a modeled roastery, not a customer site; missed dispatch is a risk, not an observed outcome in this run.",
   "process": [
-    "Weigh, roast, cool and check each batch. One technician runs the 15 kg and 5 kg drum roasters.",
-    "Hold each batch in a resting bin for 24 hours. Grind only the orders that require it.",
-    "One operator weighs, seals and labels 250 g and 1 kg bags. Profile and bag-size changes take time."
+    "Roasting: one technician weighs, roasts, cools and checks each batch. The 15 kg and 5 kg drum roasters handle different loads, and switching roast profiles takes time.",
+    "Resting: every batch needs 24 hours in a resting bin. A late roast cannot be made up by packing faster.",
+    "Packing: ground orders also need the grinder. All orders share one packing bench and operator, and switching between 250 g and 1 kg bags takes time."
   ],
   "credit": {"author":"Rramirezj","source":"https://commons.wikimedia.org/wiki/File:Coffee_roasting_machine_at_C%C3%BAcuta,_Colombia.jpg","license":"CC0","nonAI":true},
   "files": {"cover":"builtin","chart":"builtin","overview":"builtin","finish":"builtin","project":"builtin","manual":"builtin","optimized":"builtin"}
