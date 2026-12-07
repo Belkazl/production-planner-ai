@@ -1,3 +1,4 @@
+import "./shortage.test.mjs";
 import {chromium} from "playwright-core";
 import {writeFileSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -123,6 +124,70 @@ try{
    assert.equal(posts.length,postCount,"Downloading must not trigger optimization");
   }
   await checkFile("fixture","en",{name,model,plan});
+ await page.locator("#planView .tabs > div").first().click();
+ const demoPlan=structuredClone(plan);
+ const demoModel=structuredClone(model);
+ demoModel.materials[0].initial_stock=10;
+ demoModel.materials[0].deliveries=[{at:"2026-11-17T08:20:00",quantity:25.5}];
+ demoPlan.model_snapshot=demoModel;
+ demoPlan.generic_schedule=true;
+ demoPlan.batches=[];
+ demoPlan.operations[0].start_min=30; demoPlan.operations[0].end_min=40;
+ demoPlan.operations[0].materials=[{id:"MAT-0",quantity:12.34}];
+ demoPlan.operations[0].work_intervals=[{start_min:30,end_min:40}];
+ demoPlan.generic_operations=demoPlan.operations.filter(o=>!o.is_setup).map(o=>({...o,employee_ids:o.employee_ids||[]}));
+
+ await page.evaluate(({projects,project,demoPlan})=>{
+  const rows=JSON.parse(projects);rows.find(x=>x.id===project).lastPlan=demoPlan;
+  localStorage.setItem("prodplan.projects.v2",JSON.stringify(rows));
+  window.__ppTabPlan=demoPlan;renderPlan(demoPlan);window.__PP_PLAN_EXCEL_V1__.sync();
+ },{projects,project,demoPlan});
+ try{await page.locator("#ppMaterialShortageSummary").waitFor({state:"visible",timeout:12000})}catch(e){
+  console.log("SHORTAGE_GANTT_STATE",await page.evaluate(()=>{
+   const d=document.getElementById("ppGanttToolV2");
+   return {mode:document.getElementById("planView")?.dataset.ppUnifiedGantt,hidden:d?.hidden,bars:d?.querySelectorAll(".pg2-bar").length,summary:!!document.getElementById("ppMaterialShortageSummary"),active:window.__PP_PLAN_EXCEL_V1__?.available(),errors:window.__PP_MATERIAL_SHORTAGES_V1__==null};
+  }));throw e;
+ }
+ const mark=page.locator(".pp-material-marker").first();
+ try{await mark.waitFor({state:"visible",timeout:12000})}catch(e){
+  console.log("SHORTAGE_MARKER_STATE",await page.evaluate(()=>{
+   const d=document.getElementById("ppGanttToolV2");
+   return {gantt:window.__PP_UNIFIED_GANTT_V2__?.diagnostics,hidden:d?.hidden,bars:Array.from(d?.querySelectorAll(".pg2-bar")||[]).slice(0,8).map(x=>[x.__ppOperation?.operation_id,x.__ppOperation?.start_min,x.style.left,x.style.width]),summary:document.getElementById("ppMaterialShortageSummary")?.innerText};
+  }));throw e;
+ }
+ await mark.click();
+ const shortageDialog=page.locator("#ppMaterialShortageDialog");
+ await shortageDialog.waitFor({state:"visible",timeout:12000});
+ assert.match(await shortageDialog.innerText(),/Glaz|Глазурь/);
+ assert.match(await shortageDialog.innerText(),/2.34/);
+ assert.match(await shortageDialog.innerText(),/08:20/);
+ await shortageDialog.getByRole("button",{name:"Close"}).click();
+ await page.evaluate(({projects,plan})=>{
+  localStorage.setItem("prodplan.projects.v2",projects);window.__ppTabPlan=plan;renderPlan({...plan,batches:[],generic_schedule:true});window.__PP_PLAN_EXCEL_V1__.sync();
+ },{projects,plan});
+ assert.equal(await page.locator(".pp-material-marker").count(),0);
+ console.log("MATERIAL_SHORTAGE_GANTT_BROWSER_PASS");
+
+ await page.evaluate(({projects,project,model})=>{
+  const rows=JSON.parse(projects),p=rows.find(x=>x.id===project);
+  p.lastPlan.model_snapshot=structuredClone(model);
+  p.model.materials.push({id:"QA-BOX",name:"QA Shipping box",unit:"pcs",initial_stock:1,deliveries:[]});
+  p.model.technical_processes[0].operations[0].resource_requirements.push({resource_type:"material",resource_ref:"QA-BOX",quantity:0.01,consumption_rule:"per_unit"});
+  localStorage.setItem("prodplan.projects.v2",JSON.stringify(rows));window.__PP_PLAN_EXCEL_V1__.sync();
+ },{projects,project,model});
+ const preflight=page.locator("#ppMaterialPreflight");
+ await preflight.locator("summary").click({timeout:15000});
+ assert.match(await preflight.innerText(),/QA Shipping box.*Required at least 6 pcs.*Missing at least 5 pcs/);
+ assert.equal(await button.isEnabled(),true,"Previously accepted plan remains exportable after edits");
+ assert.equal(await page.evaluate(project=>{
+  const p=JSON.parse(localStorage.getItem("prodplan.projects.v2")).find(x=>x.id===project);
+  const workbook=window.__PP_PLAN_EXCEL_V1__.workbookData(p,p.lastPlan,"en");
+  return workbook.find(x=>x.name==="Materials").rows.some(x=>x[0]==="QA-BOX");
+ },project),false,"Edited stock must not affect historical workbook");
+ await page.evaluate(projects=>{localStorage.setItem("prodplan.projects.v2",projects);window.__PP_PLAN_EXCEL_V1__.sync()},projects);
+ await preflight.waitFor({state:"detached"});
+ console.log("MATERIAL_SHORTAGE_EDITED_STOCK_WITH_ACCEPTED_PLAN_PASS");
+
   await lang.selectOption("ru");
   await page.waitForFunction(()=>document.getElementById("ppExportPlanExcel").textContent.trim()==="Экспорт в Excel",null,{timeout:10000});
   await checkFile("fixture","ru",{name,model,plan});

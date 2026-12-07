@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import {readFileSync,writeFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
-const runtime=readFileSync(new URL("./runtime.js",import.meta.url),"utf8");
+const runtime=["shortage.js","shortage-ui.js","runtime.js"].map(f=>readFileSync(new URL("./"+f,import.meta.url),"utf8")).join("\n");
 export function patchSource(source){
- if(source.includes("PP_PLAN_EXCEL_AUDIT_FIELDS_V2"))return source;
+ if(source.includes("PP_PLAN_EXCEL_SHORTAGE_V3"))return source;
  if(source.includes("__PP_PLAN_EXCEL_V1__")){
   // Replace only the installed Excel IIFE, not any later optimizer/UI patches.
   const marker=";(function ppPlanExcelExport(){";
@@ -18,7 +18,7 @@ export function patchSource(source){
  return source+"\n"+runtime+"\n";
 }
 export function patchPreview(html){
- if(typeof html!=="string"||html.includes("PP_PLAN_EXCEL_AUDIT_FIELDS_V2"))return html;
+ if(typeof html!=="string"||html.includes("PP_PLAN_EXCEL_SHORTAGE_V3"))return html;
  const re=/(<script\b[^>]*id=["']pp-restart-optimizer-ui["'][^>]*>)([\s\S]*?)(<\/script\s*>)/i;
  if(!re.test(html))return html;
  return html.replace(re,(_,a,s,b)=>a+patchSource(s)+b);
