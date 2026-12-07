@@ -130,13 +130,17 @@ try{
  demoModel.materials[0].initial_stock=10;
  demoModel.materials[0].deliveries=[{at:"2026-11-17T08:20:00",quantity:25.5}];
  demoPlan.model_snapshot=demoModel;
+ demoPlan.generic_schedule=true;
+ demoPlan.batches=[];
  demoPlan.operations[0].start_min=30; demoPlan.operations[0].end_min=40;
  demoPlan.operations[0].materials=[{id:"MAT-0",quantity:12.34}];
  demoPlan.operations[0].work_intervals=[{start_min:30,end_min:40}];
+ demoPlan.generic_operations=demoPlan.operations.filter(o=>!o.is_setup).map(o=>({...o,employee_ids:o.employee_ids||[]}));
+
  await page.evaluate(({projects,project,demoPlan})=>{
   const rows=JSON.parse(projects);rows.find(x=>x.id===project).lastPlan=demoPlan;
   localStorage.setItem("prodplan.projects.v2",JSON.stringify(rows));
-  renderPlan(demoPlan);window.__PP_PLAN_EXCEL_V1__.sync();
+  window.__ppTabPlan=demoPlan;renderPlan(demoPlan);window.__PP_PLAN_EXCEL_V1__.sync();
  },{projects,project,demoPlan});
  try{await page.locator("#ppMaterialShortageSummary").waitFor({state:"visible",timeout:12000})}catch(e){
   console.log("SHORTAGE_GANTT_STATE",await page.evaluate(()=>{
@@ -145,7 +149,12 @@ try{
   }));throw e;
  }
  const mark=page.locator(".pp-material-marker").first();
- await mark.waitFor({state:"visible",timeout:12000});
+ try{await mark.waitFor({state:"visible",timeout:12000})}catch(e){
+  console.log("SHORTAGE_MARKER_STATE",await page.evaluate(()=>{
+   const d=document.getElementById("ppGanttToolV2");
+   return {gantt:window.__PP_UNIFIED_GANTT_V2__?.diagnostics,hidden:d?.hidden,bars:Array.from(d?.querySelectorAll(".pg2-bar")||[]).slice(0,8).map(x=>[x.__ppOperation?.operation_id,x.__ppOperation?.start_min,x.style.left,x.style.width]),summary:document.getElementById("ppMaterialShortageSummary")?.innerText};
+  }));throw e;
+ }
  await mark.click();
  const shortageDialog=page.locator("#ppMaterialShortageDialog");
  await shortageDialog.waitFor({state:"visible",timeout:12000});
@@ -154,7 +163,7 @@ try{
  assert.match(await shortageDialog.innerText(),/08:20/);
  await shortageDialog.getByRole("button",{name:"Close"}).click();
  await page.evaluate(({projects,plan})=>{
-  localStorage.setItem("prodplan.projects.v2",projects);renderPlan(plan);window.__PP_PLAN_EXCEL_V1__.sync();
+  localStorage.setItem("prodplan.projects.v2",projects);window.__ppTabPlan=plan;renderPlan({...plan,batches:[],generic_schedule:true});window.__PP_PLAN_EXCEL_V1__.sync();
  },{projects,plan});
  assert.equal(await page.locator(".pp-material-marker").count(),0);
  console.log("MATERIAL_SHORTAGE_GANTT_BROWSER_PASS");

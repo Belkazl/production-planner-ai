@@ -2,7 +2,7 @@
 "use strict";
 if(window.__PP_MATERIAL_SHORTAGE_UI_V1__)return;
 window.__PP_MATERIAL_SHORTAGE_UI_V1__=true;
-let cachedPlan,cachedReport,cachedId,cachedLanguage,cachedStage,revision=null;
+let cachedPlan,cachedReport,cachedId,cachedLanguage,cachedStage,revision=null,revisionBar=null;
 const el=(tag,cls,text)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(text!=null)a.textContent=text;return a};
 const styles=el("style");styles.textContent=`
 #ppMaterialShortageSummary,#ppMaterialPreflight{margin:8px 0 12px;color:#981b35}
@@ -60,12 +60,12 @@ function update(selection,standalone){
  preflight(standalone);
  const api=window.__PP_MATERIAL_SHORTAGES_V1__,stage=document.getElementById("ppGanttToolV2");
  const prev=document.getElementById("ppMaterialShortageSummary");
- if(!selection||!api||!stage){prev?.remove();stage?.querySelectorAll(".pp-material-marker,.pp-material-delay,.pp-material-arrival").forEach(x=>x.remove());revision=null;return;}
+ if(!selection||!api||!stage){prev?.remove();stage?.querySelectorAll(".pp-material-marker,.pp-material-delay,.pp-material-arrival").forEach(x=>x.remove());revision=null;revisionBar=null;return;}
  const {project,plan,id}=selection,lang=isRU();
  if(plan!==cachedPlan||id!==cachedId){cachedReport=api.audit(project,plan);cachedPlan=plan;cachedId=id;revision=null}
- const first=stage.hidden?null:stage.querySelector(".pg2-row");
- if(stage!==cachedStage||lang!==cachedLanguage||first!==revision){
-  cachedStage=stage;cachedLanguage=lang;revision=first;
+ const first=stage.hidden?null:stage.querySelector(".pg2-row"), firstBar=stage.hidden?null:stage.querySelector(".pg2-bar");
+ if(stage!==cachedStage||lang!==cachedLanguage||first!==revision||firstBar!==revisionBar){
+  cachedStage=stage;cachedLanguage=lang;revision=first;revisionBar=firstBar;
   prev?.remove();stage.querySelectorAll(".pp-material-marker,.pp-material-delay,.pp-material-arrival").forEach(x=>x.remove());
   document.getElementById("ppMaterialShortageDialog")?.close();
   const report=cachedReport,find=report.findings;
