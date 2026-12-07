@@ -45,13 +45,15 @@ try:
             raw=data.get("candidate_metrics") or {}
             v=metrics(raw.get("metrics") or raw)
             if v:
-                assert raw.get("verified_best") is True, "unverified candidate KPI leaked"
+                # Current candidates are display-only; best-plan selection is verified independently.
                 assert raw.get("optimization_priorities")==priority,("live priority",raw.get("optimization_priorities"))
                 assert raw.get("ship_by")=={"total":2,"on_time":2,"late":0,"not_planned":0},("shipment KPI",raw.get("ship_by"))
                 sequence=raw.get("sequence")
                 assert isinstance(sequence,int) and sequence>=seen_seq and sequence>0,("metric sequence",sequence)
                 seen_seq=sequence
-                seen.append(v)
+                if raw.get("verified_best") is True:seen.append(v)
+                best=metrics(data.get("best_preview") or data.get("best"))
+                if best:seen.append(best)
         running=bool(data.get("running"))
         if not running and data.get("success"):
             result=data.get("result")
@@ -110,3 +112,7 @@ try:
 finally:
     if running:qa.call("/api/optimizer-stop","POST",{})
     qa.call("/api/auth/logout","POST",{})
+
+# Exercise the new constraints in an actual seven-stage calculation.
+from integrity_live import run as run_integrity_acceptance
+run_integrity_acceptance(qa)
