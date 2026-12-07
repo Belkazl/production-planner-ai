@@ -232,3 +232,70 @@ async function ppAuthenticatedHandler(req){
 """
 write("auth-runtime.js",s)
 print("PP_PRIORITY_INTEGRATION_PATCH_PASS",flush=True)
+
+
+# Apply the integrity repair to the already patched current native source.
+# The existing release pipeline remains unchanged; every anchor is fail-closed.
+s=(out/"joint_minibatch.py").read_text(encoding="utf-8")
+if "PP_PLAN_INTEGRITY_V1" not in s:
+    s=once(s,"        verify_constraints(model, copy.deepcopy(sim), pins or [], ga)\n",
+        "        verify_constraints(model, copy.deepcopy(sim), pins or [], ga)\n        pi_audit(model,sim)\n")
+    s=once(s,"        for candidate in seeds:\n            _pins_accept(candidate, pins)\n        individuals = _diverse_population(seeds, seeds, specs, rng, frozen,\n            population, evaluated_keys, required=seeds[:1])",
+        """        required=seeds[:1]
+        if not pins and deadline_offsets(normalized):
+            sequence=deadline_sequence(normalized,default.sequence)
+            parts=default.mapping()
+            parts.update(frozen)
+            deadline_default=validate_genome(Genome(sequence,tuple((oid,parts[oid]) for oid in sequence)),specs,frozen)
+            if deadline_default not in seeds:seeds.insert(0,deadline_default)
+            required=list(dict.fromkeys([deadline_default]+required))[:population]
+        for candidate in seeds:
+            _pins_accept(candidate, pins)
+        individuals = _diverse_population(seeds, seeds, specs, rng, frozen,
+            population, evaluated_keys, required=required)""")
+    s+="\n# PP_PLAN_INTEGRITY_V1\n"+(here/"integrity.py").read_text(encoding="utf-8")+"\n"
+write("joint_minibatch.py",s)
+
+s=(out/"full_runtime_adapter.py").read_text(encoding="utf-8")
+if "PP_PLAN_INTEGRITY_V1" not in s:
+    s=once(s,"    original = _wc_prepare_model(original)",
+        """    from .joint_minibatch import pi_normalize, pi_install_materials, deadline_sequence
+    original = pi_normalize(original)
+    original = _wc_prepare_model(original)""")
+    s=once(s,"    normalized = _wc_restore_model(normalized, original)","    normalized = pi_normalize(_wc_restore_model(normalized, original))")
+    s=once(s,"    ga['install_model'](normalized)\n    gens=","    ga['install_model'](normalized)\n    pi_install_materials(ga,normalized)\n    gens=")
+    s=once(s,"                hint=order_ids\n            initial=ga['_pp_schedule_sequence'](normalized,hint)",
+        "                hint=order_ids\n            if not continuing and priority and priority[0]=='deadlines':\n                hint=list(deadline_sequence(normalized,hint))\n            initial=ga['_pp_schedule_sequence'](normalized,hint)")
+    s=once(s,"        stated=float(sim['duration_minutes'])",
+        "        from .joint_minibatch import pi_audit\n        pi_audit(model,sim)\n        stated=float(sim['duration_minutes'])")
+    s=once(s,"    if sim.get('_pp_staff_retimed_rows'):",
+        "    if sim.get('integrity_version'):plan['integrity_version']=sim['integrity_version']\n    if sim.get('_pp_staff_retimed_rows'):")
+    s=once(s,"    result.pop('_pp_verified_checkpoint_v1',None)",
+        """    if normalized.get('technical_processes'):
+        if result.get('integrity_version')!='resource-integrity-v1':raise FullGAError('integrity_unverified_result')
+        result['input_model']=copy.deepcopy(normalized)
+    result.pop('_pp_verified_checkpoint_v1',None)
+    # PP_PLAN_INTEGRITY_V1""")
+write("full_runtime_adapter.py",s)
+
+s=(out/"python-ga-upstream.mjs").read_text(encoding="utf-8")
+if "PP_PLAN_INTEGRITY_V1" not in s:
+    s=once(s,"const compareNative=function compareNative(candidate,prior,objective,model,reference,priorities){",
+        """// PP_PLAN_INTEGRITY_V1
+const compareNative=function compareNative(candidate,prior,objective,model,reference,priorities){
+ const verified=p=>p?.integrity_version==='resource-integrity-v1';
+ if(verified(candidate)!==verified(prior))return verified(prior);""")
+    s=once(s,"const continuationFloor=previousResult&&requestedGenome&&previousGenome",
+        "const continuationFloor=previousResult?.integrity_version==='resource-integrity-v1'&&requestedGenome&&previousGenome")
+write("python-ga-upstream.mjs",s)
+
+s=(out/"restart-optimizer-ui.js").read_text(encoding="utf-8")
+if "PP_PLAN_INTEGRITY_V1" not in s:
+    s=once(s,"const prefersNew=(candidate,existing,key)=>{\n if(!candidate||candidate.valid===false||candidate.partial===true)return false;",
+        """// PP_PLAN_INTEGRITY_V1
+const prefersNew=(candidate,existing,key)=>{
+ if(!candidate||candidate.valid===false||candidate.partial===true)return false;
+ const verified=p=>p?.integrity_version==='resource-integrity-v1';
+ if(verified(candidate)!==verified(existing))return verified(candidate);""")
+write("restart-optimizer-ui.js",s)
+print("PP_PLAN_INTEGRITY_PATCH_PASS",flush=True)
