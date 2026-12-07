@@ -341,3 +341,41 @@ def pi_attach_evidence(plan, model, report):
     pi_require(plan.get("integrity_version") == PI_VERSION, "integrity_unverified_result")
     plan["input_model"] = _pi_copy.deepcopy(model)
     plan["order_deadlines"] = report(model, plan)
+
+
+def pi_exact_resume(plan, model, objective, pins, ga, exporter):
+    """Export the exact partition of this independently checked worker plan.
+
+    An initial feasible schedule can precede the joint-search incumbent cache.
+    In that case the native exporter returns its legacy order-only envelope.
+    Upgrade only that worker-owned, already verified plan, using the native
+    batch signature, capacity/quantity/lattice checks and pin validator.
+    Never import a client-supplied genome or a genome from another candidate.
+    """
+    state = exporter(plan, model, objective, pins, ga=ga)
+    if not model.get("technical_processes"):
+        return state
+    from .joint_continuation import _hooks, _validated_genome, _bounded_json, JOINT_SCHEMA
+    pi_require(plan.get("integrity_version") == PI_VERSION, "integrity_unverified_resume")
+    pi_require(_hooks(ga) is not None, "integrity_joint_resume_unavailable")
+    sequence = plan.get("order_sequence")
+    pi_require(isinstance(sequence, list) and len(sequence) == len(model["orders"])
+               and len(set(map(str, sequence))) == len(sequence)
+               and set(map(str, sequence)) == {str(o["id"]) for o in model["orders"]},
+               "integrity_resume_order_sequence")
+    exact = _batch_signature(plan, tuple(map(str, sequence)))
+    specs = _model_specs(ga, model, exact.mapping())
+    validated = validate_genome(exact, specs)
+    pi_require(validated == exact, "integrity_resume_partition_changed")
+    _pins_accept(validated, pins or [])
+    genome = _validated_genome(validated.json(), model, sequence)
+    if state.get("version") == 2:
+        pi_require(state.get("batch_genome") == genome, "integrity_resume_genome_mismatch")
+    else:
+        pi_require(state.get("version") == 1, "integrity_resume_version")
+        state = dict(state, version=2, joint_schema=JOINT_SCHEMA, batch_genome=genome)
+    state = _bounded_json(state)
+    # The browser's selected-plan continuation path consumes this exact
+    # genome as an unscored proposal; the native loader validates it again.
+    plan["batch_genome"] = _pi_copy.deepcopy(genome)
+    return state

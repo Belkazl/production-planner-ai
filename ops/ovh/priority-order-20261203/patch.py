@@ -287,6 +287,23 @@ if "PP_INTEGRITY_EVIDENCE_V2" not in s:
     s=once(s,"        result['input_model']=copy.deepcopy(normalized)",
         """        from .joint_minibatch import pi_attach_evidence, deadline_report
         pi_attach_evidence(result,normalized,deadline_report)""")
+if "PP_INTEGRITY_EXACT_RESUME_V3" not in s:
+    s=once(s,"            initial=ga['_pp_setup_generic_apply'](normalized,initial)\n            checked=_live_scheduler_preview",
+        "            initial=ga['_pp_setup_generic_apply'](normalized,initial)\n            if isinstance(initial,dict):initial.setdefault('order_sequence',list(map(str,hint)))\n            checked=_live_scheduler_preview")
+    s=once(s,"        stored=cache.get('best_order')",
+        "        stored=sim.get('order_sequence') or cache.get('best_order')")
+    s=once(s,"            plan['resume_state']=export_resume_state(plan,model,objective,pins,ga=ga)",
+        """            from .joint_minibatch import pi_exact_resume
+            plan['resume_state']=pi_exact_resume(plan,model,objective,pins,ga,export_resume_state)
+            # PP_INTEGRITY_EXACT_RESUME_V3""")
+    # Keep the existing native export block for other modes. In resource mode
+    # refresh the selected plan's exact resume envelope after final counters.
+    s=once(s,"        pi_attach_evidence(result,normalized,deadline_report)\n    result.pop('_pp_verified_checkpoint_v1',None)",
+        """        pi_attach_evidence(result,normalized,deadline_report)
+        from .joint_minibatch import pi_exact_resume
+        try:result['resume_state']=pi_exact_resume(result,normalized,objective,pins,ga,export_resume_state)
+        except (ContinuationError,ValueError,TypeError,KeyError,OverflowError) as ex:raise FullGAError('integrity_exact_resume_failed') from ex
+    result.pop('_pp_verified_checkpoint_v1',None)""")
 write("full_runtime_adapter.py",s)
 
 s=(out/"python-ga-upstream.mjs").read_text(encoding="utf-8")
@@ -307,6 +324,16 @@ if "PP_INTEGRITY_EVIDENCE_V2" not in s:
  const a=candidate._pp_native_schedule_v1,b=prior._pp_native_schedule_v1;""")
     s=once(s,"'setup_duration_total_minutes','_pp_native_schedule_v1'];",
         "'setup_duration_total_minutes','_pp_native_schedule_v1','integrity_version','input_model','order_deadlines'];")
+if "PP_INTEGRITY_EXACT_RESUME_V3" not in s:
+    s=once(s,"    (!prior.input_model||typeof prior.input_model!=='object'||Array.isArray(prior.input_model)))return candidate;",
+        """    (!prior.input_model||typeof prior.input_model!=='object'||Array.isArray(prior.input_model)||
+     prior.resume_state?.version!==2||!prior.resume_state.batch_genome))return candidate;
+ // PP_INTEGRITY_EXACT_RESUME_V3""")
+    s=once(s,"    const plan=publicPlan(raw,model);\n    if(!plan||plan.valid!==true||plan.partial===true||",
+        """    const plan=publicPlan(raw,model);
+    if(plan?.integrity_version==='resource-integrity-v1'&&
+       (plan.resume_state?.version!==2||!plan.resume_state.batch_genome||!plan.input_model))return null;
+    if(!plan||plan.valid!==true||plan.partial===true||""")
 write("python-ga-upstream.mjs",s)
 
 s=(out/"restart-optimizer-ui.js").read_text(encoding="utf-8")

@@ -117,7 +117,7 @@ const keep=new Function("compareNative","sameConstraints",bridge.slice(keepStart
 const effective={...dated,technical_processes:[{id:"P"}]};
 const context={model_key:"same",pin_key:"none"};
 const native={version:"integrated-native-setup-v1-20261125",context};
-const finished={...p1,_pp_native_schedule_v1:native,input_model:effective,order_deadlines:[{order_id:"A",status:"on_time"}]};
+const finished={...p1,_pp_native_schedule_v1:native,input_model:effective,resume_state:{version:2,batch_genome:{version:1,order_sequence:["A","B"],partitions:[{order_id:"A",sizes:[1]},{order_id:"B",sizes:[1]}]}},order_deadlines:[{order_id:"A",status:"on_time"}]};
 const betterCheckpoint={...finished,duration_minutes:finished.duration_minutes-1,
  operations:[{order:"A",end_min:900},{order:"B",end_min:3000}],
  order_deadlines:[{order_id:"A",status:"on_time",completion_min:900}]};
@@ -126,6 +126,9 @@ assert.equal(retained.duration_minutes,betterCheckpoint.duration_minutes);
 assert.deepEqual(retained.operations,betterCheckpoint.operations);
 assert.deepEqual(retained.input_model,effective);
 assert.deepEqual(retained.order_deadlines,betterCheckpoint.order_deadlines);
+assert.deepEqual(retained.resume_state,betterCheckpoint.resume_state);
+const orderOnly={...betterCheckpoint,resume_state:{version:1,order_sequence:["A","B"]}};
+assert.equal(keep(finished,orderOnly,"duration","same",()=>true,dated,null,keys),finished);
 const missing={...betterCheckpoint};delete missing.input_model;
 assert.equal(keep(finished,missing,"duration","same",()=>true,dated,null,keys),finished);
 assert.equal(keep(finished,betterCheckpoint,"duration","different",()=>true,dated,null,keys),finished);

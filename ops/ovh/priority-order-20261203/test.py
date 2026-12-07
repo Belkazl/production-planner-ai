@@ -155,3 +155,52 @@ installed_evidence_call(preview,"plan","model")
 installed_evidence_call(run,"result","normalized")
 assert adapter_src.index("pi_attach_evidence(plan,model,deadline_report)")<adapter_src.index("plan['_pp_verified_checkpoint_v1']=True")
 print("RESOURCE_INTEGRITY_CHECKPOINT_AND_TERMINAL_EVIDENCE_PASS",flush=True)
+
+
+# Reproduce the exact failure: an independently verified initial schedule
+# that has not entered the GA incumbent cache gets a v1 native export.
+from ga_workers import joint_continuation as jc
+resume_model={"start":"2026-12-04T08:00:00","quantity_unit":"m2",
+              "technical_processes":[{"id":"P"}],
+              "orders":[{"id":"A","quantity":81.25,"unit":"m2"},{"id":"B","quantity":62.5,"unit":"m2"}],
+              "equipment":[{"id":"E","capacity":40}]}
+resume_plan={"valid":True,"partial":False,"integrity_version":m.PI_VERSION,
+             "order_sequence":["B","A"],"duration_minutes":100.0,"optimization_run":2,"total_generations":6,
+             "batches":[{"order":"A","batch":1,"quantity":40},{"order":"A","batch":2,"quantity":40},
+                        {"order":"A","batch":3,"quantity":1.25},{"order":"B","batch":1,"quantity":40},
+                        {"order":"B","batch":2,"quantity":22.5}]}
+loaded=[]
+hooks={"version":jc.JOINT_SCHEMA,"export_incumbent":lambda p:None,"load_incumbent":lambda g:loaded.append(g)}
+resume_ga={jc.STATE_KEY:hooks,"_PP_GENERIC_STATE":{},
+           "_pp_order_batch_capacity":lambda model,o:40,
+           "_pp_batch_equipment_fits":lambda order,e:True}
+native_legacy=jc.export_joint_resume_state(resume_plan,resume_model,"duration",[],ga=resume_ga)
+assert native_legacy["version"]==1
+state=m.pi_exact_resume(resume_plan,resume_model,"duration",[],resume_ga,jc.export_joint_resume_state)
+assert state["version"]==2
+expected_genome={"version":1,"order_sequence":["B","A"],
+                 "partitions":[{"order_id":"B","sizes":[40,22.5]},{"order_id":"A","sizes":[40,40,1.25]}]}
+assert state["batch_genome"]==resume_plan["batch_genome"]==expected_genome
+assert state["model_hash"]==native_legacy["model_hash"] and state["pin_hash"]==native_legacy["pin_hash"]
+assert jc.load_joint_resume_plan(resume_plan,resume_model,"duration",[],resume_ga)==["B","A"]
+assert loaded==[expected_genome]
+hooks["export_incumbent"]=lambda p:expected_genome
+assert m.pi_exact_resume(resume_plan,resume_model,"duration",[],resume_ga,jc.export_joint_resume_state)==state
+wrong=copy.deepcopy(expected_genome);wrong["partitions"][0]["sizes"]=[30,32.5]
+hooks["export_incumbent"]=lambda p:wrong
+try:m.pi_exact_resume(resume_plan,resume_model,"duration",[],resume_ga,jc.export_joint_resume_state)
+except ValueError as ex:assert str(ex)=="integrity_resume_genome_mismatch"
+else:raise AssertionError("Mismatching cached genome was accepted")
+hooks["export_incumbent"]=lambda p:None
+for bad in (dict(resume_plan,batches=resume_plan["batches"][:-1]),
+            dict(resume_plan,batches=[dict(x,quantity=41) if x["order"]=="A" and x["batch"]==1 else x for x in resume_plan["batches"]]),
+            dict(resume_plan,integrity_version="unverified")):
+    try:m.pi_exact_resume(bad,resume_model,"duration",[],resume_ga,jc.export_joint_resume_state)
+    except ValueError:pass
+    else:raise AssertionError("Invalid checkpoint was accepted")
+# Verify that both actual worker branches invoke the tested helper.
+for fn in (preview,run):
+    calls=[n for n in ast.walk(fn) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="pi_exact_resume"]
+    assert len(calls)==1,(fn.name,len(calls))
+assert "initial.setdefault('order_sequence',list(map(str,hint)))" in adapter_src
+print("RESOURCE_INTEGRITY_INITIAL_AND_FINAL_EXACT_RESUME_PASS",flush=True)
