@@ -29,29 +29,24 @@ jobs:
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
           from pathlib import Path
           import ast,re
-          ga=Path.home()/'liftorbit-migration/sources/current/ga/ga_workers'
-          wanted={
-           'continuation.py':{'export_resume_state','import_resume_state'},
-           'joint_continuation.py':{'export_joint_resume_state','import_joint_resume_state','export_resume_state','import_resume_state'},
-           'joint_minibatch.py':{'_batch_signature','validate_genome','_model_specs','install_joint_minibatch_search','Genome'},
-           'full_runtime_adapter.py':{'_live_scheduler_preview'},
-          }
-          for name,names in wanted.items():
-           p=ga/name
-           if not p.is_file():print('SOURCE_MISSING',name);continue
-           src=p.read_text();tree=ast.parse(src)
-           print('SOURCE',name,len(src))
-           for n in tree.body:
-            if isinstance(n,(ast.FunctionDef,ast.ClassDef)):
-             print('SIGNATURE',name,n.lineno,n.name)
-             if name in ('continuation.py','joint_continuation.py') or n.name in names:
-              if n.name=='install_joint_minibatch_search':
-               lines=src.splitlines()
-               for idx in range(n.lineno-1,n.end_lineno):
-                if re.search(r'best_genome|batch_genome|resume_state|_PP_JOINT_BATCH_STATE|runtime\[\x27active\x27\]|_batch_signature\(',lines[idx]):
-                 for k in range(max(n.lineno-1,idx-2),min(n.end_lineno,idx+3)):
-                  print('JOINT',k+1,lines[k])
-              else:
-               print('FUNCTION',name,n.name)
-               print(ast.get_source_segment(src,n))
+          root=Path.home()/'liftorbit-migration/sources'
+          ga=root/'current/ga/ga_workers'
+          app=root/'ovh-app/current'
+          for p,pattern in [
+           (ga/'manager.py',r'FullGAError|worker_failed|str\(exc|str\(error|except BaseException|msg.get\("error"|terminal_error'),
+           (ga/'joint_minibatch.py',r'evaluate_feasibility\(|except .*InfeasibleCandidate|joint_no_feasible_solution'),
+           (ga/'full_runtime_adapter.py',r'FullGAError|ga_optimizer_failed|_namespace\(|^SOURCE\s*='),
+           (app/'python-ga-upstream.mjs',r'ga_optimizer_failed|state.error=.*status.error|status.error|function progressResponse|const progressResponse'),
+           (app/'auth-runtime.js',r'ga_optimizer_failed|ga_worker_failed'),
+          ]:
+           if not p.is_file():continue
+           ls=p.read_text().splitlines();print('SOURCE',p.name,len(ls))
+           indexes=set()
+           for i,l in enumerate(ls):
+            if re.search(pattern,l):indexes.update(range(max(0,i-5),min(len(ls),i+10)))
+           for i in sorted(indexes)[:350]:
+            line=ls[i]
+            if re.search(r'(password|secret|token|cookie|authorization|credential|private.key|process\.env)',line,re.I):
+             line='[configuration line omitted]'
+            print('SRC',p.name,i+1,line[:400])
           PY
