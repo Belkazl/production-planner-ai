@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readdir,readFile,writeFile,lstat} from 'node:fs/promises';
 import {join} from 'node:path';
-import {validate} from './renderer.mjs';
+import {validate} from './renderer-stock.mjs';
 const [source,out]=process.argv.slice(2);
 if(!source||!out)throw Error('Usage: node pack.mjs CONTENT_DIR SNAPSHOT.json');
 const read=async(p,max)=>{const s=await lstat(p);if(!s.isFile()||s.size<1||s.size>max)throw Error('invalid content file: '+p);return readFile(p);};
@@ -16,7 +16,7 @@ for(const n of await list(join(source,'cases'),/^[a-z0-9]+(?:-[a-z0-9]+)*\.json$
  cases.push(c);
 }
 let assetNames=[];
-try{assetNames=await list(join(source,'assets'),/^[a-f0-9]{64}\.(webp|json|csv)$/,120);}catch(e){if(e.code!=='ENOENT')throw e;}
+try{assetNames=await list(join(source,'assets'),/^[a-f0-9]{64}\.(webp|json|csv|sealed)$/,120);}catch(e){if(e.code!=='ENOENT')throw e;}
 let total=0;
 for(const n of assetNames){
  const [id,type]=n.split('.'),bytes=await read(join(source,'assets',n),2_000_000);

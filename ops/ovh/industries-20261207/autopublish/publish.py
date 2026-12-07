@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run as the existing unprivileged CI account. Publish only one Industries data file."""
-import fcntl, hashlib, json, os, re, stat, sys, tempfile, time
+import base64, fcntl, hashlib, json, os, re, stat, sys, tempfile, time
 from pathlib import Path
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError
@@ -71,9 +71,10 @@ def check(raw):
         assert c==200 and 'noindex' in h.get('X-Robots-Tag','') and b'this is a private preview' in b.lower()
     for a in x['assets']:
         ref,ext=a['id'],a['type']
-        assert re.fullmatch(r'[a-f0-9]{64}',ref) and ext in ('webp','json','csv')
-        c,h,b=get('/assets/industries/data/'+ref+'.'+ext)
-        assert c==200 and sha(b)==ref
+        assert re.fullmatch(r'[a-f0-9]{64}',ref) and ext in ('webp','json','csv','sealed')
+        c,h,b=get('/assets/industries/data/'+ref+'.'+('webp' if ext=='sealed' else ext))
+        needed=base64.b64decode(a['base64'],validate=True)[420:452].hex() if ext=='sealed' else ref
+        assert c==200 and sha(b)==needed
     for n,media in [('liftorbit-screenshot.webp','image/webp'),('liftorbit-finish.webp','image/webp'),('manual-plan.csv','text/csv'),('coffee-roastery.prodplan.json','application/json')]:
         c,h,b=get('/assets/industries/coffee-roasting/'+n)
         assert c==200 and h.get('Content-Type','').startswith(media)

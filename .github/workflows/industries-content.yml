@@ -7,7 +7,7 @@ on:
       - '.github/workflows/industries-content.yml'
   push:
     branches: [main]
-    paths: ['content/liftorbit-industries/**']
+    paths: ['content/liftorbit-industries/**', '.github/workflows/industries-content.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,9 @@ jobs:
           node "$d/autopublish/unit.mjs"
           bash -n "$d/autopublish/install-admin.sh"
           python3 -m py_compile "$d/autopublish/prepare.py" "$d/autopublish/publish.py"
-          ( cd "$d"; sha256sum --strict -c autopublish/SHA256SUMS )
+          node "$d/autopublish/magnific/test.mjs"
+          bash -n "$d/autopublish/magnific/install-admin.sh"
+          ( cd "$d"; sha256sum --strict -c autopublish/SHA256SUMS; sha256sum --strict -c autopublish/magnific/SHA256SUMS )
   publish:
     needs: verify
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -76,3 +78,4 @@ jobs:
           test "$gate" = installed
           scp -q "${opts[@]}" "$dir/snapshot.json" "$USER@$HOST:/opt/liftorbit/editorial/publish/incoming-industries-$run.json"
           ssh "${opts[@]}" "$USER@$HOST" "python3 - '$run' '$rev'" < "$d/publish.py"
+          ssh "${opts[@]}" "$USER@$HOST" 'p=/opt/liftorbit/editorial/industries-stock-public.pem; if test -f "$p"; then test ! -w "$p"; cat "$p"; fi'
