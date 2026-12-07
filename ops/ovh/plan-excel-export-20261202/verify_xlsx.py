@@ -16,7 +16,7 @@ with zipfile.ZipFile(path) as z:
 w = load_workbook(path, data_only=False)
 names = ["Summary", "Operations", "Equipment", "Employees", "Resource totals", "Orders", "Materials", "Material events"]
 ru_names = ["Сводка", "Операции", "Оборудование", "Сотрудники", "Загрузка ресурсов", "Заказы", "Материалы", "Движение материалов"]
-expected_names = (names + ["Input model", "Work intervals"]) if language == "en" else (ru_names + ["Входная модель", "Рабочие интервалы"])
+expected_names = (names + ["Input model", "Material shortages", "Work intervals"]) if language == "en" else (ru_names + ["Входная модель", "Дефицит материалов", "Рабочие интервалы"])
 if plan.get("blocked_orders"):
     expected_names.append("Blocked orders" if language == "en" else "Заблокированные заказы")
 assert w.sheetnames == expected_names, w.sheetnames
@@ -54,7 +54,7 @@ for i, op in enumerate(source,1):
         assert isinstance(r[6],datetime.datetime) and isinstance(r[7],datetime.datetime)
 assert orders.max_row == len(model.get("orders") or [])+1
 assert materials.max_row == len(model.get("materials") or [])+1
-input_sheet, intervals = w.worksheets[8:10]
+input_sheet, shortages, intervals = w.worksheets[8:11]
 recovered = json.loads("".join(row[1] for row in input_sheet.iter_rows(min_row=2,values_only=True)))
 assert recovered == (plan.get("model_snapshot") or plan.get("input_model") or model), "Input model JSON must round-trip exactly"
 assert intervals.max_row == 1+sum(len(r.get("work_intervals") or []) for r in source)
@@ -93,4 +93,7 @@ if mode == "fixture":
     assert events.max_row == 6
     assert next(r for r in orders.values if r[0]=="2601")[9] == datetime.datetime(2026,11,18,16,0)
     assert w.worksheets[-1]["A2"].value == "2606"
+    assert shortages["A2"].value == "2606" and shortages["D2"].value == "Unused"
+    assert shortages["J2"].value is None and shortages["K2"].value is None
+    assert shortages["L2"].value in ("Blocked — no confirmed delivery date","Заблокировано — нет подтверждённой даты поставки")
 print("EXCEL_WORKBOOK_OPENPYXL_PASS",json.dumps({"mode":mode,"language":language,"sheets":len(w.sheetnames),"operations":len(source),"numericAndDateTypes":True,"formulaInjectionProtected":True},ensure_ascii=False))

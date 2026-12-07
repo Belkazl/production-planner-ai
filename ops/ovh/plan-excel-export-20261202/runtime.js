@@ -1,7 +1,7 @@
 ;(function ppPlanExcelExport(){
 "use strict";
 if(window.__PP_PLAN_EXCEL_V1__)return;
-// PP_PLAN_EXCEL_AUDIT_FIELDS_V2: deadlines, work intervals, and input evidence.
+// PP_PLAN_EXCEL_SHORTAGE_V3: snapshot-consistent shortages and native material entries.
 const MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const arr=v=>Array.isArray(v)?v:[];
 const str=v=>v==null?"":String(v);
@@ -35,7 +35,9 @@ const ids=(o,kind)=>{
 };
 function workbookData(project,plan,language){
  const t=(en,rr)=>language==="ru"?rr:en;
- const m=project.model||{},p=plan,ops=operations(p),start=startOf(p,m);
+ const p=plan, snapshot=p.model_snapshot??p.input_model??project.model_snapshot??null;
+ const shortageAPI=window.__PP_MATERIAL_SHORTAGES_V1__;
+ const m=shortageAPI.modelOf(project,p),ops=operations(p),start=startOf(p,m);
  const eq=arr(m.equipment).length?arr(m.equipment):arr(m.autoclaves);
  const em=arr(m.employees),orders=arr(m.orders),materials=arr(m.materials).length?arr(m.materials):m.material?[m.material]:[];
  const proc=arr(m.technical_processes);
@@ -138,8 +140,8 @@ function workbookData(project,plan,language){
    events.push([id,name,t("Delivery","Поставка"),dateCell(at),rel(at),"","",num(value(d.quantity,d.delivery_kg,d.amount)),str(value(d.unit,mu))]);
   }
   const consumed=[];
-  for(const {o} of sorted)for(const r of arr(o.resources)){
-   if(r?.resource_type!=="material"||![str(value(r.id,r.resource_ref)),str(r.name)].some(x=>x&&[id,name].includes(x)))continue;
+  for(const {o} of sorted)for(const r of shortageAPI.consumption(o)){
+   if(![str(r.id),str(r.name)].some(x=>x&&[id,name].includes(x)))continue;
    consumed.push([id,name,t("Consumption","Расход"),clock(o,"start"),begin(o),orderId(o),batchId(o),num(r.quantity),str(value(r.unit,mu))]);
   }
   if(!consumed.length)for(const b of arr(p.batches)){
@@ -159,7 +161,6 @@ function workbookData(project,plan,language){
  // parameters, calendars, BOM and setup rules. 8k chunks avoid Excel cell truncation.
  // A saved model snapshot is authoritative; otherwise identify the current
  // project model explicitly instead of pretending it is a historical snapshot.
- const snapshot=p.model_snapshot??p.input_model??project.model_snapshot??null;
  const modelJson=JSON.stringify(snapshot??m,null,2);
  const chunks=[];
  for(let i=0;i<modelJson.length;){let end=Math.min(i+8000,modelJson.length);if(end<modelJson.length&&/[\uD800-\uDBFF]/.test(modelJson[end-1]))end--;chunks.push([chunks.length+1,modelJson.slice(i,end)]);i=end;}
@@ -168,6 +169,12 @@ function workbookData(project,plan,language){
  for(const [code,en,rr] of [["on_time","Dated orders on time","Заказы со сроком — вовремя"],["late","Dated orders late","Заказы со сроком — просрочены"],["not_planned","Dated orders not planned","Заказы со сроком — не запланированы"]]){
   metricRows.push([t(en,rr),deadlineRows.size?[...deadlineRows.values()].filter(r=>r.status===code).length:null,""]);
  }
+ const report=shortageAPI.audit(project,p),flags=report.findings;
+ add(t("Material shortages","Дефицит материалов"),
+  [t("Order","Заказ"),t("Batch","Партия"),t("Operation","Операция"),t("Material","Материал"),t("Required","Нужно"),t("Available","В наличии"),t("Missing","Не хватает"),t("Unit","Ед."),t("Readiness","Готовность партии"),t("Delivery","Поставка"),t("Scheduled start","Старт по плану"),t("Status","Статус"),t("Shipment at risk","Отгрузка под угрозой")],
+  flags.map(x=>[x.order,x.batch,x.operation,x.name,x.needed,x.available,x.missing,x.unit,dateCell(report.start,x.ready),dateCell(report.start,x.arrival),dateCell(report.start,x.actual),x.blocked?(x.arrival==null?t("Blocked — no confirmed delivery date","Заблокировано — нет подтверждённой даты поставки"):t("Blocked","Заблокировано")):t("Shortage before delivery","Дефицит до поставки"),x.shipmentRisk?t("Yes","Да"):""]),
+  [16,18,28,30,15,16,16,12,23,23,23,46,24]);
+ metricRows.push([t("Confirmed shortage events","Подтверждённые случаи дефицита"),flags.length,""]);
  const intervals=sorted.flatMap(({o,n})=>arr(o.work_intervals).map((w,i)=>[n,orderId(o),batchId(o),str(o.operation_id),i+1,num(w.start_min),num(w.end_min),dateCell(start,num(w.start_min)),dateCell(start,num(w.end_min))]));
  add(t("Work intervals","Рабочие интервалы"),[t("Operation row","Строка операции"),t("Order","Заказ"),t("Batch","Партия"),t("Operation ID","ID операции"),t("Interval","Интервал"),t("Start offset, min","Начало, мин"),t("Finish offset, min","Конец, мин"),t("Start","Начало"),t("Finish","Окончание")],intervals,[18,18,18,22,12,20,20,23,23]);
  if(blocked.length)add(t("Blocked orders","Заблокированные заказы"),[t("Order","Заказ"),t("Reason","Причина"),t("Materials","Материалы"),t("Details","Подробности")],blocked.map(o=>[orderId(o),str(value(o.reason,o.error,o.status)),arr(o.materials).map(x=>str(value(x.name,x.id,x.material_id))).join("; "),JSON.stringify(o)]),[18,32,40,65]);
@@ -266,7 +273,9 @@ function sync(){
  if(!button.querySelector(".pp-sdk-ButtonInner")&&anchor.querySelector(".pp-sdk-ButtonInner")){
   const inner=document.createElement("span");inner.className="pp-sdk-ButtonInner";button.replaceChildren(inner);
  }
- const available=!!selection()&&!working;
+ const accepted=selection();
+ try{window.__PP_MATERIAL_SHORTAGE_UI_SYNC__?.(accepted)}catch(e){console.warn("PP_MATERIAL_SHORTAGE_UI",e)}
+ const available=!!accepted&&!working;
  if(button.disabled===available)button.disabled=!available;
  button.toggleAttribute("data-disabled",!available);
  const title=working?label("Exporting…","Выгрузка…"):label("Export to Excel","Экспорт в Excel");

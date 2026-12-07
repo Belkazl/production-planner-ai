@@ -1,0 +1,34 @@
+import vm from "node:vm";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {patchSource} from "./patch.mjs";
+const ctx={window:{},document:{getElementById:()=>null,documentElement:{lang:"en"},createElement:()=>({}),head:{append(){}},readyState:"loading",addEventListener(){}},TextEncoder,Blob};
+vm.createContext(ctx);
+const load=name=>vm.runInContext(readFileSync(new URL(name,import.meta.url),"utf8"),ctx);
+load("shortage.js");load("runtime.js");
+const api=ctx.window.__PP_MATERIAL_SHORTAGES_V1__,excel=ctx.window.__PP_PLAN_EXCEL_V1__;
+const start="2026-12-08T08:00:00";
+const model={start,orders:[{id:"A",quantity:20,ship_by:"2026-12-08T14:00:00"},{id:"B",quantity:10}],materials:[{id:"M",name:"Glaze X",initial_stock:80,unit:"kg",deliveries:[{at:"2026-12-08T10:00:00",quantity:15},{at:"2026-12-08T11:00:00",quantity:40}]}]};
+const project={model:{...model,materials:[{id:"M",name:"Wrong",unit:"kg",initial_stock:999}],orders:[{id:"A",quantity:888}]}};
+const work=(id,name,a,b,c={})=>({order:id,batch_id:id+".1",operation_id:name,operation_name:name,start_min:a,end_min:b,...c});
+const operations=[work("A","Prep",0,15),work("A","Glaze",300,360,{materials:[{id:"M",quantity:120}],resources:[{resource_type:"material",id:"M",quantity:999}]}),work("A","Fire",360,500),work("B","Use",120,140,{materials:[{id:"M",quantity:10}]})];
+const plan={start,model_snapshot:model,operations,blocked_orders:[{order:"Z",reason:"Insufficient material",materials:[{id:"N",name:"Boxes",needed:5,available:2}]}],order_deadlines:[{order_id:"A",status:"late"},{order_id:"Z",status:"not_planned"}]};
+const [a,b]=api.audit(project,plan).findings;
+assert.equal(a.name,"Glaze X");assert.equal(a.needed,120);assert.equal(a.available,80);assert.equal(a.missing,40);assert.equal(a.ready,15);assert.equal(a.arrival,180);assert.equal(a.actual,300);assert.equal(a.shipmentRisk,true);
+assert.equal(b.missing,3);assert.equal(b.arrival,null);assert.equal(b.actual,null);assert.equal(b.shipmentRisk,true);
+assert.equal(api.audit(project,{...plan,operations,model_snapshot:{...model,materials:[{...model.materials[0],initial_stock:1000}]},blocked_orders:[]}).findings.length,0);
+assert.equal(api.audit(project,{...plan,operations,model_snapshot:{...model,materials:[{...model.materials[0],deliveries:[]}]},blocked_orders:[]}).findings.length,0,"Do not infer a resolved gap without a verified delivery");
+assert.equal(api.audit(project,{...plan,operations,blocked_orders:[{order:"C",reason:"Machine breakdown",materials:[{id:"N",name:"Boxes"}]}]}).findings.length,1);
+for(const lang of ["en","ru"]){
+ const wb=excel.workbookData(project,plan,lang);
+ assert.equal(wb[5].rows[0][2],20);
+ assert.equal(wb[6].rows[0][3],80);
+ assert.equal(wb[6].rows[0][5],130);
+ const report=wb.find(x=>x.name===(lang==="ru"?"Дефицит материалов":"Material shortages"));
+ assert.equal(report.rows.length,2);assert.equal(report.rows[0][6],40);assert.equal(report.rows[1][10],null);
+}
+const old=readFileSync(new URL("runtime.js",import.meta.url),"utf8").replace("PP_PLAN_EXCEL_SHORTAGE_V3","PP_PLAN_EXCEL_AUDIT_FIELDS_V2");
+const joined="/* left */"+old+"/* right */",patched=patchSource(joined);
+assert.ok(patched.startsWith("/* left */")&&patched.endsWith("/* right */"));
+assert.equal(patchSource(patched),patched);
+console.log("MATERIAL_SHORTAGE_LEDGER_AND_EXCEL_PASS");

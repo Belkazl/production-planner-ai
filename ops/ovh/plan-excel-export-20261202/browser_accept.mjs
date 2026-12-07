@@ -1,3 +1,4 @@
+import "./shortage.test.mjs";
 import {chromium} from "playwright-core";
 import {writeFileSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -123,6 +124,35 @@ try{
    assert.equal(posts.length,postCount,"Downloading must not trigger optimization");
   }
   await checkFile("fixture","en",{name,model,plan});
+ const demoPlan=structuredClone(plan);
+ const demoModel=structuredClone(model);
+ demoModel.materials[0].initial_stock=10;
+ demoModel.materials[0].deliveries=[{at:"2026-11-17T08:20:00",quantity:25.5}];
+ demoPlan.model_snapshot=demoModel;
+ demoPlan.operations[0].start_min=30; demoPlan.operations[0].end_min=40;
+ demoPlan.operations[0].materials=[{id:"MAT-0",quantity:12.34}];
+ demoPlan.operations[0].work_intervals=[{start_min:30,end_min:40}];
+ await page.evaluate(({projects,project,demoPlan})=>{
+  const rows=JSON.parse(projects);rows.find(x=>x.id===project).lastPlan=demoPlan;
+  localStorage.setItem("prodplan.projects.v2",JSON.stringify(rows));
+  renderPlan(demoPlan);window.__PP_PLAN_EXCEL_V1__.sync();
+ },{projects,project,demoPlan});
+ await page.locator("#ppMaterialShortageSummary").waitFor({state:"visible",timeout:12000});
+ const mark=page.locator(".pp-material-marker").first();
+ await mark.waitFor({state:"visible",timeout:12000});
+ await mark.click();
+ const shortageDialog=page.locator("#ppMaterialShortageDialog");
+ await shortageDialog.waitFor({state:"visible",timeout:12000});
+ assert.match(await shortageDialog.innerText(),/Glaz|Глазурь/);
+ assert.match(await shortageDialog.innerText(),/2.34/);
+ assert.match(await shortageDialog.innerText(),/08:20/);
+ await shortageDialog.getByRole("button",{name:"Close"}).click();
+ await page.evaluate(({projects,plan})=>{
+  localStorage.setItem("prodplan.projects.v2",projects);renderPlan(plan);window.__PP_PLAN_EXCEL_V1__.sync();
+ },{projects,plan});
+ assert.equal(await page.locator(".pp-material-marker").count(),0);
+ console.log("MATERIAL_SHORTAGE_GANTT_BROWSER_PASS");
+
   await lang.selectOption("ru");
   await page.waitForFunction(()=>document.getElementById("ppExportPlanExcel").textContent.trim()==="Экспорт в Excel",null,{timeout:10000});
   await checkFile("fixture","ru",{name,model,plan});
