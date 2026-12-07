@@ -31,6 +31,10 @@ const missingModel={...model,orders:[{id:"A",quantity:120,technical_process_id:"
 const guaranteed=api.preflight(missingModel)[0];
 assert.equal(guaranteed.needed,120);assert.equal(guaranteed.missing,40);assert.equal(guaranteed.orders[0],"A");
 assert.equal(api.preflight({...missingModel,materials:[{...model.materials[0],initial_stock:120}]}).length,0);
+const boxes={...missingModel,orders:[{id:"A",quantity:0.4,technical_process_id:"P"},{id:"B",quantity:0.4,technical_process_id:"P"}],materials:[{id:"M",name:"Boxes",unit:"шт.",initial_stock:1,deliveries:[]}]};
+assert.equal(api.preflight(boxes)[0].needed,2);
+assert.equal(api.preflight(boxes)[0].missing,1);
+assert.equal(api.preflight({...boxes,materials:[{...boxes.materials[0],initial_stock:2}]}).length,0);
 const old=readFileSync(new URL("runtime.js",import.meta.url),"utf8").replace("PP_PLAN_EXCEL_SHORTAGE_V3","PP_PLAN_EXCEL_AUDIT_FIELDS_V2");
 const joined="/* left */"+old+"/* right */",patched=patchSource(joined);
 assert.ok(patched.startsWith("/* left */")&&patched.endsWith("/* right */"));

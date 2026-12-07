@@ -93,12 +93,20 @@ function datesRelease(m,id){
 }
 function preflight(m){
  const findings=[], demand=new Map(),process=new Map(arr(m.technical_processes).map(x=>[str(x.id),x]));
+ const discrete=new Set(["pcs","pc","piece","pieces","ea","each","unit","units","шт","штука","штуки"]);
+ const units=new Map(arr(m.materials).map(x=>[str(x.id??x.name),x.unit]));
+ const isDiscrete=x=>discrete.has(str(x).trim().toLowerCase().replace(/\.+$/,""));
  for(const o of arr(m.orders)){
   const q=n(o.quantity??o.area),p=process.get(str(o.technical_process_id));if(q==null||q<=0||!p)continue;
   for(const step of arr(p.operations))for(const r of arr(step.resource_requirements)){
    if(r.resource_type!=="material"||r.consumption_rule!=="per_unit")continue;
    const id=str(r.resource_ref),rate=n(r.quantity);if(!id||rate==null||rate<=0)continue;
-   const x=demand.get(id)||{needed:0,orders:new Set()};x.needed+=q*rate;x.orders.add(str(o.id));demand.set(id,x);
+   const x=demand.get(id)||{needed:0,orders:new Set()}, raw=q*rate;
+   if(!Number.isFinite(raw))continue;
+   // At least one consumption per order/step. Splitting into batches may
+   // increase piece-unit demand; never round the totals across orders.
+   const min=isDiscrete(units.get(id)||r.unit)?Math.max(0,Math.ceil(raw-1e-9*Math.max(1,raw))):raw;
+   x.needed+=min;x.orders.add(str(o.id));demand.set(id,x);
   }
  }
  for(const mat of arr(m.materials)){

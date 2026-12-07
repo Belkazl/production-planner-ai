@@ -168,6 +168,26 @@ try{
  assert.equal(await page.locator(".pp-material-marker").count(),0);
  console.log("MATERIAL_SHORTAGE_GANTT_BROWSER_PASS");
 
+ await page.evaluate(({projects,project,model})=>{
+  const rows=JSON.parse(projects),p=rows.find(x=>x.id===project);
+  p.lastPlan.model_snapshot=structuredClone(model);
+  p.model.materials.push({id:"QA-BOX",name:"QA Shipping box",unit:"pcs",initial_stock:1,deliveries:[]});
+  p.model.technical_processes[0].operations[0].resource_requirements.push({resource_type:"material",resource_ref:"QA-BOX",quantity:0.01,consumption_rule:"per_unit"});
+  localStorage.setItem("prodplan.projects.v2",JSON.stringify(rows));window.__PP_PLAN_EXCEL_V1__.sync();
+ },{projects,project,model});
+ const preflight=page.locator("#ppMaterialPreflight");
+ await preflight.locator("summary").click({timeout:15000});
+ assert.match(await preflight.innerText(),/QA Shipping box.*Required at least 6 pcs.*Missing at least 5 pcs/);
+ assert.equal(await button.isEnabled(),true,"Previously accepted plan remains exportable after edits");
+ assert.equal(await page.evaluate(project=>{
+  const p=JSON.parse(localStorage.getItem("prodplan.projects.v2")).find(x=>x.id===project);
+  const workbook=window.__PP_PLAN_EXCEL_V1__.workbookData(p,p.lastPlan,"en");
+  return workbook.find(x=>x.name==="Materials").rows.some(x=>x[0]==="QA-BOX");
+ },project),false,"Edited stock must not affect historical workbook");
+ await page.evaluate(projects=>{localStorage.setItem("prodplan.projects.v2",projects);window.__PP_PLAN_EXCEL_V1__.sync()},projects);
+ await preflight.waitFor({state:"detached"});
+ console.log("MATERIAL_SHORTAGE_EDITED_STOCK_WITH_ACCEPTED_PLAN_PASS");
+
   await lang.selectOption("ru");
   await page.waitForFunction(()=>document.getElementById("ppExportPlanExcel").textContent.trim()==="Экспорт в Excel",null,{timeout:10000});
   await checkFile("fixture","ru",{name,model,plan});

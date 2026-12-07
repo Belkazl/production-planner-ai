@@ -280,7 +280,7 @@ function sync(){
   const inner=document.createElement("span");inner.className="pp-sdk-ButtonInner";button.replaceChildren(inner);
  }
  const accepted=selection();
- try{window.__PP_MATERIAL_SHORTAGE_UI_SYNC__?.(accepted,accepted?null:projectSelection())}catch(e){console.warn("PP_MATERIAL_SHORTAGE_UI",e)}
+ try{window.__PP_MATERIAL_SHORTAGE_UI_SYNC__?.(accepted,projectSelection())}catch(e){console.warn("PP_MATERIAL_SHORTAGE_UI",e)}
  const available=!!accepted&&!working;
  if(button.disabled===available)button.disabled=!available;
  button.toggleAttribute("data-disabled",!available);

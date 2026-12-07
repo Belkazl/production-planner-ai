@@ -50,7 +50,7 @@ function preflight(pre){
  preflightModel=m;preflightLang=language;existing?.remove();
  const shortages=window.__PP_MATERIAL_SHORTAGES_V1__.preflight(m);if(!shortages.length)return;
  const box=el("details");box.id="ppMaterialPreflight";
- box.append(el("summary",null,t("Insufficient materials even with planned deliveries","Материалов не хватает даже с учётом поставок")));
+ box.append(el("summary",null,t("Current model: insufficient materials even with planned deliveries","В текущей модели не хватает материалов даже с учётом поставок")));
  const list=el("ul");box.append(list);
  const number=x=>new Intl.NumberFormat(language?"ru":"en-GB",{maximumFractionDigits:4}).format(x);
  for(const x of shortages)list.append(el("li",null,x.name+" · "+t("Required at least ","Нужно не менее ")+number(x.needed)+" "+x.unit+" · "+t("Stock + deliveries ","Остаток и поставки ")+number(x.available)+" "+x.unit+" · "+t("Missing at least ","Не хватает не менее ")+number(x.missing)+" "+x.unit+" · "+t("Orders: ","Заказы: ")+x.orders.join(", ")));
