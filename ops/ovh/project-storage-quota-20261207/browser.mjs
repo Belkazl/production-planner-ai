@@ -11,7 +11,7 @@ try{
   const checked=await context.request.get(new URL("/api/auth/me",base).href);
   assert.equal(checked.status(),401,"fresh account must not already be authenticated");
   const uid=randomUUID(), email="project-quota-qa-"+uid+"@liftorbit.invalid";
-  const signup=await context.request.post(new URL("/api/auth/register",base).href,{data:{email,password:randomBytes(24).toString("base64url"),company:"Disposable project storage QA"}});
+  const signup=await context.request.post(new URL("/api/auth/register",base).href,{headers:{Origin:new URL(base).origin,"Sec-Fetch-Site":"same-origin",Accept:"application/json"},data:{email,password:randomBytes(24).toString("base64url"),company:"Disposable project storage QA"}});
   assert.equal(signup.status(),200,"disposable QA registration");
   const page=await context.newPage();
   const errors=[];
