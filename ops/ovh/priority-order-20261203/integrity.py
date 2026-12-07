@@ -50,6 +50,49 @@ def pi_param(order, key):
     pi_require(len(values) <= 1, "integrity_conflicting_production_parameter")
     return values[0] if values else None
 
+def pi_setup_bindings(model):
+    """Populate the native operation setup field from unambiguous machine rules.
+
+    Arbitrary production-parameter names need an explicit operation binding;
+    the native decoder otherwise only recognizes some legacy labels.
+    Respect existing bindings. Never invent a transition or choose arbitrarily
+    between several applicable parameters.
+    """
+    machines = model.get("equipment") or model.get("autoclaves") or []
+    rules = [r for r in model.get("setup_rules") or [] if r.get("setup_parameter")]
+    if not rules:
+        return
+    for process in model.get("technical_processes") or []:
+        process_orders = [o for o in model.get("orders") or []
+                          if str(o.get("technical_process_id")) == str(process.get("id"))]
+        for op in process.get("operations") or []:
+            if op.get("setup_parameter"):
+                continue
+            targets = []
+            for req in op.get("resource_requirements") or []:
+                if (req.get("resource_type") or req.get("type")) != "equipment":
+                    continue
+                refs = req.get("resource_refs")
+                if not isinstance(refs,list):
+                    refs = []
+                refs = set(str(x) for x in refs if x not in (None,""))
+                if req.get("resource_ref") not in (None,""):
+                    refs.add(str(req["resource_ref"]))
+                if not refs and req.get("kind"):
+                    refs.add("kind:"+str(req["kind"]))
+                for eq in machines:
+                    aliases = {str(eq.get(k)) for k in ("id","name","__ppid","kind") if eq.get(k) is not None}
+                    if eq.get("kind"):
+                        aliases.add("kind:"+str(eq["kind"]))
+                    if refs.intersection(aliases) or "*" in refs or (not refs and req.get("match_mode")=="any"):
+                        targets.append(eq)
+            params = {r["setup_parameter"] for r in rules
+                      if any(pi_rule_ref(r,eq) for eq in targets)
+                      and any(pi_param(order,r["setup_parameter"]) is not None for order in process_orders)}
+            pi_require(len(params)<=1,"integrity_ambiguous_setup_parameter")
+            if params:
+                op["setup_parameter"] = next(iter(params))
+
 def pi_normalize(model):
     result = _pi_copy.deepcopy(model)
     if not result.get("technical_processes"):
@@ -84,6 +127,7 @@ def pi_normalize(model):
         if merged:
             order["parameters"] = _pi_copy.deepcopy(merged)
             order["production_parameters"] = _pi_copy.deepcopy(merged)
+    pi_setup_bindings(result)
     processes = {str(p["id"]): p for p in result["technical_processes"]}
     refs = {pid: {str(req["resource_ref"])
                   for op in p.get("operations") or []

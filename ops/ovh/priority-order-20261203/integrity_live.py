@@ -161,6 +161,18 @@ def run(qa,baseline=False):
                     rows=[x for x in plan.get("operations") or [] if not x.get("is_setup") and x.get("phase")!="setup"]
                     assert {str(x["order"]) for x in rows}=={str(o["id"]) for o in m["orders"]}
                     assert {str(x["operation_id"]) for x in rows}=={str(op["id"]) for op in m["technical_processes"][0]["operations"]}
+                    equipment={str(e["id"]):e for e in m["equipment"]}
+                    orders={str(o["id"]):o for o in m["orders"]}
+                    lanes=collections.defaultdict(list)
+                    setup_fields=set()
+                    for row in plan["operations"]:
+                        for eid in row.get("equipment_ids") or []:
+                            lanes[str(eid)].append(row)
+                        if row.get("is_setup") or row.get("phase")=="setup":
+                            setup_fields.add(row.get("setup_parameter"))
+                    assert setup_fields=={r["setup_parameter"] for r in m["setup_rules"]},setup_fields
+                    pi_setup_check(m,equipment,orders,lanes)
+                    print("RESOURCE_INTEGRITY_BASELINE_ALL_SETUP_TRANSITIONS_PASS",len(plan["operations"])-len(rows),flush=True)
                     print("RESOURCE_INTEGRITY_BASELINE_SEVEN_STAGE_PASS",len(rows),flush=True)
                 else:
                     verify(m,data["result"])

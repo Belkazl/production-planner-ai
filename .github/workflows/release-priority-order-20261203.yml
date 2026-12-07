@@ -22,7 +22,8 @@ jobs:
       - name: Validate release and all source files
         run: |
           bash -n ops/ovh/priority-order-20261203/release.sh
-          python3 -m py_compile ops/ovh/priority-order-20261203/{rank,patch,test,live}.py
+          python3 -m py_compile ops/ovh/priority-order-20261203/{rank,patch,test,live,integrity,integrity_test,integrity_live}.py
+          python3 ops/ovh/priority-order-20261203/integrity_test.py
           node --check ops/ovh/priority-order-20261203/rank.js
           node --check ops/ovh/priority-order-20261203/priority-ui.js
           node --check ops/ovh/priority-order-20261203/test-ui.mjs

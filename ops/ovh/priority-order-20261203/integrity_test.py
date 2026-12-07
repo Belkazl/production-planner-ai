@@ -69,6 +69,34 @@ def run_checks(m):
     rejects(lambda:m["pi_setup_check"](sm,eq,order,{"F2":[first,last]}),"integrity_required_setup_missing")
     wrong=dict(setup,end_min=15)
     rejects(lambda:m["pi_setup_check"](sm,eq,order,{"F2":[first,wrong,last]}),"integrity_wrong_setup_duration")
+    # Reproduce the live failure: arbitrary names were not attached to
+    # native operations, so the decoder omitted required transitions.
+    binding=copy.deepcopy(model)
+    binding["equipment"] += [{"id":"P1","kind":"pressing"},{"id":"P2","kind":"pressing"},{"id":"G1","kind":"glazing"}]
+    binding["orders"][0]["parameters"].update(format="600",color="X")
+    binding["orders"][0]["production_parameters"].update(format="600",color="X")
+    binding["technical_processes"][0]["operations"]=[
+        {"id":"P","resource_requirements":[{"resource_type":"equipment","resource_ref":"kind:pressing","match_mode":"any"}]},
+        {"id":"G","resource_requirements":[{"type":"equipment","resource_refs":["G1"],"match_mode":"specific"}]},
+        {"id":"F","resource_requirements":[{"resource_type":"equipment","resource_ref":"F2","match_mode":"specific"}]},
+        {"id":"N","resource_requirements":[{"resource_type":"employee","resource_ref":"W"}]}]
+    binding["setup_rules"]=[
+        {"equipment_ref":"pressing","setup_parameter":"format","duration_min":3},
+        {"equipment_ref":"G1","setup_parameter":"color","duration_min":2},
+        {"equipment_ref":"kind:firing","setup_parameter":recipe_label,"duration_min":4}]
+    bn=normalize(binding)
+    assert [op.get("setup_parameter") for op in bn["technical_processes"][0]["operations"]]==["format","color",recipe_label,None]
+    assert normalize(bn)==bn
+    assert all("setup_parameter" not in op for op in binding["technical_processes"][0]["operations"])
+    explicit=copy.deepcopy(binding)
+    explicit["technical_processes"][0]["operations"][0]["setup_parameter"]="format"
+    assert normalize(explicit)["technical_processes"][0]["operations"][0]["setup_parameter"]=="format"
+    ambiguous=copy.deepcopy(binding)
+    ambiguous["setup_rules"].append({"equipment_ref":"P1","setup_parameter":"color","duration_min":5})
+    rejects(lambda:normalize(ambiguous),"integrity_ambiguous_setup_parameter")
+    # All setup checks still reject the old invalid plan; no weakening of
+    # required transitions or duration verification.
+    print("RESOURCE_INTEGRITY_NATIVE_SETUP_BINDINGS_PASS",flush=True)
     print("RESOURCE_INTEGRITY_REGRESSION_PASS",flush=True)
 
 if __name__=="__main__":
