@@ -6,7 +6,7 @@ on:
       - 'ops/ovh/project-storage-quota-20261207/**'
       - '.github/workflows/release-project-storage-quota-20261207.yml'
   push:
-    branches: [main, fix/project-storage-quota-20261207]
+    branches: [main]
     paths:
       - 'ops/ovh/project-storage-quota-20261207/**'
       - '.github/workflows/release-project-storage-quota-20261207.yml'
@@ -30,7 +30,7 @@ jobs:
           bash -n "$d/release.sh"
   browser-preview:
     needs: verify
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
