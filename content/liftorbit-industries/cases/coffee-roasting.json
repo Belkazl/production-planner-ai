@@ -1,0 +1,19 @@
+{
+  "slug": "coffee-roasting",
+  "title": "Specialty coffee roasting",
+  "category": "Food & beverage · Batch production",
+  "description": "Two roasters, one packing bench and a 24-hour rest between roasting and packing.",
+  "summary": "Schedule 12 orders and 460 bags across two roasters, a shared packing bench and a mandatory 24-hour rest for every batch.",
+  "manual": "74 h",
+  "optimized": "54 h 43 min",
+  "effect": "19 h 17 min earlier",
+  "outcome": "12 of 12 orders on time in both plans. Changeovers fell from 19 to 14. The plan was 26% shorter, measured from production start to final packing, including rests and time between shifts. The difference is not labour hours.",
+  "method": "The simulated manual baseline prioritizes ship dates, assigns large batches to the larger roaster and packs the earliest-due batches that are ready. LiftOrbit uses the same orders, resources, shifts and resting rule. This is a demo scenario, not a result from a customer site.",
+  "process": [
+    "Weigh, roast, cool and check each batch. One technician runs the 15 kg and 5 kg drum roasters.",
+    "Hold each batch in a resting bin for 24 hours. Grind only the orders that require it.",
+    "One operator weighs, seals and labels 250 g and 1 kg bags. Profile and bag-size changes take time."
+  ],
+  "credit": {"author":"Rramirezj","source":"https://commons.wikimedia.org/wiki/File:Coffee_roasting_machine_at_C%C3%BAcuta,_Colombia.jpg","license":"CC0","nonAI":true},
+  "files": {"cover":"builtin","chart":"builtin","overview":"builtin","finish":"builtin","project":"builtin","manual":"builtin","optimized":"builtin"}
+}

@@ -14,8 +14,16 @@ const site='http://127.0.0.1:8724';
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
   await page.getByRole('link',{name:'See both Gantts'}).click();
   await page.locator('figure').first().locator('img').evaluate(i=>i.decode());
-  await page.getByText('See the order Gantt in LiftOrbit').click();
-  await page.locator('details img').evaluate(i=>i.decode());
+  const proof=page.getByRole('region',{name:'The optimized plan in LiftOrbit'});
+  const proofs=proof.locator('img');
+  assert.equal(await proofs.count(),2);
+  for(const image of await proofs.all()) {
+   await image.scrollIntoViewIfNeeded();
+   assert(await image.isVisible());
+   await image.evaluate(i=>i.decode());
+  }
+  assert.equal(await proof.locator('details').count(),0);
+  assert(await page.locator('img[src$="/before-after.webp"]').isVisible());
   for(const [name,file] of [['Download the LiftOrbit project','coffee-roastery.prodplan.json'],['Manual schedule','manual-plan.csv'],['Optimized schedule','liftorbit-plan.csv']]){
    const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('link',{name:new RegExp(name)}).click()]);
    assert.equal(download.suggestedFilename(),file);

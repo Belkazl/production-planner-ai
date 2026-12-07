@@ -1,0 +1,6 @@
+# LiftOrbit Industries examples
+Edit cases/<slug>.json or add a new case matching the coffee example. For each file role either reference a SHA-256 asset in assets/<sha256>.<webp|json|csv> or (only for Coffee Roasting) reference a bundled original with the value "builtin". The website publishes plain text, validates downloads and puts every case at /industries/<slug>/. Photo credit must be a real image, with author, exact Wikimedia Commons File page and verified listed reuse licence. Screenshots should be actual product screenshots using non-private demo models. Do not include real customer data, credentials, spreadsheets with formulas or scripts.
+
+Validate via: node ops/ovh/industries-20261207/autopublish/pack.mjs content/liftorbit-industries /tmp/industries.json
+
+Merging content changes to main triggers validated publication through the existing restricted CI account. Publication updates only one Industries data snapshot, without sudo or a restart. The server verifies the deployed revision, URLs, assets, access gate and core landing routes, reverting the snapshot on error. Use the LiftOrbit Industries content publication workflow manually for the first run after installing the trusted renderer.

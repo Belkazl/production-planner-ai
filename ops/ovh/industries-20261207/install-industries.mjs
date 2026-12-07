@@ -9,6 +9,7 @@ const files = [
  ['liftorbit-plan.csv','text/csv; charset=utf-8'],
  ['before-after.webp','image/webp'],
  ['liftorbit-screenshot.webp','image/webp'],
+ ['liftorbit-finish.webp','image/webp'],
  ['roastery-photo.webp','image/webp']
 ];
 const assets = '/assets/industries/coffee-roasting/';
