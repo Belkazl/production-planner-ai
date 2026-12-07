@@ -29,39 +29,29 @@ jobs:
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
           from pathlib import Path
           import ast,re
-          root=Path.home()/'liftorbit-migration/sources'
-          ga=root/'current/ga/ga_workers'
-          app=root/'ovh-app/current'
-          # Bounded, read-only inspection of application source contracts.
-          # Never inspect account records, environment values or job results.
-          def emit(name,lines,indices):
-           for i in sorted(indices):
-            if not 0<=i<len(lines):continue
-            line=lines[i]
-            if re.search(r'(password|secret|token|cookie|authorization|credential|private.key|process\.env)',line,re.I):
-             line='[configuration line omitted]'
-            print('SRC',name,i+1,line[:360])
-          for name in ['manager.py','server.py','full_runtime_adapter.py']:
+          ga=Path.home()/'liftorbit-migration/sources/current/ga/ga_workers'
+          wanted={
+           'continuation.py':{'export_resume_state','import_resume_state'},
+           'joint_continuation.py':{'export_joint_resume_state','import_joint_resume_state','export_resume_state','import_resume_state'},
+           'joint_minibatch.py':{'_batch_signature','validate_genome','_model_specs','install_joint_minibatch_search','Genome'},
+           'full_runtime_adapter.py':{'_live_scheduler_preview'},
+          }
+          for name,names in wanted.items():
            p=ga/name
            if not p.is_file():print('SOURCE_MISSING',name);continue
-           src=p.read_text();ls=src.splitlines();tree=ast.parse(src)
-           print('SOURCE',name,len(ls))
-           for n in ast.walk(tree):
-            if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)):
-             print('SIGNATURE',name,n.lineno,n.name,ast.unparse(n.args)[:160])
-           indices=set()
-           for i,l in enumerate(ls):
-            if name=='full_runtime_adapter.py':
-             match=re.search(r"result\.pop\('_pp_verified_checkpoint|return result|plan\['_pp_verified_checkpoint|plan\.update\(\{'ok'|fields=\('operations'|state\['result'\]",l)
-            else:
-             match=re.search(r'input_model|model_snapshot|best_preview|candidate_preview|verified_checkpoint|result\s*[:=]|return.*result|order_deadlines|resume_state',l)
-            if match:indices.update(range(max(0,i-8),min(len(ls),i+12)))
-           emit(name,ls,indices)
-          p=app/'python-ga-upstream.mjs'
-          ls=p.read_text().splitlines();print('SOURCE',p.name,len(ls))
-          indices=set()
-          for i,l in enumerate(ls):
-           if re.search(r'input_model|model_snapshot|verifiedWorkerCheckpoint|keepNativeIncumbent\(|order_deadlines|job\.result\s*=|state\.result\s*=|result\s*=\s*(?:\{|r\.body|raw)|const keys=\[|const fields=\[|function publicChoice|const publicChoice|result:job\.result|result:state\.result',l):
-            indices.update(range(max(0,i-9),min(len(ls),i+15)))
-          emit(p.name,ls,indices)
+           src=p.read_text();tree=ast.parse(src)
+           print('SOURCE',name,len(src))
+           for n in tree.body:
+            if isinstance(n,(ast.FunctionDef,ast.ClassDef)):
+             print('SIGNATURE',name,n.lineno,n.name)
+             if name in ('continuation.py','joint_continuation.py') or n.name in names:
+              if n.name=='install_joint_minibatch_search':
+               lines=src.splitlines()
+               for idx in range(n.lineno-1,n.end_lineno):
+                if re.search(r'best_genome|batch_genome|resume_state|_PP_JOINT_BATCH_STATE|runtime\[\x27active\x27\]|_batch_signature\(',lines[idx]):
+                 for k in range(max(n.lineno-1,idx-2),min(n.end_lineno,idx+3)):
+                  print('JOINT',k+1,lines[k])
+              else:
+               print('FUNCTION',name,n.name)
+               print(ast.get_source_segment(src,n))
           PY
