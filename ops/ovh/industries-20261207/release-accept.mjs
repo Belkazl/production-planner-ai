@@ -4,7 +4,7 @@ const base='http://127.0.0.1:3000';
 const hub='/industries/', detail=hub+'coffee-roasting/', assets='/assets/industries/coffee-roasting/';
 const get=(p,c='US',method='GET')=>fetch(base+p,{headers:{'X-LiftOrbit-Country':c},redirect:'manual',method});
 const ok=async (p,type,c='US')=>{const r=await get(p,c);assert.equal(r.status,200,p);assert((r.headers.get('content-type')||'').includes(type),p);return r;};
-const publicHtml=async p=>{const r=await ok(p,'text/html'); const h=await r.text();assert(!/private preview/i.test(h),p); assert(!/noindex/i.test(r.headers.get('x-robots-tag')||''),p); assert(h.includes('id="lo-ga4-script"'),p);return h;};
+const publicHtml=async p=>{const r=await ok(p,'text/html'); const h=await r.text();assert(!/private preview/i.test(h),p); assert(!/noindex/i.test(r.headers.get('x-robots-tag')||''),p); assert(h.includes('id="lo-ga4-script"'),p+' consent script');assert(h.includes('id="lo-ga4-settings"'),p+' consent controls');return h;};
 const blocked=async p=>{const r=await get(p,'SI'); assert(/noindex/i.test(r.headers.get('x-robots-tag')||''),p);assert(/private preview/i.test(await r.text()),p);};
 await ok('/health','application/json');const h=await publicHtml('/');await publicHtml('/resources/');const sitemap=await (await ok('/sitemap.xml','xml')).text();
 assert(sitemap.includes('https://liftorbit.app/resources/'));await blocked('/');await blocked('/resources/');
