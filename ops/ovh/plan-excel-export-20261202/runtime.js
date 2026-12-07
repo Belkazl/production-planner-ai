@@ -236,13 +236,19 @@ function build(project,plan,language){
  return zip([["[Content_Types].xml",types],["_rels/.rels",rels([rel("rId1","officeDocument","xl/workbook.xml")])],["xl/workbook.xml",wb],["xl/_rels/workbook.xml.rels",rels([...sheets.map((_,i)=>rel("rId"+(i+1),"worksheet","worksheets/sheet"+(i+1)+".xml")),rel("rId"+(sheets.length+1),"styles","styles.xml")])],["xl/styles.xml",styles],...sheets.map((s,i)=>["xl/worksheets/sheet"+(i+1)+".xml",worksheet(s,i)])]);
 }
 let cacheRaw=null,cacheRows=[],button=null,working=false;
-function selection(){
+function projectSelection(){
  try{
   const id=localStorage.getItem("prodplan.project.active.v2");
   if(!id)return null;
   const raw=localStorage.getItem("prodplan.projects.v2")||"[]";
   if(raw!==cacheRaw){cacheRows=arr(JSON.parse(raw));cacheRaw=raw}
-  const project=cacheRows.find(x=>str(x.id)===id),plan=project?.lastPlan;
+  const project=cacheRows.find(x=>str(x.id)===id);
+  return project?{project,id}:null;
+ }catch(_){return null}
+}
+function selection(){
+ try{
+  const {project,id}=projectSelection()||{},plan=project?.lastPlan;
   if(!project||!plan||plan.valid===false||plan.ok===false||plan.partial===true||!operations(plan).length)return null;
   const status=window.__PP_STOP_DEBUG__?.();
   if(status?.running||status?.reconnecting||window.__ppOptimizationInFlight===true||window.__ppFreshRestartPending===true||window.__PP_FRESH_RESET_TRANSPORT_V1__?.().resetting===true)return null;
@@ -274,7 +280,7 @@ function sync(){
   const inner=document.createElement("span");inner.className="pp-sdk-ButtonInner";button.replaceChildren(inner);
  }
  const accepted=selection();
- try{window.__PP_MATERIAL_SHORTAGE_UI_SYNC__?.(accepted)}catch(e){console.warn("PP_MATERIAL_SHORTAGE_UI",e)}
+ try{window.__PP_MATERIAL_SHORTAGE_UI_SYNC__?.(accepted,accepted?null:projectSelection())}catch(e){console.warn("PP_MATERIAL_SHORTAGE_UI",e)}
  const available=!!accepted&&!working;
  if(button.disabled===available)button.disabled=!available;
  button.toggleAttribute("data-disabled",!available);

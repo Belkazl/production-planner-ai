@@ -27,6 +27,10 @@ for(const lang of ["en","ru"]){
  const report=wb.find(x=>x.name===(lang==="ru"?"Дефицит материалов":"Material shortages"));
  assert.equal(report.rows.length,2);assert.equal(report.rows[0][6],40);assert.equal(report.rows[1][10],null);
 }
+const missingModel={...model,orders:[{id:"A",quantity:120,technical_process_id:"P"}],materials:[{...model.materials[0],deliveries:[]}],technical_processes:[{id:"P",operations:[{resource_requirements:[{resource_type:"material",resource_ref:"M",quantity:1,consumption_rule:"per_unit"}]}]}]};
+const guaranteed=api.preflight(missingModel)[0];
+assert.equal(guaranteed.needed,120);assert.equal(guaranteed.missing,40);assert.equal(guaranteed.orders[0],"A");
+assert.equal(api.preflight({...missingModel,materials:[{...model.materials[0],initial_stock:120}]}).length,0);
 const old=readFileSync(new URL("runtime.js",import.meta.url),"utf8").replace("PP_PLAN_EXCEL_SHORTAGE_V3","PP_PLAN_EXCEL_AUDIT_FIELDS_V2");
 const joined="/* left */"+old+"/* right */",patched=patchSource(joined);
 assert.ok(patched.startsWith("/* left */")&&patched.endsWith("/* right */"));

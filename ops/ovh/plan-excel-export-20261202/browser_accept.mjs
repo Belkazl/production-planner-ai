@@ -124,6 +124,7 @@ try{
    assert.equal(posts.length,postCount,"Downloading must not trigger optimization");
   }
   await checkFile("fixture","en",{name,model,plan});
+ await page.locator("#planView .tabs > div").first().click();
  const demoPlan=structuredClone(plan);
  const demoModel=structuredClone(model);
  demoModel.materials[0].initial_stock=10;
@@ -137,7 +138,12 @@ try{
   localStorage.setItem("prodplan.projects.v2",JSON.stringify(rows));
   renderPlan(demoPlan);window.__PP_PLAN_EXCEL_V1__.sync();
  },{projects,project,demoPlan});
- await page.locator("#ppMaterialShortageSummary").waitFor({state:"visible",timeout:12000});
+ try{await page.locator("#ppMaterialShortageSummary").waitFor({state:"visible",timeout:12000})}catch(e){
+  console.log("SHORTAGE_GANTT_STATE",await page.evaluate(()=>{
+   const d=document.getElementById("ppGanttToolV2");
+   return {mode:document.getElementById("planView")?.dataset.ppUnifiedGantt,hidden:d?.hidden,bars:d?.querySelectorAll(".pg2-bar").length,summary:!!document.getElementById("ppMaterialShortageSummary"),active:window.__PP_PLAN_EXCEL_V1__?.available(),errors:window.__PP_MATERIAL_SHORTAGES_V1__==null};
+  }));throw e;
+ }
  const mark=page.locator(".pp-material-marker").first();
  await mark.waitFor({state:"visible",timeout:12000});
  await mark.click();

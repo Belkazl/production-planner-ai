@@ -5,8 +5,8 @@ window.__PP_MATERIAL_SHORTAGE_UI_V1__=true;
 let cachedPlan,cachedReport,cachedId,cachedLanguage,cachedStage,revision=null;
 const el=(tag,cls,text)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(text!=null)a.textContent=text;return a};
 const styles=el("style");styles.textContent=`
-#ppMaterialShortageSummary{margin:8px 0 12px;color:#981b35}
-#ppMaterialShortageSummary>summary{cursor:pointer;background:#fff2f3;border:1px solid #f5cad1;border-radius:10px;padding:10px 14px;font-weight:650;font-size:13px}
+#ppMaterialShortageSummary,#ppMaterialPreflight{margin:8px 0 12px;color:#981b35}
+#ppMaterialShortageSummary>summary,#ppMaterialPreflight>summary{cursor:pointer;background:#fff2f3;border:1px solid #f5cad1;border-radius:10px;padding:10px 14px;font-weight:650;font-size:13px}
 #ppMaterialShortageSummary>ul{margin:8px 0 0;padding:0;display:grid;gap:6px;max-height:14rem;overflow:auto;list-style:none}
 #ppMaterialShortageSummary li button{border:1px solid #e6d7da;background:var(--color-surface,#fff);color:#981b35;border-radius:8px;padding:6px 12px;text-align:left;cursor:pointer;width:100%}
 .pp-material-delay{position:absolute;top:3px;height:7px;box-sizing:border-box;border:1px dashed #c9143c;border-radius:4px;background:#ffe5e9;pointer-events:none;z-index:3}
@@ -41,13 +41,29 @@ function info(r,entry){
  const close=el("button",null,t("Close","Закрыть"));close.type="button";close.onclick=()=>dialog.close();
  dialog.append(close);dialog.addEventListener("close",()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();
 }
-function update(selection){
+let preflightModel,preflightLang;
+function preflight(pre){
+ const existing=document.getElementById("ppMaterialPreflight");
+ if(!pre?.project?.model){existing?.remove();preflightModel=null;return;}
+ const m=pre.project.model,language=isRU(),view=document.getElementById("planView");
+ if(!view||preflightModel===m&&preflightLang===language)return;
+ preflightModel=m;preflightLang=language;existing?.remove();
+ const shortages=window.__PP_MATERIAL_SHORTAGES_V1__.preflight(m);if(!shortages.length)return;
+ const box=el("details");box.id="ppMaterialPreflight";
+ box.append(el("summary",null,t("Insufficient materials even with planned deliveries","Материалов не хватает даже с учётом поставок")));
+ const list=el("ul");box.append(list);
+ const number=x=>new Intl.NumberFormat(language?"ru":"en-GB",{maximumFractionDigits:4}).format(x);
+ for(const x of shortages)list.append(el("li",null,x.name+" · "+t("Required at least ","Нужно не менее ")+number(x.needed)+" "+x.unit+" · "+t("Stock + deliveries ","Остаток и поставки ")+number(x.available)+" "+x.unit+" · "+t("Missing at least ","Не хватает не менее ")+number(x.missing)+" "+x.unit+" · "+t("Orders: ","Заказы: ")+x.orders.join(", ")));
+ const anchor=view.querySelector(".card.gantt-card");if(anchor)anchor.before(box);else view.prepend(box);
+}
+function update(selection,standalone){
+ preflight(standalone);
  const api=window.__PP_MATERIAL_SHORTAGES_V1__,stage=document.getElementById("ppGanttToolV2");
  const prev=document.getElementById("ppMaterialShortageSummary");
- if(!selection||!api||!stage||stage.hidden){prev?.remove();stage?.querySelectorAll(".pp-material-marker,.pp-material-delay,.pp-material-arrival").forEach(x=>x.remove());revision=null;return;}
+ if(!selection||!api||!stage){prev?.remove();stage?.querySelectorAll(".pp-material-marker,.pp-material-delay,.pp-material-arrival").forEach(x=>x.remove());revision=null;return;}
  const {project,plan,id}=selection,lang=isRU();
  if(plan!==cachedPlan||id!==cachedId){cachedReport=api.audit(project,plan);cachedPlan=plan;cachedId=id;revision=null}
- const first=stage.querySelector(".pg2-row");
+ const first=stage.hidden?null:stage.querySelector(".pg2-row");
  if(stage!==cachedStage||lang!==cachedLanguage||first!==revision){
   cachedStage=stage;cachedLanguage=lang;revision=first;
   prev?.remove();stage.querySelectorAll(".pp-material-marker,.pp-material-delay,.pp-material-arrival").forEach(x=>x.remove());
@@ -55,7 +71,7 @@ function update(selection){
   const report=cachedReport,find=report.findings;
   if(!find.length)return;
   // Do not annotate a stale Gantt if the active account/project was switched.
-  const real=Array.from(stage.querySelectorAll(".pg2-bar")).filter(x=>x.__ppOperation);
+  const real=stage.hidden?[]:Array.from(stage.querySelectorAll(".pg2-bar")).filter(x=>x.__ppOperation);
   const hits=new Map(find.map(x=>[x.key,[]]));const blocked=new Set(find.filter(x=>x.blocked).map(x=>x.order));
   const rendered=new Set(real.slice(0,20).map(x=>api.key(x.__ppOperation)));
   const matches=[...(plan.operations||[]),...(plan.generic_operations||[])].some(x=>rendered.has(api.key(x)));

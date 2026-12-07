@@ -91,5 +91,25 @@ function datesRelease(m,id){
  const o=arr(m.orders).find(x=>str(x.id)===id)||{};
  return o.release_at??o.earliest_start??o.available_from??o.start_at;
 }
-window.__PP_MATERIAL_SHORTAGES_V1__={audit,consumption,modelOf,key,order};
+function preflight(m){
+ const findings=[], demand=new Map(),process=new Map(arr(m.technical_processes).map(x=>[str(x.id),x]));
+ for(const o of arr(m.orders)){
+  const q=n(o.quantity??o.area),p=process.get(str(o.technical_process_id));if(q==null||q<=0||!p)continue;
+  for(const step of arr(p.operations))for(const r of arr(step.resource_requirements)){
+   if(r.resource_type!=="material"||r.consumption_rule!=="per_unit")continue;
+   const id=str(r.resource_ref),rate=n(r.quantity);if(!id||rate==null||rate<=0)continue;
+   const x=demand.get(id)||{needed:0,orders:new Set()};x.needed+=q*rate;x.orders.add(str(o.id));demand.set(id,x);
+  }
+ }
+ for(const mat of arr(m.materials)){
+  const id=str(mat.id??mat.name),x=demand.get(id),initial=n(mat.initial_stock??mat.initial_stock_kg??mat.stock??mat.stock_kg);
+  if(!x||initial==null||(!Array.isArray(mat.deliveries)&&(mat.delivery_at||mat.delivery_kg!=null)))continue;
+  const deliveries=arr(mat.deliveries).map(d=>n(d.quantity??d.delivery_kg??d.amount));
+  if(deliveries.some(q=>q==null||q<0))continue;
+  const available=initial+deliveries.reduce((a,b)=>a+b,0),missing=x.needed-available;
+  if(missing>eps)findings.push({name:str(mat.name??id),material:id,needed:x.needed,available,missing,unit:str(mat.unit),orders:[...x.orders]});
+ }
+ return findings;
+}
+window.__PP_MATERIAL_SHORTAGES_V1__={audit,preflight,consumption,modelOf,key,order};
 })();
