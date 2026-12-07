@@ -1,0 +1,21 @@
+name: Diagnose seven-stage setup transitions without deployment
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ops/ovh/resource-integrity-diagnostics-20261207/**
+      - .github/workflows/resource-integrity-baseline-diagnostic-20261207.yml
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-production-etalon-repair
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Replay synthetic native setup rules on accepted baseline
+        run: python3 ops/ovh/resource-integrity-diagnostics-20261207/probe.py
