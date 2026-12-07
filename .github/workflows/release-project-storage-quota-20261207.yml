@@ -1,0 +1,61 @@
+name: Fix browser storage quota during project save
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/ovh/project-storage-quota-20261207/**'
+      - '.github/workflows/release-project-storage-quota-20261207.yml'
+  push:
+    branches: [main, fix/project-storage-quota-20261207]
+    paths:
+      - 'ops/ovh/project-storage-quota-20261207/**'
+      - '.github/workflows/release-project-storage-quota-20261207.yml'
+permissions: {contents: read}
+concurrency:
+  group: liftorbit-project-storage-quota
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: |
+          d=ops/ovh/project-storage-quota-20261207
+          node --check "$d/patch.mjs"
+          node --check "$d/browser.mjs"
+          node "$d/unit.mjs"
+          bash -n "$d/release.sh"
+  browser-preview:
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - run: node ops/ovh/project-storage-quota-20261207/browser.mjs --preview
+  release:
+    needs: browser-preview
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.58.2
+      - name: Deploy narrowly and roll back on failed browser persistence check
+        env:
+          DEPLOY_HOST: ${{ vars.OVH_HOST }}
+          DEPLOY_USER: ${{ vars.OVH_USER }}
+          DEPLOY_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: bash ops/ovh/project-storage-quota-20261207/release.sh
