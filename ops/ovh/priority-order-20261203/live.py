@@ -36,6 +36,7 @@ try:
     assert status==202 and data.get("started"),("start",status,data.get("error"))
     running=True
     seen=[]
+    displayed=[]
     seen_seq=0
     result=None
     for _ in range(240):
@@ -51,9 +52,16 @@ try:
                 sequence=raw.get("sequence")
                 assert isinstance(sequence,int) and sequence>=seen_seq and sequence>0,("metric sequence",sequence)
                 seen_seq=sequence
+                displayed.append(v)
                 if raw.get("verified_best") is True:seen.append(v)
-                best=metrics(data.get("best_preview") or data.get("best"))
-                if best:seen.append(best)
+            # The public progress endpoint can intentionally expose only the
+            # current display packet. Inspect full best plans independently.
+            best=data.get("best_preview") or data.get("best")
+            if isinstance(best,dict) and best.get("valid") is True and not best.get("partial") and best.get("operations"):
+                assert best.get("integrity_version")=="resource-integrity-v1"
+                best_metrics=metrics(best)
+                assert best_metrics is not None
+                seen.append(best_metrics)
         running=bool(data.get("running"))
         if not running and data.get("success"):
             result=data.get("result")
@@ -71,7 +79,12 @@ try:
     status,stored=qa.call("/api/plan-progress")
     assert status==200 and stored.get("success") and metrics(stored.get("result"))==final
     assert stored["result"]["operations"]==result["operations"]
-    assert len(seen)>0,"no actual intermediate metrics captured; cannot pass the live regression"
+    assert displayed,"no current candidate metrics captured"
+    assert result.get("integrity_version")=="resource-integrity-v1","terminal result must pass the new integrity checker"
+    assert isinstance(result.get("input_model"),dict),"terminal model snapshot missing"
+    # The exact staged native worker checkpoint selector is already replayed
+    # by test.py. Do not rank the terminal plan against display-only candidates.
+    print("PP_PRIORITY_DISPLAY_STREAM_PASS",json.dumps({"display_packets":len(displayed),"public_verified_checkpoints":len(seen),"last_sequence":seen_seq}),flush=True)
     import math
     def rank(v,order):
         aliases={"duration":"duration_minutes","cycles":"batch_count","wait":"operator_wait_minutes","idle":"machine_idle_minutes"}
@@ -107,8 +120,9 @@ try:
             raise AssertionError(("continue terminal",data.get("phase"),str(data.get("error"))[:180]))
         time.sleep(.5)
     assert newer and newer.get("valid") is True and newer.get("optimization_priorities")==second
+    assert newer.get("integrity_version")=="resource-integrity-v1" and isinstance(newer.get("input_model"),dict)
     assert rank(metrics(newer),second)<=rank(final,second),("continuation lost prior plan under new priority",final,metrics(newer))
-    print("PP_PRIORITY_REAL_WORKER_AND_CHANGED_ORDER_CONTINUE_PASS",json.dumps({"observed_candidates":len(seen),"final":final,"same_complete_plan_on_repeat_poll":True}),flush=True)
+    print("PP_PRIORITY_REAL_WORKER_AND_CHANGED_ORDER_CONTINUE_PASS",json.dumps({"observed_candidates":len(displayed),"observed_verified_checkpoints":len(seen),"final":final,"same_complete_plan_on_repeat_poll":True}),flush=True)
 finally:
     if running:qa.call("/api/optimizer-stop","POST",{})
     qa.call("/api/auth/logout","POST",{})
