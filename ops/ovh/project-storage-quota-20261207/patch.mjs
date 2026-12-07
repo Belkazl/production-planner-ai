@@ -57,13 +57,30 @@ export function patchHtml(html, transform=patchShim) {
 
 export function patchSource(source) {
   if(source.includes("PP_PROJECT_QUOTA_AUTH_V1"))return source;
-  const from="const out=ppPrivateChatHtml(html,ppChatSession(req));";
-  assert.equal(source.split(from).length,2,"PROJECT_QUOTA_AUTH_ANCHOR_DRIFT");
-  assert(source.includes("PP_PRIVATE_CHAT_SERVER_V1")&&source.includes("X-PP-Chat-Session"),
+  const inner=/const\s+out\s*=\s*ppPrivateChatHtml\(\s*html\s*,\s*ppChatSession\(\s*req\s*\)\s*\)\s*;/g;
+  const count=[...source.matchAll(inner)].length;
+  assert(source.includes("X-PP-Chat-Session")&&(source.includes("PP_PRIVATE_CHAT_SERVER_V1")||source.includes("/api/assistant-history")),
     "PROJECT_QUOTA_AUTH_BINDING_NOT_PRESENT");
-  return source.replace(from,"const out=ppProjectQuotaHtml(ppPrivateChatHtml(html,ppChatSession(req)),ppProjectQuotaShim);")+
-    "\n// PP_PROJECT_QUOTA_AUTH_V1\nconst ppProjectQuotaShim="+patchShim.toString()+";\n"+
+  const helpers="\n// PP_PROJECT_QUOTA_AUTH_V1\nconst ppProjectQuotaShim="+patchShim.toString()+";\n"+
     "const ppProjectQuotaHtml="+patchHtml.toString()+";\n";
+  if(count===1)return source.replace(inner,"const out=ppProjectQuotaHtml(ppPrivateChatHtml(html,ppChatSession(req)),ppProjectQuotaShim);")+helpers;
+  assert.equal(count,0,"PROJECT_QUOTA_AUTH_ANCHOR_AMBIGUOUS");
+  const outer=/async\s+function\s+ppAuthenticatedHandler\s*\(\s*req\s*\)\s*\{/g;
+  assert.equal([...source.matchAll(outer)].length,1,"PROJECT_QUOTA_AUTH_ANCHOR_DRIFT");
+  return source.replace(outer,"async function ppProjectQuotaOriginalHandler(req){")+helpers+`
+async function ppAuthenticatedHandler(req){
+  const response=await ppProjectQuotaOriginalHandler(req);
+  if(req.method!=="GET"||new URL(req.url).pathname!=="/"||!response.ok||
+    !response.headers.get("content-type")?.includes("text/html"))return response;
+  const html=await response.clone().text();
+  const out=ppProjectQuotaHtml(html,ppProjectQuotaShim);
+  if(out===html)return response;
+  const headers=new Headers(response.headers);
+  headers.delete("content-length");headers.delete("content-encoding");headers.delete("etag");
+  headers.set("cache-control","no-store");
+  return new Response(out,{status:response.status,statusText:response.statusText,headers});
+}
+`;
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
