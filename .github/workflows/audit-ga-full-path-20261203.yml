@@ -28,53 +28,40 @@ jobs:
           unset KEY KH
           ssh -i "$d/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$d/known" -o ConnectTimeout=20 "$USER@$HOST" python3 - <<'PY'
           from pathlib import Path
-          import ast, re
+          import ast,re
           root=Path.home()/'liftorbit-migration/sources'
           ga=root/'current/ga/ga_workers'
-          wanted={
-           'full_runtime_adapter.py':{'run','_verify','_live_scheduler_preview'},
-           'joint_minibatch.py':{'evaluate_feasibility','install_joint_minibatch_search','deadline_sequence','deadline_report','_score'},
-           'constraints.py':{'verify_constraints','validate_constraints','_validate_materials','_validate_resources'},
-           'compile_legacy_ga.py':set(),
-          }
-          for name,functions in wanted.items():
+          app=root/'ovh-app/current'
+          # Bounded, read-only inspection of application source contracts.
+          # Never inspect account records, environment values or job results.
+          def emit(name,lines,indices):
+           for i in sorted(indices):
+            if not 0<=i<len(lines):continue
+            line=lines[i]
+            if re.search(r'(password|secret|token|cookie|authorization|credential|private.key|process\.env)',line,re.I):
+             line='[configuration line omitted]'
+            print('SRC',name,i+1,line[:360])
+          for name in ['manager.py','server.py','full_runtime_adapter.py']:
            p=ga/name
            if not p.is_file():print('SOURCE_MISSING',name);continue
-           src=p.read_text();tree=ast.parse(src)
-           print('SOURCE',name,len(src))
+           src=p.read_text();ls=src.splitlines();tree=ast.parse(src)
+           print('SOURCE',name,len(ls))
            for n in ast.walk(tree):
-            if isinstance(n,ast.FunctionDef):
-             if n.name in functions:
-              if n.name=='install_joint_minibatch_search':
-               for child in ast.walk(n):
-                if isinstance(child,ast.FunctionDef) and child.name in ('optimize','evaluate','choose_sizes'):
-                 print('FUNCTION',name,child.name,ast.get_source_segment(src,child)[:18000])
-              else:print('FUNCTION',name,n.name,ast.get_source_segment(src,n)[:18000])
-             elif name in ('constraints.py','compile_legacy_ga.py'):
-              print('FUNCTION_SIGNATURE',name,n.name,ast.unparse(n.args))
-           if name=='compile_legacy_ga.py':
-            for i,l in enumerate(src.splitlines(),1):
-             if re.search(r'(source|legacy|index\.ts|Path\(|def )',l,re.I) and not re.search(r'(secret|token|password|credential|private.key)',l,re.I):print('COMPILER_LINE',i,l[:300])
-           if name=='constraints.py':
-            for i,l in enumerate(src.splitlines(),1):
-             if re.search(r'(material|equipment|firing_recipe|capabilit|employee|calendar)',l,re.I):print('CONSTRAINT_LINE',i,l[:250])
-          # Inspect only the version-controlled scheduler source locations, never data or config.
-          for p in [ga.parent/'index.ts',ga.parent/'production_planner.py',ga.parent/'legacy'/'index.ts',ga.parent/'legacy'/'production_planner.py']:
-           if p.is_file():
-            s=p.read_text()
-            print('LEGACY_SCHEDULER',p.name,len(s))
-            lines=s.splitlines()
-            for i,l in enumerate(lines):
-             if re.search(r'^\s*def\s+(_pp_\w*(material|compat|capabil|param|schedule|window|wait|idle)\w*)\s*\(',l):
-              print('LEGACY_FUNCTION',i+1,l[:300])
-          app=root/'ovh-app/current'
-          for name,keys in [('python-ga-upstream.mjs',['function keepNativeIncumbent','function verifiedWorkerCheckpoint','const compareNative=','const continuationFloor=','readAccountModel(']),('tenant-model-runtime.js',['canonicalizeModel','function normalize','production_parameters','firing_recipe','ship_by']),('restart-optimizer-ui.js',['const prefersNew=','function ppGaQualityFloorV1'])]:
-           p=app/name
-           if not p.is_file():continue
-           s=p.read_text()
-           print('SOURCE',name,len(s))
-           for key in keys:
-            matches=list(re.finditer(re.escape(key),s))
-            print('ANCHOR',key,len(matches))
-            for m in matches[:2]:print('EXCERPT',key,s[max(0,m.start()-120):m.start()+2500])
+            if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)):
+             print('SIGNATURE',name,n.lineno,n.name,ast.unparse(n.args)[:160])
+           indices=set()
+           for i,l in enumerate(ls):
+            if name=='full_runtime_adapter.py':
+             match=re.search(r"result\.pop\('_pp_verified_checkpoint|return result|plan\['_pp_verified_checkpoint|plan\.update\(\{'ok'|fields=\('operations'|state\['result'\]",l)
+            else:
+             match=re.search(r'input_model|model_snapshot|best_preview|candidate_preview|verified_checkpoint|result\s*[:=]|return.*result|order_deadlines|resume_state',l)
+            if match:indices.update(range(max(0,i-8),min(len(ls),i+12)))
+           emit(name,ls,indices)
+          p=app/'python-ga-upstream.mjs'
+          ls=p.read_text().splitlines();print('SOURCE',p.name,len(ls))
+          indices=set()
+          for i,l in enumerate(ls):
+           if re.search(r'input_model|model_snapshot|verifiedWorkerCheckpoint|keepNativeIncumbent\(|order_deadlines|job\.result\s*=|state\.result\s*=|result\s*=\s*(?:\{|r\.body|raw)|const keys=\[|const fields=\[|function publicChoice|const publicChoice|result:job\.result|result:state\.result',l):
+            indices.update(range(max(0,i-9),min(len(ls),i+15)))
+          emit(p.name,ls,indices)
           PY
