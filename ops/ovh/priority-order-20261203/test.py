@@ -125,3 +125,33 @@ print("PP_PRIORITY_ACTUAL_WORKER_ALL_120_ORDERS_PASS",flush=True)
 import runpy
 _integrity_tests=runpy.run_path(str(Path(__file__).with_name("integrity_test.py")),run_name="integrity_regression")
 _integrity_tests["run_checks"](vars(m))
+
+
+# Verify the actual installed checkpoint and terminal branches, rather than a
+# reconstructed mock of their evidence handling.
+def installed_evidence_call(fn,plan_name,model_name):
+    calls=[n for n in ast.walk(fn) if isinstance(n,ast.Expr) and isinstance(n.value,ast.Call)
+           and isinstance(n.value.func,ast.Name) and n.value.func.id=="pi_attach_evidence"]
+    assert len(calls)==1,(fn.name,len(calls))
+    call=calls[0]
+    assert [ast.unparse(a) for a in call.value.args]==[plan_name,model_name,"deadline_report"]
+    code=compile(ast.fix_missing_locations(ast.Module(body=[call],type_ignores=[])),"<installed-evidence>","exec")
+    input_model={"start":"2026-12-04T08:00:00","technical_processes":[{"id":"P"}],
+                 "orders":[{"id":"QA1","ship_by":"2026-12-04T09:00"}]}
+    plan={"integrity_version":m.PI_VERSION,"valid":True,"partial":False,
+          "operations":[{"order":"QA1","start_min":0,"end_min":90}]}
+    ns={plan_name:plan,model_name:input_model,"pi_attach_evidence":m.pi_attach_evidence,
+        "deadline_report":m.deadline_report}
+    exec(code,ns)
+    assert plan["input_model"]==input_model and plan["input_model"] is not input_model
+    assert plan["order_deadlines"]==[{"order_id":"QA1","deadline_min":60.0,"completion_min":90,
+                                      "late_minutes":30.0,"status":"late"}]
+    input_model["orders"][0]["id"]="mutated"
+    assert plan["input_model"]["orders"][0]["id"]=="QA1"
+adapter=ast.parse(adapter_src)
+preview=next(n for n in ast.walk(adapter) if isinstance(n,ast.FunctionDef) and n.name=="_live_scheduler_preview")
+run=next(n for n in ast.walk(adapter) if isinstance(n,ast.FunctionDef) and n.name=="run")
+installed_evidence_call(preview,"plan","model")
+installed_evidence_call(run,"result","normalized")
+assert adapter_src.index("pi_attach_evidence(plan,model,deadline_report)")<adapter_src.index("plan['_pp_verified_checkpoint_v1']=True")
+print("RESOURCE_INTEGRITY_CHECKPOINT_AND_TERMINAL_EVIDENCE_PASS",flush=True)

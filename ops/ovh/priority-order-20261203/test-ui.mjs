@@ -106,3 +106,27 @@ assert(source.includes("window.__PP_PRIORITY_ORDER_V1__?.compare?.(candidate,pri
 const stop=readFileSync(root+"/stop-ui.js","utf8");
 assert(stop.includes("PP_PRIORITY_STOP_RANK_V1")&&stop.includes("priorityStopCompare(a.plan,b.plan)"));
 console.log("PP_PRIORITY_ACTUAL_BRIDGE_ALL_120_ORDERS_PASS");
+
+
+// The real bridge can keep an earlier verified worker checkpoint when it
+// ranks at least as well as the final result. Evidence must travel with it.
+const keepStart=bridge.indexOf("function keepNativeIncumbent(",d1);
+const keepEnd=bridge.indexOf("\n}\n",keepStart);
+assert(keepStart>=0&&keepEnd>keepStart);
+const keep=new Function("compareNative","sameConstraints",bridge.slice(keepStart,keepEnd+2)+"\nreturn keepNativeIncumbent;")(reject,()=>true);
+const effective={...dated,technical_processes:[{id:"P"}]};
+const context={model_key:"same",pin_key:"none"};
+const native={version:"integrated-native-setup-v1-20261125",context};
+const finished={...p1,_pp_native_schedule_v1:native,input_model:effective,order_deadlines:[{order_id:"A",status:"on_time"}]};
+const betterCheckpoint={...finished,duration_minutes:finished.duration_minutes-1,
+ operations:[{order:"A",end_min:900},{order:"B",end_min:3000}],
+ order_deadlines:[{order_id:"A",status:"on_time",completion_min:900}]};
+const retained=keep(finished,betterCheckpoint,"duration","same",()=>true,dated,null,keys);
+assert.equal(retained.duration_minutes,betterCheckpoint.duration_minutes);
+assert.deepEqual(retained.operations,betterCheckpoint.operations);
+assert.deepEqual(retained.input_model,effective);
+assert.deepEqual(retained.order_deadlines,betterCheckpoint.order_deadlines);
+const missing={...betterCheckpoint};delete missing.input_model;
+assert.equal(keep(finished,missing,"duration","same",()=>true,dated,null,keys),finished);
+assert.equal(keep(finished,betterCheckpoint,"duration","different",()=>true,dated,null,keys),finished);
+console.log("RESOURCE_INTEGRITY_RETAINED_PLAN_EVIDENCE_PASS");

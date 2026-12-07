@@ -276,6 +276,17 @@ if "PP_PLAN_INTEGRITY_V1" not in s:
         result['input_model']=copy.deepcopy(normalized)
     result.pop('_pp_verified_checkpoint_v1',None)
     # PP_PLAN_INTEGRITY_V1""")
+# Preserve evidence on the verified incumbent as well as the terminal result.
+# A verified incumbent can be retained by the application after the worker exits.
+if "PP_INTEGRITY_EVIDENCE_V2" not in s:
+    s=once(s,"            plan['_pp_verified_checkpoint_v1']=True",
+        """            from .joint_minibatch import pi_attach_evidence, deadline_report
+            pi_attach_evidence(plan,model,deadline_report)
+            plan['_pp_verified_checkpoint_v1']=True
+            # PP_INTEGRITY_EVIDENCE_V2""")
+    s=once(s,"        result['input_model']=copy.deepcopy(normalized)",
+        """        from .joint_minibatch import pi_attach_evidence, deadline_report
+        pi_attach_evidence(result,normalized,deadline_report)""")
 write("full_runtime_adapter.py",s)
 
 s=(out/"python-ga-upstream.mjs").read_text(encoding="utf-8")
@@ -287,6 +298,15 @@ const compareNative=function compareNative(candidate,prior,objective,model,refer
  if(verified(candidate)!==verified(prior))return verified(prior);""")
     s=once(s,"const continuationFloor=previousResult&&requestedGenome&&previousGenome",
         "const continuationFloor=previousResult?.integrity_version==='resource-integrity-v1'&&requestedGenome&&previousGenome")
+if "PP_INTEGRITY_EVIDENCE_V2" not in s:
+    s=once(s," const a=candidate._pp_native_schedule_v1,b=prior._pp_native_schedule_v1;",
+        """ // PP_INTEGRITY_EVIDENCE_V2: a historical result without its input evidence
+ // cannot displace a newly verified complete result.
+ if(candidate.integrity_version==='resource-integrity-v1'&&
+    (!prior.input_model||typeof prior.input_model!=='object'||Array.isArray(prior.input_model)))return candidate;
+ const a=candidate._pp_native_schedule_v1,b=prior._pp_native_schedule_v1;""")
+    s=once(s,"'setup_duration_total_minutes','_pp_native_schedule_v1'];",
+        "'setup_duration_total_minutes','_pp_native_schedule_v1','integrity_version','input_model','order_deadlines'];")
 write("python-ga-upstream.mjs",s)
 
 s=(out/"restart-optimizer-ui.js").read_text(encoding="utf-8")

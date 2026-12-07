@@ -330,3 +330,14 @@ def pi_audit(model,sim):
     sim["machine_idle_minutes"]=idle_machine
     sim["integrity_version"]=PI_VERSION
     return True
+
+
+def pi_attach_evidence(plan, model, report):
+    """Attach the exact effective model and deadlines to each verified plan.
+    The input is the worker-owned normalized model, never a client resume plan.
+    """
+    if not model.get("technical_processes"):
+        return
+    pi_require(plan.get("integrity_version") == PI_VERSION, "integrity_unverified_result")
+    plan["input_model"] = _pi_copy.deepcopy(model)
+    plan["order_deadlines"] = report(model, plan)
