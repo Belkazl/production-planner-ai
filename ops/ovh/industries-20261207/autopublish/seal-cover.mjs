@@ -1,0 +1,11 @@
+import {createHash} from 'node:crypto';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {sealPhoto} from './photo-seal.mjs';
+const [key,webp,out]=process.argv.slice(2);
+if(!key||!webp||!out)throw Error('Usage: node seal-cover.mjs PUBLIC_KEY SITE_PHOTO.webp PRIVATE_STOCK_ASSETS_DIR');
+const b=sealPhoto(await readFile(webp),await readFile(key));
+const id=createHash('sha256').update(b).digest('hex');
+await mkdir(out,{recursive:true});
+await writeFile(join(out,id+'.sealed'),b,{flag:'wx'});
+console.log(id);
