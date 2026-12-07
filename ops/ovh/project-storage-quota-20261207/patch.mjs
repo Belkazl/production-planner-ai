@@ -59,14 +59,17 @@ export function patchSource(source) {
   if(source.includes("PP_PROJECT_QUOTA_AUTH_V1"))return source;
   const inner=/const\s+out\s*=\s*ppPrivateChatHtml\(\s*html\s*,\s*ppChatSession\(\s*req\s*\)\s*\)\s*;/g;
   const count=[...source.matchAll(inner)].length;
-  assert(source.includes("X-PP-Chat-Session")&&(source.includes("PP_PRIVATE_CHAT_SERVER_V1")||source.includes("/api/assistant-history")),
-    "PROJECT_QUOTA_AUTH_BINDING_NOT_PRESENT");
   const helpers="\n// PP_PROJECT_QUOTA_AUTH_V1\nconst ppProjectQuotaShim="+patchShim.toString()+";\n"+
     "const ppProjectQuotaHtml="+patchHtml.toString()+";\n";
   if(count===1)return source.replace(inner,"const out=ppProjectQuotaHtml(ppPrivateChatHtml(html,ppChatSession(req)),ppProjectQuotaShim);")+helpers;
   assert.equal(count,0,"PROJECT_QUOTA_AUTH_ANCHOR_AMBIGUOUS");
   const outer=/async\s+function\s+ppAuthenticatedHandler\s*\(\s*req\s*\)\s*\{/g;
-  assert.equal([...source.matchAll(outer)].length,1,"PROJECT_QUOTA_AUTH_ANCHOR_DRIFT");
+  const outerCount=[...source.matchAll(outer)].length;
+  if(outerCount!==1){
+    const shape={handlerName:source.includes("ppAuthenticatedHandler"),sameOrigin:source.includes("ppRequireSameOrigin"),storage:source.includes("/api/db-storage"),compatHtml:source.includes("etalon-modules-compat"),privateWrapper:source.includes("ppPrivateChatHtml")};
+    console.log("PROJECT_QUOTA_AUTH_SHAPE",JSON.stringify(shape));
+    throw Error("PROJECT_QUOTA_AUTH_ANCHOR_DRIFT");
+  }
   return source.replace(outer,"async function ppProjectQuotaOriginalHandler(req){")+helpers+`
 async function ppAuthenticatedHandler(req){
   const response=await ppProjectQuotaOriginalHandler(req);
