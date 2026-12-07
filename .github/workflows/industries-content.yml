@@ -1,0 +1,78 @@
+name: LiftOrbit Industries content publication
+on:
+  pull_request:
+    paths:
+      - 'content/liftorbit-industries/**'
+      - 'ops/ovh/industries-20261207/**'
+      - '.github/workflows/industries-content.yml'
+  push:
+    branches: [main]
+    paths: ['content/liftorbit-industries/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-industries-content
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate data-only workflow and rollback behaviour
+        run: |
+          set -Eeuo pipefail
+          d=ops/ovh/industries-20261207
+          node "$d/autopublish/pack.mjs" content/liftorbit-industries /tmp/industries.json
+          node "$d/autopublish/unit.mjs"
+          bash -n "$d/autopublish/install-admin.sh"
+          python3 -m py_compile "$d/autopublish/prepare.py" "$d/autopublish/publish.py"
+          ( cd "$d"; sha256sum --strict -c autopublish/SHA256SUMS )
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Publish validated Industries data without sudo
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KH" > "$dir/known"
+          unset KEY KH
+          d=ops/ovh/industries-20261207/autopublish
+          node "$d/pack.mjs" content/liftorbit-industries "$dir/snapshot.json"
+          rev=$(sha256sum "$dir/snapshot.json" | cut -d' ' -f1)
+          run="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          opts=(-i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known" -o ConnectTimeout=20)
+          gate=$(ssh "${opts[@]}" "$USER@$HOST" 'test "$(id -u)" -ne 0 && test -w /opt/liftorbit/editorial/publish && test ! -w /opt/liftorbit/editorial && { if test -f /opt/liftorbit/editorial/publish/industries-current.json; then echo installed; else echo waiting; fi; }')
+          if test "$gate" = waiting; then
+            echo '::notice::Industries reader has not been installed on OVH yet; no live changes.'
+            exit 0
+          fi
+          test "$gate" = installed
+          scp -q "${opts[@]}" "$dir/snapshot.json" "$USER@$HOST:/opt/liftorbit/editorial/publish/incoming-industries-$run.json"
+          ssh "${opts[@]}" "$USER@$HOST" "python3 - '$run' '$rev'" < "$d/publish.py"
