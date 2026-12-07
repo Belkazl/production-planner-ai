@@ -1,0 +1,32 @@
+{
+  "slug": "cabinet-shop-scheduling",
+  "title": "Cabinet Shop Scheduling: Planning to Installation Dates",
+  "category": "Furniture · Make-to-order manufacturing",
+  "description": "A custom cabinet shop uses LiftOrbit to get six of ten orders ready before installation cutoffs, up from three in the manual schedule.",
+  "summary": "A small workshop makes kitchens, wardrobes and vanities to order. Carcasses and fronts take different routes, but both must be ready before assembly. A late delivery of white-faced boards leaves part of the Monday schedule blocked. With installation dates already booked, the shop needs to know which jobs to run next and which deadlines it can still meet.",
+  "manual": "3 of 10 on time",
+  "optimized": "6 of 10 on time",
+  "effect": "3 more jobs on time",
+  "outcome": "Hillside Kitchen was ready Friday at 10:56, 64 minutes before its cutoff. In the manual plan it was ready Monday at 15:56. Changeovers dropped from 18 to 14 (290 to 232 minutes). Four jobs still missed their cutoffs, and three finished later than in the manual plan. Both schedules finished the last job at the same time.",
+  "method": "This is a modeled workshop, not a customer deployment. Both plans use the same orders, machine capacities, crews, shifts, material deliveries and cutoffs for completed, packed orders. The manual baseline starts the next eligible task as soon as possible and breaks ties by earliest due date. LiftOrbit plans parts first, then schedules assembly using the actual completion times of the component kits. This uses two planning passes, not automatic project links. The first screenshot shows order readiness; the second shows the equipment plan for parts. The downloadable project covers assembly and packing, with kit availability already entered. The two CSVs cover both stages.",
+  "process": [
+    "Carcasses and edged fronts: cut prepared panels on the CNC router, apply edging and drill for fittings. Different boards and edge finishes require changeovers.",
+    "Painted fronts: route MDF, sand, spray and allow 16 hours of curing on one of three stands. The job can keep moving on its front kit while its carcass boards are still in transit.",
+    "Assembly and packing: a job can start only when both of its component kits and the hardware are available. Finished pieces are checked and packed before their installation cutoff."
+  ],
+  "credit": {
+    "author": "Magnific",
+    "source": "https://www.magnific.com/free-photo/mdf-boards-inside-warehouse-with-machinery_25625302.htm",
+    "license": "Magnific Stock",
+    "nonAI": true
+  },
+  "files": {
+    "cover": "1126df7d791d579f80ab8b717761d3160608fee7f74a312130aa2e41638055d7",
+    "chart": "1b109524eedcf3edd3e57daec514418ac26215e36254cddc18a3acc18a2bd82f",
+    "overview": "469429d6c6445d9a92ceffe0501a7168e492d9ac3adb2f19c0154e6aabab1c08",
+    "finish": "d92aec51ff6d197823ae2ddd2a77f91686005181c7961f283f72f1bdc13ebcce",
+    "project": "0176cc1da264d7ce32000d9ea84a898ee00929e5962678418e4e323dbe1ca933",
+    "manual": "67c05aa01d0f8bb278621a548a52790fe98742891b4e0dbfb3834ad6bc29f195",
+    "optimized": "77460bcf4f30e69d0b49ba6b736e5641af0dc1829af2ed6a795097ba55e3bc85"
+  }
+}
