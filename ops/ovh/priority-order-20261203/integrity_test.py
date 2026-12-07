@@ -39,7 +39,8 @@ def run_checks(m):
          "equipment_ids":["F2"],"employee_ids":["W"],"materials":[{"id":"M","quantity":1}]}
     sim={"operations":[row],"duration_minutes":100,"ctx":{"emp_windows":{"W":[(0,30),(50,100)]}}}
     assert audit(n,sim) and sim["integrity_version"]==m["PI_VERSION"]
-    assert sim["operator_wait_minutes"]==30 and sim["machine_idle_minutes"]==160
+    # 80 available minutes minus 40 working minutes, with a 20-minute break excluded.
+    assert sim["operator_wait_minutes"]==40 and sim["machine_idle_minutes"]==160
     for field,val,code in (
         ("equipment_ids",["F1"],"integrity_incompatible_equipment"),
         ("materials",[{"id":"M","quantity":0.7}],"integrity_fractional_material"),
