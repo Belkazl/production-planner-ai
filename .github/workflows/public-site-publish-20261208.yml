@@ -1,0 +1,74 @@
+name: LiftOrbit website-only publication
+on:
+  pull_request:
+    paths: ['content/liftorbit-site/**', 'ops/ovh/public-site-editor-20261208/**', '.github/workflows/public-site-publish-20261208.yml']
+  push:
+    branches: [main]
+    paths: ['content/liftorbit-site/**', '.github/workflows/public-site-publish-20261208.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: liftorbit-public-site-only
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.20'
+      - run: |
+          set -Eeuo pipefail
+          d=ops/ovh/public-site-editor-20261208
+          ( cd "$d"; sha256sum --strict -c SHA256SUMS; bash -n install-admin.sh )
+          python3 -m py_compile "$d/patch.py" "$d/publish.py"
+          bun "$d/test-editor.mjs"
+          bun "$d/test-accept.mjs"
+          bun "$d/snapshot.mjs" content/liftorbit-site/site.json
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.2.20'
+      - name: Publish only website data, without elevated permissions
+        env:
+          HOST: ${{ vars.OVH_HOST }}
+          USER: ${{ vars.OVH_USER }}
+          KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          KH: ${{ secrets.OVH_SSH_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 51.255.163.121
+          test "$USER" = liftorbit-ci
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KH" > "$dir/known"
+          unset KEY KH
+          opts=(-i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known" -o ConnectTimeout=20)
+          gate=$(ssh "${opts[@]}" "$USER@$HOST" 'test "$(id -u)" -ne 0 && test -w /opt/liftorbit/editorial/publish && test ! -w /opt/liftorbit/editorial && { if curl -fsS --max-time 10 -H "X-LiftOrbit-Country: US" http://127.0.0.1:18080/ | grep -F "liftorbit-public-editor-revision" >/dev/null; then echo installed; else echo waiting; fi; }')
+          if test "$gate" = waiting; then
+            echo '::notice::One-time landing installation is not active; nothing was published.'
+            exit 0
+          fi
+          test "$gate" = installed
+          d=ops/ovh/public-site-editor-20261208
+          bun "$d/snapshot.mjs" content/liftorbit-site/site.json "$dir/site.json"
+          rev=$(sha256sum "$dir/site.json" | cut -d' ' -f1)
+          run="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          scp -q "${opts[@]}" "$dir/site.json" "$USER@$HOST:/opt/liftorbit/editorial/publish/incoming-public-site-$run.json"
+          ssh "${opts[@]}" "$USER@$HOST" "python3 - '$run' '$rev'" < "$d/publish.py"
