@@ -1,11 +1,22 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
-const base = "http://127.0.0.1:3000";
+const base = "http://127.0.0.1:" + (process.env.LO_ACCEPT_PORT || "3000");
 const paths = ["/","/resources/","/industries/","/industries/coffee-roasting/","/industries/cabinet-shop-scheduling/",
   "/demo/","/partners/","/product-status/","/guides/production-scheduling-small-manufacturers/","/tools/production-capacity-calculator/"];
 const get = (path,country="US") => fetch(base+path,{headers:{"X-LiftOrbit-Country":country},redirect:"manual"});
 const check = x=>createHash("sha256").update(x).digest("hex");
 const capture = {};
+async function inspectChrome(html) {
+  const shape={headers:0,footers:0,sharedHeaders:0,sharedFooters:0,badges:0};
+  await new HTMLRewriter()
+    .on("body > header",{element(){shape.headers++;}})
+    .on("body > footer",{element(){shape.footers++;}})
+    .on('body > header[data-lo-site="header"]',{element(){shape.sharedHeaders++;}})
+    .on('body > footer[data-lo-site="footer"]',{element(){shape.sharedFooters++;}})
+    .on('body > footer [data-liftorbit-uneed="1"], body > footer [data-liftorbit-apprater="1"]',{element(){shape.badges++;}})
+    .transform(new Response(html,{headers:{"content-type":"text/html; charset=utf-8"}})).text();
+  return shape;
+}
 const gotHealth=await get("/health");
 assert(gotHealth.ok);
 const sitemap=await (await get("/sitemap.xml")).text();
@@ -19,8 +30,7 @@ for(const path of paths){
   assert(main&&title,path+" missing main or title");
   capture[path]={main:check(main),title,sourceHash:r.headers.get("x-content-sha256")};
   if(process.env.LO_EXPECT_SHELL==="1"){
-    assert.equal(html.split('data-lo-site="header"').length,2,path+" header");
-    assert.equal(html.split('data-lo-site="footer"').length,2,path+" footer");
+    assert.deepEqual(await inspectChrome(html),{headers:1,footers:1,sharedHeaders:1,sharedFooters:1,badges:2},path+" shared page elements");
     for(const text of ['>Open planner</a>','data-liftorbit-uneed="1"','data-liftorbit-apprater="1"','For teams that make things.']){
       assert.equal(html.split(text).length>=2,true,path+" missing "+text);
     }

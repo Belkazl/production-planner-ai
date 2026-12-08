@@ -21,13 +21,14 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.5'
+          bun-version: '1.2.20'
       - run: |
           set -Eeuo pipefail
           d=ops/ovh/public-site-editor-20261208
           ( cd "$d"; sha256sum --strict -c SHA256SUMS; bash -n install-admin.sh )
           python3 -m py_compile "$d/patch.py" "$d/publish.py"
           bun "$d/test-editor.mjs"
+          bun "$d/test-accept.mjs"
           bun "$d/snapshot.mjs" content/liftorbit-site/site.json
   publish:
     needs: verify
@@ -41,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.5'
+          bun-version: '1.2.20'
       - name: Publish only website data, without elevated permissions
         env:
           HOST: ${{ vars.OVH_HOST }}

@@ -38,7 +38,7 @@ def wait(rev):
         try:
             h,html=get('/')
             token=('name="liftorbit-public-editor-revision" content="'+rev+'"').encode()
-            if token in html and all(x in html for x in (b'data-lo-site="header"',b'data-liftorbit-uneed="1"',b'data-liftorbit-apprater="1"')):
+            if token in html and all(x in html for x in (b'<header data-lo-site="header"',b'<footer data-lo-site="footer"',b'data-liftorbit-uneed="1"',b'data-liftorbit-apprater="1"')):
                 return
         except Exception:
             pass
@@ -49,7 +49,7 @@ def check(raw):
     for path in {'/resources/','/industries/',*x['pages']}:
         assert re.fullmatch(r'/(?:[a-z0-9]+(?:-[a-z0-9]+)*/){0,4}',path)
         h,html=get(path)
-        assert b'data-lo-site="header"' in html and (('content="'+rev+'"').encode()) in html
+        assert b'<header data-lo-site="header"' in html and (('content="'+rev+'"').encode()) in html
         assert 'noindex' not in h.get('X-Robots-Tag','')
         h,html=get(path,'SI')
         assert b'this is a private preview' in html.lower() and 'noindex' in h.get('X-Robots-Tag','')
