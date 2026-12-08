@@ -1,0 +1,9 @@
+# LiftOrbit public-site header and footer
+One server-rendered, responsive header/footer for the public site. No changes to the planner, analytics integration, legal claims, article bodies, demo data, or scheduling features. The product tour, partners, calculator, and resources use the same presentation as the homepage, articles and industry cases.
+
+The header uses four navigational links and one green "Open planner" link; homepage section links stay on the homepage. The footer keeps the installed Uneed and AppRater HTML verbatim, alongside the existing brand copy. Privacy settings remain functional on the homepage; other pages link to the same control and do not gain any tracking scripts. The same lock and country policy remain in place. The wrapper only transforms allowed HTML document routes with one top-level header and footer.
+
+## Test and release
+- Checked syntax, fail-closed source patch, desktop and mobile link/layout, badge rendering, existing Cookie settings control, calculator presence and locked preview via the Chromium fixture. See the dedicated PR check.
+- Before a landing administrator switches the running container, the release preflight tests the candidate on the deployment's own fixtures, compares page content, SEO and sitemap, and tests both open and locked routes. It also checks the running container after switching and rolls back if acceptance fails. Only the landing container is recreated. No changes to CI permissions, access-code behavior, editorial snapshots, planner containers, database, or DNS.
+- This is not a content-only deployment; the existing root-owned landing source cannot be modified by `liftorbit-ci`. An authorized landing administrator runs `sudo bash ops/ovh/public-site-shell-20261208/install-admin.sh` from the exact reviewed checkout. A successful installation emits `LIFTORBIT_PUBLIC_SITE_SHELL_DEPLOYED_AND_VERIFIED`.

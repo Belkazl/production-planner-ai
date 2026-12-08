@@ -1,0 +1,27 @@
+name: LiftOrbit public site shell
+on:
+  pull_request:
+    paths: ['ops/ovh/public-site-shell-20261208/**', '.github/workflows/public-site-shell-20261208.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check responsive layout, shared links and preservation
+        run: |
+          set -Eeuo pipefail
+          git fetch --depth=1 origin refs/heads/ops/ovh-landing-staging-20261106:refs/remotes/origin/ops/ovh-landing-staging-20261106
+          d=ops/ovh/public-site-shell-20261208
+          (cd "$d"; sha256sum --strict -c SHA256SUMS; bash -n install-admin.sh test.sh)
+          toolchain=$(mktemp -d)
+          npm --prefix "$toolchain" i --no-audit --no-fund bun@1.4.5 playwright-core@1.65.2
+          node "$toolchain/node_modules/playwright-core/cli.js" install chromium --only-shell --with-deps
+          NODE_PATH="$toolchain/node_modules" BUN_BIN="$toolchain/node_modules/.bin/bun" bash "$d/test.sh"
