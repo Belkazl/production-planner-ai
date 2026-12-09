@@ -40,7 +40,7 @@ confirm_runtime(){
 confirm_runtime "$cid"
 rev=$(sha256sum "$store/industries-current.json"|cut -d' ' -f1)
 accept(){ docker exec -e LO_EXPECT_INDUSTRIES=3 -e "LO_INDUSTRIES_EXPECT_REV=$rev" "$1" bun -e "$(cat "$bundle/magnific/accept.mjs")"; }
-candidate_module(){ docker exec "$1" bun -e 'import {createHash} from "node:crypto";console.log(createHash("sha256").update(await Bun.file("./industries-autopublish.mjs").arrayBuffer()).digest("hex"))'; }
+candidate_module(){ docker exec "$1" bun -e 'import {createHash} from "node:crypto";console.log(createHash("sha256").update(Buffer.from(await Bun.file("./industries-autopublish.mjs").arrayBuffer())).digest("hex"))'; }
 if [[ "$existing" == "$next" ]];then
  [[ "$(candidate_module "$cid")" == "$next" ]]
  accept "$cid"
