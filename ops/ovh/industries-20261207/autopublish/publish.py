@@ -32,12 +32,12 @@ def atomic(path,data):
         d=os.open(STORE,os.O_DIRECTORY|os.O_RDONLY);os.fsync(d);os.close(d)
     finally:
         if os.path.exists(p):os.unlink(p)
-def get(path,country='US'):
+def get(path,country='US',read_limit=2097153):
     req=Request(BASE+path,headers={'X-LiftOrbit-Country':country,'Accept-Encoding':'identity'})
     try:
         with opener.open(req,timeout=10) as r:
-            return r.status,r.headers,r.read(2097153)
-    except HTTPError as e:return e.code,e.headers,e.read(2097153)
+            return r.status,r.headers,r.read(read_limit)
+    except HTTPError as e:return e.code,e.headers,e.read(read_limit)
 HUB='/industries/'
 ORIGIN='https://liftorbit.app'
 TOKEN='name="liftorbit-industries-revision" content="'
@@ -67,12 +67,19 @@ def check(raw):
         c,h,b=get(p)
         assert c==200 and 'noindex' not in h.get('X-Robots-Tag','') and (TOKEN+rev+'"').encode() in b
         assert b'data-liftorbit-proof="order-gantt"' in b and b'id="lo-ga4-settings"' in b
+        if 'walkthrough' in o:
+            assert b'<video controls playsinline preload="none"' in b and b'<track kind="captions"' in b
+            for role,ext in [('movie','mp4'),('captions','vtt'),('poster','webp')]:
+                assert ('/assets/industries/data/'+o['walkthrough'][role]+'.'+ext).encode() in b
+            assert "media-src 'self'" in h.get('Content-Security-Policy','')
         c,h,b=get(p,'SI')
         assert c==200 and 'noindex' in h.get('X-Robots-Tag','') and b'this is a private preview' in b.lower()
     for a in x['assets']:
         ref,ext=a['id'],a['type']
-        assert re.fullmatch(r'[a-f0-9]{64}',ref) and ext in ('webp','json','csv','sealed')
-        c,h,b=get('/assets/industries/data/'+ref+'.'+('webp' if ext=='sealed' else ext))
+        assert re.fullmatch(r'[a-f0-9]{64}',ref) and ext in ('webp','json','csv','sealed','mp4','vtt')
+        c,h,b=get('/assets/industries/data/'+ref+'.'+('webp' if ext=='sealed' else ext),read_limit=5000001 if ext=='mp4' else 2097153)
+        if ext in ('mp4','vtt'):
+            assert h.get('Content-Type','').startswith('video/mp4' if ext=='mp4' else 'text/vtt')
         needed=base64.b64decode(a['base64'],validate=True)[420:452].hex() if ext=='sealed' else ref
         assert c==200 and sha(b)==needed
     for n,media in [('liftorbit-screenshot.webp','image/webp'),('liftorbit-finish.webp','image/webp'),('manual-plan.csv','text/csv'),('coffee-roastery.prodplan.json','application/json')]:
