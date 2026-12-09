@@ -28,5 +28,10 @@
     "project": "builtin",
     "manual": "builtin",
     "optimized": "builtin"
+  },
+  "walkthrough": {
+    "movie": "fe74c44679df1ce2d6073bc8fe95c0a6afbb3bcb5799e5529703d4d1642d84fc",
+    "captions": "ce1c18c87a30bf90cfcf98b3e261be9ac42a9bb30f49b1f73eeff96ad26626c0",
+    "poster": "68a3b7b485ab89c865bc9cdea4f2fd3d01189dce98fc090a34ec659a612c332e"
   }
 }
