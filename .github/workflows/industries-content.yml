@@ -35,6 +35,11 @@ jobs:
           python3 -m py_compile "$d/autopublish/prepare.py" "$d/autopublish/publish.py"
           node "$d/autopublish/magnific/test.mjs"
           bash -n "$d/autopublish/magnific/install-admin.sh"
+          bash -n "$d/autopublish/video/install-admin.sh"
+          (cd "$d/autopublish"; sha256sum --strict -c video/SHA256SUMS)
+          if grep -Fq '"walkthrough":' /tmp/industries.json; then
+            node "$d/autopublish/video/check.mjs" /tmp/industries.json
+          fi
           ( cd "$d"; sha256sum --strict -c autopublish/SHA256SUMS; sha256sum --strict -c autopublish/magnific/SHA256SUMS )
   publish:
     needs: verify
